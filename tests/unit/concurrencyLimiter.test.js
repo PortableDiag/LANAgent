@@ -235,3 +235,174 @@ test('a non-finite priority is treated as 0 and keeps the order intact', async (
   await Promise.all([a, b, c]);
   assert.deepEqual(order, ['high', 'nan', 'zero']);
 });
+
+// ---------------------------------------------------------------------------
+// drain() tests
+// ---------------------------------------------------------------------------
+
+test('drain resolves immediately when limiter is idle', async () => {
+  const limiter = new ConcurrencyLimiter({ maxConcurrent: 2, maxQueue: 4 });
+  // No tasks running or queued
+  await limiter.drain();
+  // Should resolve without error
+});
+
+test('drain resolves after active tasks complete', async () => {
+  const limiter = new ConcurrencyLimiter({ maxConcurrent: 1, maxQueue: 2 });
+  const blocker = deferred();
+
+  limiter.run(() => blocker.promise);
+
+  const drainPromise = limiter.drain();
+
+  // Drain should not resolve yet
+  let resolved = false;
+  drainPromise.then(() => { resolved = true; });
+
+  // Wait a microtask to let any immediate resolution happen
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(resolved, false);
+
+  blocker.resolve();
+  await drainPromise;
+  assert.equal(resolved, true);
+});
+
+test('drain resolves after queued tasks complete', async () => {
+  const limiter = new ConcurrencyLimiter({ maxConcurrent: 1, maxQueue: 2 });
+  const blocker = deferred();
+  let queuedExecuted = false;
+
+  limiter.run(() => blocker.promise);
+  limiter.run(() => {
+    queuedExecuted = true;
+    return 'queued';
+  });
+
+  const drainPromise = limiter.drain();
+
+  // Not yet resolved
+  let resolved = false;
+  drainPromise.then(() => { resolved = true; });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(resolved, false);
+
+  blocker.resolve();
+  await drainPromise;
+  assert.equal(resolved, true);
+  assert.equal(queuedExecuted, true);
+  assert.equal(limiter.stats().active, 0);
+  assert.equal(limiter.stats().queued, 0);
+});
+
+test('drain with timeout rejects if not drained in time', async () => {
+  const limiter = new ConcurrencyLimiter({ maxConcurrent: 1, maxQueue: 2 });
+  const blocker = deferred();
+
+  limiter.run(() => blocker.promise);
+
+  const drainPromise = limiter.drain({ timeoutMs: 50 });
+
+  await assert.rejects(drainPromise, (error) => {
+    assert.equal(error.code, 'DRAIN_TIMEOUT');
+    return true;
+  });
+
+  // Clean up: resolve blocker so the limiter can finish
+  blocker.resolve();
+  // Wait for the active task to complete
+  await new Promise((r) => setTimeout(r, 10));
+});
+
+test('drain with timeout resolves if drained before timeout', async () => {
+  const limiter = new ConcurrencyLimiter({ maxConcurrent: 1, maxQueue: 2 });
+  const blocker = deferred();
+
+  limiter.run(() => blocker.promise);
+
+  const drainPromise = limiter.drain({ timeoutMs: 200 });
+
+  // Resolve quickly
+  setTimeout(() => blocker.resolve(), 10);
+
+  await drainPromise;
+  // Should resolve without error
+});
+
+test('multiple drain calls all resolve when drained', async () => {
+  const limiter = new ConcurrencyLimiter({ maxConcurrent: 1, maxQueue: 2 });
+  const blocker = deferred();
+
+  limiter.run(() => blocker.promise);
+
+  const drain1 = limiter.drain();
+  const drain2 = limiter.drain();
+
+  let resolved1 = false;
+  let resolved2 = false;
+  drain1.then(() => { resolved1 = true; });
+  drain2.then(() => { resolved2 = true; });
+
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(resolved1, false);
+  assert.equal(resolved2, false);
+
+  blocker.resolve();
+  await Promise.all([drain1, drain2]);
+  assert.equal(resolved1, true);
+  assert.equal(resolved2, true);
+});
+
+test('drain resolves after cancelled queued task', async () => {
+  const limiter = new ConcurrencyLimiter({ maxConcurrent: 1, maxQueue: 2 });
+  const blocker = deferred();
+  const controller = new AbortController();
+
+  limiter.run(() => blocker.promise);
+  const queued = limiter.run(() => 'should not run', { signal: controller.signal });
+
+  controller.abort();
+  // Suppress the rejection from the cancelled task to avoid unhandled rejection
+  queued.catch(() => {});
+
+  const drainPromise = limiter.drain();
+
+  // Drain should not resolve yet because active task still running
+  let resolved = false;
+  drainPromise.then(() => { resolved = true; });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(resolved, false);
+
+  blocker.resolve();
+  await drainPromise;
+  assert.equal(resolved, true);
+  assert.equal(limiter.stats().active, 0);
+  assert.equal(limiter.stats().queued, 0);
+});
+
+test('drain with timeout rejects only the timed-out promise, others still resolve', async () => {
+  const limiter = new ConcurrencyLimiter({ maxConcurrent: 1, maxQueue: 2 });
+  const blocker = deferred();
+
+  limiter.run(() => blocker.promise);
+
+  const timedOutDrain = limiter.drain({ timeoutMs: 50 });
+  const normalDrain = limiter.drain();
+
+  // The timed-out drain should reject
+  await assert.rejects(timedOutDrain, (error) => {
+    assert.equal(error.code, 'DRAIN_TIMEOUT');
+    return true;
+  });
+
+  // The normal drain should still be pending
+  let normalResolved = false;
+  normalDrain.then(() => { normalResolved = true; });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(normalResolved, false);
+
+  // Resolve the blocker, normal drain should resolve
+  blocker.resolve();
+  await normalDrain;
+  assert.equal(normalResolved, true);
+});

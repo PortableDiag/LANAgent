@@ -11,6 +11,8 @@
  *            told and can still accept.
  */
 import { untrusted, formatMessage } from './textxHub.js';
+import { TextXInvitation } from '../../models/TextXInvitation.js';
+import { logger } from '../../utils/logger.js';
 
 export const INVITE_MODES = ['ask', 'pass_on', 'decline'];
 const TTL_MS = 14 * 24 * 3600 * 1000;
@@ -23,8 +25,6 @@ export function inviteMode() {
 // A cheap gate before the model call: plans, a day or a time.
 const HINT = /\b(?:come|coming|join|invit\w*|party|bbq|barbe?cue|dinner|lunch|brunch|breakfast|drinks?|wedding|birthday|shower|meet ?up|hang ?out|get[- ]together|game night|concert|show|event|rsvp|tonight|tomorrow|this weekend|next week|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}(?::\d{2})?\s*(?:am|pm)|at \d{1,2}\b)/i;
 export const mayBeInvite = (text) => HINT.test(String(text || ''));
-
-const pending = new Map();
 
 /** The invitation in a new message, or null. */
 export async function detectInvite(generate, { m, recent = [], names, now = new Date() }) {
@@ -47,15 +47,46 @@ export async function detectInvite(generate, { m, recent = [], names, now = new 
   return { what: String(got.what).slice(0, 120), when, where: got.where ? String(got.where).slice(0, 120) : null };
 }
 
-export function remember(inv) {
+// Pending invitations live in mongo so a button tapped after a restart still works. This map
+// is a same-process fallback for when a write fails, so a mongo hiccup costs no more than the
+// pre-persistence behaviour did.
+const pending = new Map();
+const FIELDS = ['from', 'title', 'what', 'when', 'where', 'threadId', 'deviceId'];
+
+export async function remember(inv) {
   const now = Date.now();
   for (const [k, v] of pending) if (now - v.at > TTL_MS) pending.delete(k);
   const id = now.toString(36) + Math.random().toString(36).slice(2, 5);
-  pending.set(id, { ...inv, at: now });
+  const doc = { id, createdAt: new Date(now), expiresAt: new Date(now + TTL_MS) };
+  for (const f of FIELDS) doc[f] = inv[f] == null ? null : String(inv[f]);
+  try {
+    await TextXInvitation.create(doc);
+  } catch (e) {
+    logger.warn(`TextX: invitation ${id} not persisted (${e.message}); kept in memory until restart`);
+    pending.set(id, { ...inv, at: now });
+  }
   return id;
 }
 
-export const recall = (id) => pending.get(id) || null;
+export async function recall(id) {
+  const mem = pending.get(id);
+  if (mem) return mem;
+  try {
+    const doc = await TextXInvitation.findOne({ id, expiresAt: { $gt: new Date() } }).lean();
+    if (!doc) return null;
+    const inv = {};
+    for (const f of FIELDS) inv[f] = doc[f] ?? null;
+    return inv;
+  } catch (e) {
+    logger.warn(`TextX: could not read invitation ${id}: ${e.message}`);
+    return null;
+  }
+}
+
+async function forget(id) {
+  pending.delete(id);
+  await TextXInvitation.deleteOne({ id }).catch(e => logger.warn(`TextX: could not delete invitation ${id}: ${e.message}`));
+}
 
 function whenText(when) {
   if (!when) return '';
@@ -105,8 +136,8 @@ export function replyRule(mode, inv, owner) {
 
 /** Run the owner's choice: a = accept, d = decline, c = add to calendar. Returns what to tell them. */
 export async function answer(agent, hub, id, verb) {
-  const inv = recall(id);
-  if (!inv) return 'That invitation is too old or from before a restart, so I no longer have it. Tell me what to send instead.';
+  const inv = await recall(id);
+  if (!inv) return 'That invitation is too old, so I no longer have it. Tell me what to send instead.';
   const out = [];
   if (verb === 'a' || verb === 'd') {
     const owner = process.env.OWNER_NAME || 'the owner';
@@ -136,6 +167,6 @@ export async function answer(agent, hub, id, verb) {
     }).catch(e => ({ success: false, error: e.message })) : { success: false, error: 'no calendar' };
     out.push(r?.success ? `📅 Added to your calendar, with a reminder an hour before.` : `Could not add it to the calendar: ${r?.error || 'unknown error'}.`);
   }
-  if (verb !== 'c') pending.delete(id);
+  if (verb !== 'c') await forget(id);
   return out.join('\n') || 'Done.';
 }

@@ -281,5 +281,47 @@ trustAttestationSchema.statics.getRevocationAnalytics = async function () {
     }
 };
 
+/**
+ * Invalidate cached reads affected by a write to one trustor/trustee pair.
+ * getTrustLevel caches a scoped lookup under its scope AND an unscoped lookup under 'default'
+ * (which may have returned this same document), so both keys go. revocationAnalytics depends on
+ * every level change - into OR out of 'None' - so it is always dropped.
+ * @param {string} trustorNode
+ * @param {string} trusteeNode
+ * @param {string} [scope]
+ */
+trustAttestationSchema.statics.invalidateCache = function (trustorNode, trusteeNode, scope) {
+    if (trustorNode && trusteeNode) {
+        cache.del(`trustLevel:${trustorNode}:${trusteeNode}:default`);
+        if (scope) cache.del(`trustLevel:${trustorNode}:${trusteeNode}:${scope}`);
+    }
+    cache.del('revocationAnalytics');
+};
+
+function invalidateFromDoc(doc) {
+    if (doc) TrustAttestation.invalidateCache(doc.trustorNode, doc.trusteeNode, doc.scope);
+}
+
+// Writes go through findOneAndUpdate (setTrust) and updateOne filtered by trusteeName
+// (trustRegistryService), so the query hooks matter more than save.
+trustAttestationSchema.post('save', invalidateFromDoc);
+trustAttestationSchema.post('findOneAndUpdate', function (result) {
+    const f = this.getFilter() || {};
+    TrustAttestation.invalidateCache(result?.trustorNode || f.trustorNode, result?.trusteeNode || f.trusteeNode, result?.scope || f.scope);
+});
+trustAttestationSchema.post('findOneAndDelete', invalidateFromDoc);
+trustAttestationSchema.post('deleteOne', { document: true, query: false }, invalidateFromDoc);
+for (const op of ['updateOne', 'updateMany', 'deleteOne', 'deleteMany']) {
+    trustAttestationSchema.post(op, { document: false, query: true }, function () {
+        const f = this.getFilter() || {};
+        if (f.trustorNode && f.trusteeNode) {
+            TrustAttestation.invalidateCache(f.trustorNode, f.trusteeNode, f.scope);
+        } else {
+            // Filter by name or by nothing: the affected pairs are unknown, so drop every cached read.
+            cache.flushAll();
+        }
+    });
+}
+
 const TrustAttestation = mongoose.model('TrustAttestation', trustAttestationSchema);
 export default TrustAttestation;

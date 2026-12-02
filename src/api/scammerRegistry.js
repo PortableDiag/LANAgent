@@ -315,5 +315,93 @@ router.post('/batch-screen', async (req, res) => {
     }
 });
 
+/**
+ * POST /api/scammer-registry/batch-immunity
+ *
+ * Check immunity status for multiple addresses in a single request.
+ * Accepts { addresses: string[] }, validates each address, and calls
+ * checkImmunity with bounded concurrency (chunk size 10).
+ * Returns an array of { address, immune } objects.
+ * Individual failures return { address, immune: null, error: message }.
+ */
+router.post('/batch-immunity', async (req, res) => {
+    try {
+        const { addresses } = req.body;
+
+        if (!Array.isArray(addresses) || addresses.length === 0) {
+            return res.status(400).json({
+                success: false,
+                error: 'Addresses array required with at least one address'
+            });
+        }
+
+        if (addresses.length > MAX_BATCH_SCREEN) {
+            return res.status(400).json({
+                success: false,
+                error: `Maximum ${MAX_BATCH_SCREEN} addresses allowed per batch`
+            });
+        }
+
+        // checkImmunity answers false when no registry is configured; in a batch
+        // that would read as "checked, not immune" for every address.
+        if (!scammerRegistryService.isAvailable()) {
+            return res.status(503).json({ success: false, error: 'Scammer registry not configured' });
+        }
+
+        // Validate all addresses upfront
+        const invalid = addresses.filter(a => typeof a !== 'string' || !ethers.isAddress(a));
+        if (invalid.length > 0) {
+            return res.status(400).json({
+                success: false,
+                error: `Invalid address(es): ${invalid.slice(0, 5).join(', ')}${invalid.length > 5 ? ` (+${invalid.length - 5} more)` : ''}`
+            });
+        }
+
+        const results = [];
+        let failed = 0;
+        const chunkSize = 10;
+
+        for (let i = 0; i < addresses.length; i += chunkSize) {
+            const chunk = addresses.slice(i, i + chunkSize);
+            const chunkResults = await Promise.all(chunk.map(async (address) => {
+                try {
+                    const immune = await scammerRegistryService.checkImmunity(address);
+                    return { address, immune };
+                } catch (err) {
+                    logger.error(`Failed to check immunity for ${address}:`, err);
+                    failed++;
+                    return { address, immune: null, error: err.message };
+                }
+            }));
+            results.push(...chunkResults);
+        }
+
+        res.json({
+            success: true,
+            data: {
+                total: addresses.length,
+                checked: results.length - failed,
+                failed,
+                immune: results.filter(r => r.immune === true).length,
+                results
+            }
+        });
+    } catch (error) {
+        logger.error('Failed to batch check immunity:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// GET /api/scammer-registry/health
+router.get('/health', async (req, res) => {
+    try {
+        const available = scammerRegistryService.isAvailable();
+        res.json({ success: true, data: { status: available ? 'healthy' : 'degraded', available } });
+    } catch (error) {
+        logger.error('Health check failed:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
 export { screenAddress, MAX_BATCH_SCREEN };
 export default router;

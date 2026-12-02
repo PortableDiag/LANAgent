@@ -92,8 +92,8 @@ export default class GoveePlugin extends BasePlugin {
       {
         command: 'group',
         description: 'Manage device groups',
-        usage: 'group({ operation: "create|list|delete", name: "kitchen lights" })',
-        examples: ['create kitchen lights group', 'list device groups', 'delete bedroom group']
+        usage: 'group({ operation: "create|list|delete|add_device|remove_device", name: "kitchen lights", device: "desk lamp" })',
+        examples: ['create kitchen lights group', 'list device groups', 'delete bedroom group', 'add desk lamp to the kitchen lights group', 'remove desk lamp from the kitchen lights group']
       },
       {
         command: 'theme',
@@ -1238,6 +1238,41 @@ export default class GoveePlugin extends BasePlugin {
           this.validateParams(params, { name: { required: true, type: 'string' } });
           const updated = await GroupManagement.updateGroup(params.name, params.updates);
           return { success: true, group: updated };
+
+        case 'add_device':
+        case 'remove_device': {
+          this.validateParams(params, {
+            name: { required: true, type: 'string' },
+            device: { required: true, type: 'string' }
+          });
+          const target = await GroupManagement.getGroup(params.name);
+          if (!target) return { success: false, error: `Group '${params.name}' not found` };
+          const { DeviceGroup } = await import('../../models/DeviceGroup.js');
+
+          if (params.operation === 'add_device') {
+            const resolved = await this.resolveDeviceName(params.device);
+            if (Array.isArray(resolved)) return { success: false, error: `'${params.device}' matches more than one device; name exactly one` };
+            if (!resolved) return { success: false, error: `Device '${params.device}' not found` };
+            const deviceName = this.deviceCache.get(resolved)?.deviceName || params.device;
+            const group = await DeviceGroup.addDeviceToGroup(target._id, resolved, deviceName);
+            return { success: true, message: `Added '${deviceName}' to group '${target.name}'`, group };
+          }
+
+          // Remove: match the group's own members first (a device that has left the
+          // account can still be removed), then fall back to the live resolver.
+          const wanted = params.device.toLowerCase();
+          let member = (target.devices || []).find(d =>
+            d.deviceId === params.device || (d.deviceName || '').toLowerCase() === wanted);
+          if (!member) {
+            const resolved = await this.resolveDeviceName(params.device);
+            if (resolved && !Array.isArray(resolved)) {
+              member = (target.devices || []).find(d => d.deviceId === resolved);
+            }
+          }
+          if (!member) return { success: false, error: `Device '${params.device}' is not in group '${target.name}'` };
+          const group = await DeviceGroup.removeDeviceFromGroup(target._id, member.deviceId);
+          return { success: true, message: `Removed '${member.deviceName || member.deviceId}' from group '${target.name}'`, group };
+        }
 
         default:
           return { success: false, error: `Unknown group operation: ${params.operation}` };

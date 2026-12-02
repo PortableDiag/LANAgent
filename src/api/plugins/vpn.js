@@ -4,6 +4,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { existsSync } from 'fs';
+import { checkPostUp } from '../../utils/wireguardHooks.js';
 
 /**
  * A host with the system VPN watchdog (netcheck, scripts/ops/expressvpn-watchdog) leaves recovery
@@ -1027,9 +1028,17 @@ export class VPNPlugin extends BasePlugin {
         if (timeMatch) pingMs = parseFloat(timeMatch[1]);
       } catch { /* unreachable */ }
 
+      // Guarded PostUp rules missing right now (an ExpressVPN reconnect deletes the
+      // UDP/51820 ACCEPT from its killswitch chain). Read-only: the watchdog restores.
+      let postUpMissing = null;
+      try {
+        postUpMissing = (await checkPostUp()).map(m => m.check);
+      } catch { /* no readable wg0.conf here */ }
+
       return {
         success: true,
         interfaceUp: true,
+        postUpMissing,
         peer: peerMatch ? peerMatch[1].substring(0, 12) + '...' : null,
         endpoint: endpointMatch ? endpointMatch[1] : null,
         handshake: handshakeMatch ? handshakeMatch[1].trim() : 'never',

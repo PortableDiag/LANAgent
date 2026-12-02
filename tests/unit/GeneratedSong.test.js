@@ -29,3 +29,36 @@ test('generateWithRetry should attempt fallback providers on failure', async (t)
     GeneratedSong.getHealthyProviders = originalHealthy;
   }
 });
+
+test('failStuckGenerations fails only old generating rows and leaves provider health alone', async () => {
+  const originalUpdateMany = GeneratedSong.updateMany;
+  const originalUpdateProviderHealth = GeneratedSong.updateProviderHealth;
+  let healthCalls = 0;
+  let seen;
+  GeneratedSong.updateProviderHealth = () => { healthCalls++; };
+  GeneratedSong.updateMany = async (filter, update) => { seen = { filter, update }; return { modifiedCount: 2 }; };
+  try {
+    const before = Date.now();
+    const n = await GeneratedSong.failStuckGenerations(30);
+    assert.equal(n, 2);
+    assert.equal(seen.filter.status, 'generating');
+    const cutoffAgeMs = before - seen.filter.createdAt.$lt.getTime();
+    assert.ok(cutoffAgeMs >= 30 * 60000 - 50 && cutoffAgeMs <= 30 * 60000 + 1000, 'cutoff is 30 minutes ago');
+    assert.equal(seen.update.$set.status, 'failed');
+    assert.match(seen.update.$set.error, /timed out/);
+    assert.equal(healthCalls, 0, 'an old orphan must not mark a provider unhealthy now');
+  } finally {
+    GeneratedSong.updateMany = originalUpdateMany;
+    GeneratedSong.updateProviderHealth = originalUpdateProviderHealth;
+  }
+});
+
+test('failStuckGenerations returns 0 when nothing is stuck', async () => {
+  const originalUpdateMany = GeneratedSong.updateMany;
+  GeneratedSong.updateMany = async () => ({ modifiedCount: 0 });
+  try {
+    assert.equal(await GeneratedSong.failStuckGenerations(), 0);
+  } finally {
+    GeneratedSong.updateMany = originalUpdateMany;
+  }
+});

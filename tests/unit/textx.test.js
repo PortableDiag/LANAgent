@@ -6,6 +6,7 @@ import { memoryStore } from '../../src/services/textx/textxStore.js';
 import { createTransport } from '../../src/services/textx/textxTransport.js';
 import { TextXRelayClient, relaySignature } from '../../src/services/textx/textxRelayClient.js';
 import { relayBase } from '../../src/services/textx/index.js';
+import { TextXInvitation } from '../../src/models/TextXInvitation.js';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -1829,6 +1830,15 @@ const inviteAnswer = (reply) => (p) => /Is the new message inviting/.test(p)
   ? '{"invite": true, "what": "BBQ at Sam\'s", "when": "2026-10-24T18:00", "where": "Sam\'s place"}'
   : /answering by text message/.test(p) ? reply : 'SKIP';
 
+// Pending invitations persist in mongo; an in-memory stand-in keeps these tests off a database.
+const storedInvites = new Map();
+TextXInvitation.create = async (doc) => { storedInvites.set(doc.id, { ...doc }); return doc; };
+TextXInvitation.findOne = (q) => ({ lean: async () => {
+  const d = storedInvites.get(q.id);
+  return d && (!q.expiresAt || d.expiresAt > q.expiresAt.$gt) ? d : null;
+} });
+TextXInvitation.deleteOne = async (q) => ({ deletedCount: storedInvites.delete(q.id) ? 1 : 0 });
+
 async function inviteRun(mode, { auto = true, reply = "I'll pass it on to them!" } = {}) {
   const prev = process.env.TEXTX_INVITES;
   process.env.TEXTX_INVITES = mode;
@@ -1895,12 +1905,34 @@ test('invitation buttons: Accept texts the sender and adds the event; an unknown
     apiManager: { getPlugin: () => ({ execute: async (a) => { created.push(a); return { success: true }; } }) }
   };
   const hub = { ownerNotesFor: async () => '', callTool: async (name, args) => { sends.push({ name, args }); return { ok: true, result: { status: 'sent' } }; } };
-  const id = inv.remember({ what: 'BBQ', when: '2026-10-24T18:00', where: null, from: 'Sam', title: 'Sam', threadId: 't9', deviceId: 'd1' });
+  const id = await inv.remember({ what: 'BBQ', when: '2026-10-24T18:00', where: null, from: 'Sam', title: 'Sam', threadId: 't9', deviceId: 'd1' });
+  assert.equal(storedInvites.get(id)?.title, 'Sam', 'persisted with the thread title the reply prompt needs');
   const out = await inv.answer(agent, hub, id, 'a');
   assert.deepEqual(sends[0], { name: 'send_sms', args: { thread_id: 't9', text: 'Pat says count him in for Saturday!', requested_by_owner: true } });
   assert.equal(created[0].action, 'createEvent');
   assert.match(out, /Sent to Sam[\s\S]*Added to your calendar/);
   assert.match(await inv.answer(agent, hub, id, 'd'), /no longer have it/);
+});
+
+test('an invitation survives a restart: it is read back from the store, and an expired one is not', async () => {
+  const inv = await import('../../src/services/textx/invitations.js');
+  const id = await inv.remember({ what: 'Dinner', when: '2026-10-30T19:00', where: 'Lucia', from: 'Jo', title: 'Jo', threadId: 't3', deviceId: 'd1' });
+  // A fresh process has nothing in memory; recall must come from the store.
+  const back = await inv.recall(id);
+  assert.deepEqual(back, { from: 'Jo', title: 'Jo', what: 'Dinner', when: '2026-10-30T19:00', where: 'Lucia', threadId: 't3', deviceId: 'd1' });
+  storedInvites.get(id).expiresAt = new Date(Date.now() - 1000);
+  assert.equal(await inv.recall(id), null);
+});
+
+test('an invitation whose write fails is still answerable in this process', async () => {
+  const inv = await import('../../src/services/textx/invitations.js');
+  const orig = TextXInvitation.create;
+  TextXInvitation.create = async () => { throw new Error('not connected'); };
+  try {
+    const id = await inv.remember({ what: 'Lunch', when: null, where: null, from: 'Pat', title: 'Pat', threadId: 't4', deviceId: 'd1' });
+    assert.equal(storedInvites.has(id), false);
+    assert.equal((await inv.recall(id))?.what, 'Lunch');
+  } finally { TextXInvitation.create = orig; }
 });
 
 test('mayBeInvite gates the model call', async () => {

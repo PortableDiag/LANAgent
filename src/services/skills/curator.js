@@ -147,6 +147,16 @@ export class Curator {
     return report;
   }
 
+  /**
+   * Build the merge prompt for two skills.
+   * @param {object} keep - skill to keep
+   * @param {object} drop - skill to drop
+   * @returns {string} prompt
+   */
+  _buildMergePrompt(keep, drop) {
+    return `Two saved procedures (skills) of an AI agent overlap. If they describe the same task, merge them into ONE skill that keeps every useful step and every Gotchas line from both; answer JSON {"same":true,"description":"Use this skill when ...","body":"merged numbered steps, then ## Gotchas"}. If they are different tasks, answer {"same":false}.\n\n${SKILL_WRITING_RULES}\n\n### ${keep.name}\n${keep.description}\n\n${keep.body.slice(0, 4000)}\n\n### ${drop.name}\n${drop.description}\n\n${drop.body.slice(0, 4000)}`;
+  }
+
   async _mergeDuplicates(usage, { dryRun = false, excluded = new Set() } = {}) {
     const gen = this.providerManager?.generateAux || this.providerManager?.generateResponse;
     const result = { applied: [], planned: [] };
@@ -180,7 +190,7 @@ export class Curator {
       if (result.applied.length + result.planned.length >= MAX_MERGES || used.has(a.name) || used.has(b.name)) continue;
 
       const [keep, drop] = (usage[a.name]?.uses || 0) >= (usage[b.name]?.uses || 0) ? [a, b] : [b, a];
-      const prompt = `Two saved procedures (skills) of an AI agent overlap. If they describe the same task, merge them into ONE skill that keeps every useful step and every Gotchas line from both; answer JSON {"same":true,"description":"Use this skill when ...","body":"merged numbered steps, then ## Gotchas"}. If they are different tasks, answer {"same":false}.\n\n${SKILL_WRITING_RULES}\n\n### ${keep.name}\n${keep.description}\n\n${keep.body.slice(0, 4000)}\n\n### ${drop.name}\n${drop.description}\n\n${drop.body.slice(0, 4000)}`;
+      const prompt = this._buildMergePrompt(keep, drop);
 
       // The provider manager already fails over between providers; a failed proposal just skips this pair.
       const res = await gen.call(this.providerManager, prompt, { maxTokens: 1500, temperature: 0, auxTask: 'skill-merge' }).catch(err => {
@@ -219,6 +229,88 @@ export class Curator {
     }
 
     return result;
+  }
+
+  /**
+   * Manually merge two managed skills by name, using the LLM-based merge logic.
+   * Bypasses the automatic similarity threshold and merge limit.
+   * @param {string} skillNameA - first skill name
+   * @param {string} skillNameB - second skill name
+   * @param {object} [options] - options
+   * @param {boolean} [options.dryRun=false] - if true, only return the merge proposal without applying
+   * @returns {Promise<object>} merge proposal or result
+   */
+  async mergeSkills(skillNameA, skillNameB, { dryRun = false } = {}) {
+    const gen = this.providerManager?.generateAux || this.providerManager?.generateResponse;
+    if (!gen) {
+      throw new Error('No provider manager available for merge');
+    }
+
+    if (!skillNameA || !skillNameB || skillNameA === skillNameB) throw new Error('Name two different skills to merge');
+
+    // Retrieve skills
+    const skillA = await this.service.get(skillNameA);
+    const skillB = await this.service.get(skillNameB);
+    if (!skillA) throw new Error(`Skill not found: ${skillNameA}`);
+    if (!skillB) throw new Error(`Skill not found: ${skillNameB}`);
+
+    // Verify both are managed and not pinned
+    const usage = await this.service.usage();
+    if (!isManaged(skillA)) throw new Error(`Skill ${skillNameA} is not managed (must be auto or peer source)`);
+    if (!isManaged(skillB)) throw new Error(`Skill ${skillNameB} is not managed (must be auto or peer source)`);
+    if (usage[skillNameA]?.pinned) throw new Error(`Skill ${skillNameA} is pinned and cannot be merged`);
+    if (usage[skillNameB]?.pinned) throw new Error(`Skill ${skillNameB} is pinned and cannot be merged`);
+
+    // Determine which to keep (more uses)
+    const usesA = usage[skillNameA]?.uses || 0;
+    const usesB = usage[skillNameB]?.uses || 0;
+    const [keep, drop] = usesA >= usesB ? [skillA, skillB] : [skillB, skillA];
+
+    // The provider manager already fails over between providers; no retry on top.
+    const prompt = this._buildMergePrompt(keep, drop);
+    let res;
+    try {
+      res = await gen.call(this.providerManager, prompt, { maxTokens: 1500, temperature: 0, auxTask: 'skill-merge' });
+    } catch (err) {
+      throw new Error(`LLM merge proposal failed for ${keep.name}/${drop.name}: ${err.message}`);
+    }
+
+    // Parse response
+    let d = null;
+    try {
+      d = JSON.parse(String(res?.content || '').match(/\{[\s\S]*\}/)?.[0] || 'null');
+    } catch {
+      d = null;
+    }
+    if (d && d.same === false) {
+      throw new Error(`${keep.name} and ${drop.name} describe different tasks; nothing was merged`);
+    }
+    if (!d?.same || !d.body || !d.description) {
+      throw new Error(`LLM did not return a valid merge proposal for ${keep.name} and ${drop.name}`);
+    }
+
+    const proposal = {
+      kept: keep.name,
+      archived: drop.name,
+      description: d.description,
+      body: d.body
+    };
+
+    if (dryRun) {
+      return { dryRun: true, proposal };
+    }
+
+    // Apply merge
+    await this.service.update(keep.name, { description: d.description, body: d.body }, {
+      actor: 'curator',
+      reason: `manually merged ${drop.name} into it`
+    });
+    await this.service.archive(drop.name, {
+      actor: 'curator',
+      reason: `manually merged into ${keep.name}`
+    });
+
+    return { dryRun: false, merged: { kept: keep.name, archived: drop.name } };
   }
 }
 

@@ -87,3 +87,18 @@ test('a question about light schedules is read from the schedules; anything else
   assert.equal(schedulesInWords([{ deviceName: 'Master Toilet', action: 'color', settings: { color: 'bright white' }, when: 'every day at 7:00 AM' }], 'Master Toilet'), 'One schedule:\n- Master Toilet: set to bright white, every day at 7:00 AM');
   assert.equal(schedulesInWords([], 'Master Toilet'), 'There is no schedule for Master Toilet.');
 });
+
+test('toggle, warmer/cooler and spoken brightness fractions are read directly', () => {
+  assert.deepEqual(read('toggle the Master Toilet light'), { device: 'Master Toilet', action: 'power', params: { device: 'Master Toilet', state: 'toggle' } });
+  assert.deepEqual(read('make the Master Toilet light warmer'), { device: 'Master Toilet', action: 'color', params: { device: 'Master Toilet', color: 'warm white' } });
+  assert.equal(read('make the kitchen strip cooler').params.color, 'cool white');
+  assert.equal(read('set the kitchen strip to half').params.level, 50);
+  assert.equal(read('kitchen strip half brightness').params.level, 50);
+  assert.equal(read('set the kitchen strip to a quarter').params.level, 25);
+  // A fraction that is not a level is not read as one; a relative step with no current level goes to the model.
+  assert.equal(read('turn on half the kitchen strip').action, 'power');
+  assert.equal(read('make the kitchen strip brighter'), null);
+  // Existing readings are unchanged.
+  assert.equal(read('set the kitchen strip to 30%').params.level, 30);
+  assert.equal(read('turn off the kitchen strip').params.state, 'off');
+});

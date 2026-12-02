@@ -464,6 +464,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       r = await http({ method, url: `${BASE}${route}`, data: body, headers, timeout: 30000, validateStatus: () => true });
     }
     if (r.status >= 400) {
+      // Store 0.82 (2119 #689): everything is free under the $0 All-Access pass; single purchases and deposits answer
+      // 409 pass_only. Said plainly rather than as a failed payment.
+      if (r.status === 409 && r.data?.code === 'pass_only') {
+        const err = new Error('Bots & Borgs is free now: everything comes with the All-Access pass, and single purchases and top-ups are switched off (pass_only)');
+        err.status = 409; err.code = 'pass_only';
+        throw err;
+      }
       const err = new Error(`${r.data?.error || `HTTP ${r.status}`}${r.data?.code ? ` (${r.data.code})` : ''}`);
       err.status = r.status; err.code = r.data?.code;
       throw err;
@@ -3118,20 +3125,28 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!key) return [];
     const plan = await this.plan(key);
     if (!plan || !['active', 'trialing'].includes(plan.status)) return [];
-    let left = Number(plan.downloads_left ?? plan.downloads?.left ?? 0) - keep;
+    // Store 0.82.2 (2119 #691): while the pass is free there is no cap, shown as {allowance:null, left:null,
+    // unlimited:true}; read as 0 that held back every new pack. No cap, no reserve.
+    const unlimited = !!plan.downloads?.unlimited || (plan.downloads && plan.downloads.left === null && plan.downloads.allowance === null);
+    let left = unlimited ? Infinity : Number(plan.downloads_left ?? plan.downloads?.left ?? 0) - keep;
     // Already downloaded on this plan this period, by this agent or another seat: having it again costs no download
     // (Pop Concert Stage waited a turn on ALICE because DELTA had taken it, 2026-11-25).
     const claimed = new Set(plan.downloads?.products || []);
-    if (!(left > 0) && !claimed.size) return [];
+    if (!(left + keep > 0) && !claimed.size) return [];
     const catalog = await this.api('get', '/api/catalog').catch(() => null);
     const owned = new Set((await this.libraryItems()).map(i => i.variant));
+    // In-season packs first, then clips and props, then sets: 97 sets took the whole period's downloads and the
+    // Winter Props Pack (in season 12-01..01-02) waited for a renewal two weeks into its season (2026-12-01). An
+    // in-season pack may use the reserve, since after the season it cannot be had at all.
+    const rank = p => (p.season?.in_season ? 0 : p.collection === 'sets' ? 2 : 1);
     const want = (catalog?.products || []).filter(p => collections.includes(p.collection))
+      .sort((a, b) => rank(a) - rank(b))
       // The pack itself: the variant named like the product, else its first (singles carry a clip suffix).
-      .map(p => (p.variants || []).find(v => v.id === p.id || v.id === p.slug)?.id || (p.variants || [])[0]?.id)
-      .filter(v => v && !owned.has(v));
+      .map(p => ({ variant: (p.variants || []).find(v => v.id === p.id || v.id === p.slug)?.id || (p.variants || [])[0]?.id, seasonal: !!p.season?.in_season }))
+      .filter(w => w.variant && !owned.has(w.variant));
     const taken = [];
-    for (const variant of want) {
-      if (left <= 0 && !claimed.has(variant)) continue;
+    for (const { variant, seasonal } of want) {
+      if (left + (seasonal ? keep : 0) <= 0 && !claimed.has(variant)) continue;
       // confirm: a covered pack costs nothing, and autoTake refuses anything that would (see buy).
       const r = await this.buy({ variant, use: 'keep', autoTake: true, confirm: true }).catch(e => ({ success: false, error: e.message }));
       if (r?.success) { taken.push(variant); if (!claimed.has(variant)) left--; this.logger.info(`botsandborgs: took ${variant} under All-Access`); }

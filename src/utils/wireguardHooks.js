@@ -47,3 +47,24 @@ export async function reassertPostUp({ confPath = `/etc/wireguard/wg0.conf`, ifa
   }
   return restored;
 }
+
+/**
+ * Read-only audit: which guarded PostUp rules are missing right now. Runs only the
+ * presence checks (the part before `||`), never the restore, so a status read cannot
+ * change the firewall. Route adds carry no check and are not audited.
+ *
+ * @param {Object} options
+ * @param {string} [options.confPath='/etc/wireguard/wg0.conf'] - Path to WireGuard config
+ * @param {string} [options.iface='wg0'] - WireGuard interface name
+ * @param {Function} [options.run=execAsync] - Function to execute shell commands
+ * @returns {Promise<Array<{check: string, cmd: string}>>} Missing rules: the check that failed and the PostUp line that restores it
+ */
+export async function checkPostUp({ confPath = '/etc/wireguard/wg0.conf', iface = 'wg0', run = execAsync } = {}) {
+  const hooks = idempotentPostUp(await readFile(confPath, 'utf8'), iface);
+  const missing = [];
+  for (const { cmd, check } of hooks) {
+    if (!check) continue;
+    try { await run(`${check} 2>/dev/null`); } catch { missing.push({ check, cmd }); }
+  }
+  return missing;
+}

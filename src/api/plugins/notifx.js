@@ -76,6 +76,18 @@ export default class NotifXPlugin extends BasePlugin {
         examples: ['stop telling me about the doorbell', 'remove the delivery watch', 'disable the telegram notification for ring doorbell alerts', 'stop the doorbell alerts', 'stop watching ring notifications', 'turn off the notification watch for my bank']
       },
       {
+        command: 'snooze',
+        description: 'Mute a notification watch for a while without removing it (by its name, app or id); `minutes` (default 60, at most a week). `minutes: 0` or unsnooze ends it early',
+        usage: 'snooze({ name: "Doorbell", minutes: 120 })',
+        examples: ['mute the doorbell alerts for an hour', 'snooze the delivery watch for 2 hours', 'pause the ring notifications until tonight']
+      },
+      {
+        command: 'unsnooze',
+        description: 'Unmute a snoozed notification watch now (by its name, app or id)',
+        usage: 'unsnooze({ name: "Doorbell" })',
+        examples: ['unmute the doorbell alerts', 'resume the delivery watch']
+      },
+      {
         command: 'watches',
         description: 'List the notification watches set on the paired NotifX phones',
         usage: 'watches()',
@@ -142,6 +154,8 @@ export default class NotifXPlugin extends BasePlugin {
         case 'watch': return await this.watch(data);
         case 'unwatch': return await this.unwatch(data);
         case 'watches': return await this.watches();
+        case 'snooze': return await this.snooze(data, Number(data.minutes ?? (data.hours != null ? Number(data.hours) * 60 : 60)));
+        case 'unsnooze': return await this.snooze(data, 0);
         case 'search': return await this.search(data);
         case 'active': return await this.active(data);
         case 'apps': return await this.apps();
@@ -360,6 +374,29 @@ export default class NotifXPlugin extends BasePlugin {
     return removed.length ? { success: true, result: `Stopped watching: ${removed.join(', ')}.` } : { success: false, error: `No watch matches "${q}".` };
   }
 
+  /** Mute (minutes > 0) or unmute (0) the watches matching a name, app or id, on the agent's own record. */
+  async snooze(data, minutes) {
+    if (!Number.isFinite(minutes) || minutes < 0) return { success: false, error: 'For how many minutes?' };
+    const t = await this.targets(data.phone);
+    if (t.error) return { success: false, error: t.error };
+    const q = String(data.name || data.watchId || data.watch_id || data.app || '').toLowerCase();
+    if (!q) return { success: false, error: `Which watch should I ${minutes ? 'mute' : 'unmute'}?` };
+    const ms = Math.min(minutes, 7 * 24 * 60) * 60000;
+    const done = [];
+    for (const d of t.list) {
+      for (const w of [...(d.notifxWatches || [])]) {
+        const names = [w.watchId, w.name, ...(w.packages || [])].map(v => String(v || '').toLowerCase());
+        if (!names.some(v => v && (v === q || v.includes(q)))) continue;
+        if (ms) await this.hub.notifx.snooze(d, w.watchId, ms); else await this.hub.notifx.unsnooze(d, w.watchId);
+        done.push(`${w.name || w.watchId}${t.list.length > 1 ? ` (${this.label(d)})` : ''}`);
+      }
+    }
+    if (!done.length) return { success: false, error: `No watch matches "${q}".` };
+    if (!ms) return { success: true, result: `Unmuted: ${done.join(', ')}.` };
+    const until = new Date(Date.now() + ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    return { success: true, result: `Muted until ${until}: ${done.join(', ')}. The watch stays set.` };
+  }
+
   async watches() {
     const t = await this.targets();
     if (t.error) return { success: false, error: t.error };
@@ -369,7 +406,8 @@ export default class NotifXPlugin extends BasePlugin {
       const meta = this.hub.notifx.meta(x.d, w.watch_id);
       const empty = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
       const cond = ['title_contains', 'text_contains', 'text_excludes', 'channel', 'regex'].filter(k => !empty(w[k])).map(k => `${k.replace('_', ' ')} ${Array.isArray(w[k]) ? w[k].join('/') : w[k]}`).join(', ');
-      return `• ${meta?.name || w.name || w.watch_id}${several ? ` [${this.label(x.d)}]` : ''}: ${(w.packages || []).join(', ')}${cond ? ` (${cond})` : ''}`;
+      const muted = meta?.snoozedUntil > Date.now() ? ` — muted until ${new Date(meta.snoozedUntil).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : '';
+      return `• ${meta?.name || w.name || w.watch_id}${several ? ` [${this.label(x.d)}]` : ''}: ${(w.packages || []).join(', ')}${cond ? ` (${cond})` : ''}${muted}`;
     }));
     return { success: true, result: rows.length ? `Watching for:\n${rows.join('\n')}` : 'No notification watches are set.' };
   }

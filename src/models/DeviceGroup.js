@@ -400,4 +400,75 @@ deviceGroupSchema.statics.bulkRemoveTags = async function(groupIds, tags) {
   }
 };
 
+/**
+ * Atomically add a device to a group. Idempotent: a device already in the group
+ * is left as-is (the group is returned unchanged).
+ *
+ * Not $addToSet: devices are subdocuments with an auto _id, so every pushed
+ * object is distinct and $addToSet would never dedupe. The filter on
+ * devices.deviceId makes the push conditional instead, in one atomic update.
+ * @param {string} groupId - The ID of the group
+ * @param {string} deviceId - The device ID to add
+ * @param {string} [deviceName=''] - Optional device name
+ * @returns {Promise<Object>} - The updated group document
+ */
+deviceGroupSchema.statics.addDeviceToGroup = async function(groupId, deviceId, deviceName = '') {
+  if (!deviceId) throw new Error('deviceId is required');
+  try {
+    const group = await retryOperation(() =>
+      this.findOneAndUpdate(
+        { _id: groupId, 'devices.deviceId': { $ne: deviceId } },
+        { $push: { devices: { deviceId, deviceName } }, $set: { updatedAt: new Date() } },
+        { new: true }
+      )
+    );
+
+    if (!group) {
+      // Either the group does not exist or the device is already a member.
+      const existing = await retryOperation(() => this.findById(groupId));
+      if (!existing) throw new Error(`Group with ID ${groupId} not found`);
+      return existing;
+    }
+
+    // Invalidate cache after mutation
+    cache.flushAll();
+
+    return group;
+  } catch (error) {
+    logger.error('Failed to add device to group', { groupId, deviceId, deviceName, error: error.message });
+    throw error;
+  }
+};
+
+/**
+ * Atomically remove a device from a group using $pull.
+ * Safe for concurrent modifications and clears cache after success.
+ * @param {string} groupId - The ID of the group
+ * @param {string} deviceId - The device ID to remove
+ * @returns {Promise<Object>} - The updated group document
+ */
+deviceGroupSchema.statics.removeDeviceFromGroup = async function(groupId, deviceId) {
+  try {
+    const group = await retryOperation(() =>
+      this.findByIdAndUpdate(
+        groupId,
+        { $pull: { devices: { deviceId } }, $set: { updatedAt: new Date() } },
+        { new: true }
+      )
+    );
+
+    if (!group) {
+      throw new Error(`Group with ID ${groupId} not found`);
+    }
+
+    // Invalidate cache after mutation
+    cache.flushAll();
+
+    return group;
+  } catch (error) {
+    logger.error('Failed to remove device from group', { groupId, deviceId, error: error.message });
+    throw error;
+  }
+};
+
 export const DeviceGroup = mongoose.model('DeviceGroup', deviceGroupSchema);

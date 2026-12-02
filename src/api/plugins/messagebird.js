@@ -69,11 +69,13 @@ export default class MessageBirdPlugin extends BasePlugin {
       {
         command: 'listMessages',
         description: 'Retrieve paginated message history with optional filtering',
-        usage: 'listMessages({ limit: 20, offset: 0, status: "delivered", direction: "mt" })',
+        usage: 'listMessages({ limit: 20, offset: 0, status: "delivered", direction: "mt", dateFrom: "2024-01-01T00:00:00Z", dateTo: "2024-12-31T23:59:59Z" })',
         examples: [
           'list recent messages',
           'show message history for last week',
-          'get all delivered messages'
+          'get all delivered messages',
+          'list messages from January 2024',
+          'show messages between two dates'
         ]
       }
     ];
@@ -340,9 +342,11 @@ export default class MessageBirdPlugin extends BasePlugin {
    * @param {number} [params.offset=0] - Offset for pagination.
    * @param {string} [params.status] - Filter by message status (e.g., 'delivered', 'failed').
    * @param {string} [params.direction] - Filter by direction ('mt' for mobile terminated, 'mo' for mobile originated).
+   * @param {string} [params.dateFrom] - ISO 8601 date string to filter messages from (inclusive).
+   * @param {string} [params.dateTo] - ISO 8601 date string to filter messages to (inclusive).
    * @returns {Promise<{success: boolean, data?: Object, error?: string}>}
    */
-  async listMessages({ limit, offset, status, direction } = {}) {
+  async listMessages({ limit, offset, status, direction, dateFrom, dateTo } = {}) {
     // Parameters extracted from natural language often arrive as numeric
     // strings ("10"), so accept anything that converts to an integer.
     const toInt = (value) => (value === undefined || value === null || value === '' ? undefined : Number(value));
@@ -368,12 +372,26 @@ export default class MessageBirdPlugin extends BasePlugin {
         throw new Error(`direction must be one of: ${allowedDirections.join(', ')}`);
       }
     }
+    if (dateFrom !== undefined) {
+      if (typeof dateFrom !== 'string' || isNaN(Date.parse(dateFrom))) {
+        throw new Error('dateFrom must be a valid ISO 8601 date string');
+      }
+    }
+    if (dateTo !== undefined) {
+      if (typeof dateTo !== 'string' || isNaN(Date.parse(dateTo))) {
+        throw new Error('dateTo must be a valid ISO 8601 date string');
+      }
+    }
 
     const queryParams = new URLSearchParams();
     queryParams.set('limit', String(limitNum ?? 20));
     queryParams.set('offset', String(offsetNum ?? 0));
     if (status) queryParams.set('status', status);
     if (direction) queryParams.set('direction', direction);
+    // The MessageBird list endpoint names its date range `from` / `until` and wants RFC 3339;
+    // any other parameter name is silently ignored and returns the unfiltered history.
+    if (dateFrom) queryParams.set('from', new Date(dateFrom).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+    if (dateTo) queryParams.set('until', new Date(dateTo).toISOString().replace(/\.\d{3}Z$/, 'Z'));
 
     const url = `${this.config.baseUrl}/messages?${queryParams.toString()}`;
     const headers = { Authorization: `AccessKey ${this.config.apiKey}` };

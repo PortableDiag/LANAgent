@@ -57,9 +57,13 @@ export function findSetting(text, colorNames = [], { avoid = null, random = Math
   if (pct) found.push({ action: 'brightness', params: { level: Math.max(1, Math.min(100, parseInt(pct[1], 10))) } });
   else if (/\b(full brightness|brightest|max(imum)? brightness)\b/.test(t)) found.push({ action: 'brightness', params: { level: 100 } });
   else if (/\b(dim it|dim the|dimmer|dim)\b/.test(t)) found.push({ action: 'brightness', params: { level: 20 } });
+  // Spoken fractions, only as a level ("half brightness", "to half"): "half the lights" is not one.
+  else if (/\bhalf brightness\b|\b(to|at) half\b/.test(t)) found.push({ action: 'brightness', params: { level: 50 } });
+  else if (/\bquarter brightness\b|\b(to|at) (a )?quarter\b/.test(t)) found.push({ action: 'brightness', params: { level: 25 } });
 
   const kelvin = t.match(/\b(\d{4})\s*k(elvin)?\b/);
-  const white = WHITES.find(w => t.includes(w));
+  // "Warmer" / "cooler" have no current temperature to step from here, so they mean the named white.
+  const white = WHITES.find(w => t.includes(w)) || (/\bwarmer\b/.test(t) ? 'warm white' : /\bcooler\b/.test(t) ? 'cool white' : null);
   if (kelvin) found.push({ action: 'temperature', params: { kelvin: Math.max(2000, Math.min(9000, parseInt(kelvin[1], 10))) } });
   else if (white) found.push({ action: 'color', params: { color: white } });
   else {
@@ -77,6 +81,8 @@ export function findSetting(text, colorNames = [], { avoid = null, random = Math
 
   const off = /\b(turn|switch|shut|put|flip|kill)\b[^.!?]*\boff\b|\boff\s*[.!]*$|\blights? out\b/.test(t);
   const on = /\b(turn|switch|put|flip)\b[^.!?]*\bon\b|\bon\s*[.!]*$/.test(t);
+  // "Toggle the light": the plugin's power action reads the current state and flips it.
+  if (/\btoggle\b/.test(t) && !found.length && !off && !on) return { action: 'power', params: { state: 'toggle' } };
   if (off && !found.length) return on ? null : { action: 'power', params: { state: 'off' } };
   if (on && !found.length) return { action: 'power', params: { state: 'on' } };
   if (off) return null; // "off" with a colour: unclear

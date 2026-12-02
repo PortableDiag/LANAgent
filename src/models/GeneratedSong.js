@@ -255,4 +255,29 @@ GeneratedSongSchema.statics.getGenerationStats = async function() {
   }
 };
 
+/**
+ * Mark song generations stuck in 'generating' as failed.
+ *
+ * A song is polled by MusicPlugin.pollForCompletion in memory (30 x 10 s); a restart while it
+ * polls leaves the row 'generating' for ever, and checkStatus() with no id then reports that
+ * orphan as "the most recent pending song" (two such rows from 2026-02 were still there in
+ * 2026-12). Anything older than the cutoff can no longer be polled by anyone.
+ *
+ * Provider health is NOT touched: that cache is a live 5-minute circuit, and an orphan from
+ * an old restart says nothing about whether the provider works now.
+ *
+ * @param {number} [timeoutMinutes=30] - well above the 5-minute poll window
+ * @returns {Promise<number>} number of rows marked failed
+ */
+GeneratedSongSchema.statics.failStuckGenerations = async function(timeoutMinutes = 30) {
+  const cutoff = new Date(Date.now() - timeoutMinutes * 60000);
+  const result = await this.updateMany(
+    { status: 'generating', createdAt: { $lt: cutoff } },
+    { $set: { status: 'failed', error: 'Generation timed out (no longer being polled)' } }
+  );
+  const n = result?.modifiedCount || 0;
+  if (n) logger.info(`Marked ${n} stuck song generation(s) as failed`);
+  return n;
+};
+
 export const GeneratedSong = mongoose.model('GeneratedSong', GeneratedSongSchema);

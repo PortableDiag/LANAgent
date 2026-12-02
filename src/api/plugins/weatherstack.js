@@ -3,6 +3,7 @@ import { PluginSettings } from '../../models/PluginSettings.js';
 import axios from 'axios';
 import { retryOperation } from '../../utils/retryUtils.js';
 import { safeJsonParse } from '../../utils/jsonUtils.js';
+import NodeCache from 'node-cache';
 
 export default class WeatherstackPlugin extends BasePlugin {
   constructor(agent) {
@@ -77,7 +78,14 @@ export default class WeatherstackPlugin extends BasePlugin {
     };
 
     this.initialized = false;
-    this.cache = new Map();
+    // In-memory cache with TTL support (node-cache)
+    this.cache = new NodeCache({ checkperiod: 120 });
+    // TTL values in seconds for different weather data types
+    this.CACHE_TTL = {
+      current: 300,      // 5 minutes
+      forecast: 1800,    // 30 minutes
+      historical: 86400  // 24 hours
+    };
   }
 
   async initialize() {
@@ -172,10 +180,25 @@ export default class WeatherstackPlugin extends BasePlugin {
     return parsed;
   }
 
+  /**
+   * A cached answer for this key, or null. An Open-Meteo answer is cached for internal callers only: its free API is
+   * non-commercial, so a paid gateway call (_caller 'external') must never be handed one, even from the cache.
+   */
+  cachedResult(key, _caller) {
+    const hit = this.cache.get(key);
+    if (!hit) return null;
+    if (_caller === 'external' && hit.source === 'open-meteo') return null;
+    return hit;
+  }
+
   async getCurrentWeather({ location, _caller }) {
     this.validateParams({ location }, {
       location: { required: true, type: 'string' }
     });
+
+    const cacheKey = `current:${String(location).trim().toLowerCase()}`;
+    const cached = this.cachedResult(cacheKey, _caller);
+    if (cached) return cached;
 
     try {
       const url = `${this.config.baseUrl}/current?access_key=${this.config.apiKey}&query=${encodeURIComponent(location)}`;
@@ -185,10 +208,16 @@ export default class WeatherstackPlugin extends BasePlugin {
       if (data.error) {
         throw new Error(data.error.info);
       }
-      return { success: true, data };
+      const result = { success: true, data };
+      this.cache.set(cacheKey, result, this.CACHE_TTL.current);
+      return result;
     } catch (error) {
       this.logger.error('getCurrentWeather error:', error.message);
-      return await this.viaOpenMeteo('current', { location, _caller }, error);
+      const fallbackResult = await this.viaOpenMeteo('current', { location, _caller }, error);
+      if (fallbackResult.success) {
+        this.cache.set(cacheKey, fallbackResult, this.CACHE_TTL.current);
+      }
+      return fallbackResult;
     }
   }
 
@@ -219,6 +248,10 @@ export default class WeatherstackPlugin extends BasePlugin {
       date: { required: true, type: 'string' }
     });
 
+    const cacheKey = `historical:${String(location).trim().toLowerCase()}:${date}`;
+    const cached = this.cachedResult(cacheKey, _caller);
+    if (cached) return cached;
+
     try {
       const url = `${this.config.baseUrl}/historical?access_key=${this.config.apiKey}&query=${encodeURIComponent(location)}&historical_date=${encodeURIComponent(date)}`;
       const response = await retryOperation(() => axios.get(url), { retries: 1, context: 'getHistoricalWeather' });
@@ -227,10 +260,16 @@ export default class WeatherstackPlugin extends BasePlugin {
       if (data.error) {
         throw new Error(data.error.info);
       }
-      return { success: true, data };
+      const result = { success: true, data };
+      this.cache.set(cacheKey, result, this.CACHE_TTL.historical);
+      return result;
     } catch (error) {
       this.logger.error('getHistoricalWeather error:', error.message);
-      return await this.viaOpenMeteo('historical', { location, date, _caller }, error);
+      const fallbackResult = await this.viaOpenMeteo('historical', { location, date, _caller }, error);
+      if (fallbackResult.success) {
+        this.cache.set(cacheKey, fallbackResult, this.CACHE_TTL.historical);
+      }
+      return fallbackResult;
     }
   }
 
@@ -244,6 +283,10 @@ export default class WeatherstackPlugin extends BasePlugin {
     });
     days = Math.max(1, Math.min(16, Number(days) || 3));
 
+    const cacheKey = `forecast:${String(location).trim().toLowerCase()}:${days}`;
+    const cached = this.cachedResult(cacheKey, _caller);
+    if (cached) return cached;
+
     try {
       const url = `${this.config.baseUrl}/forecast?access_key=${this.config.apiKey}&query=${encodeURIComponent(location)}&forecast_days=${encodeURIComponent(days)}`;
       const response = await retryOperation(() => axios.get(url), { retries: 1, context: 'getWeatherForecast' });
@@ -252,10 +295,16 @@ export default class WeatherstackPlugin extends BasePlugin {
       if (data.error) {
         throw new Error(data.error.info);
       }
-      return { success: true, data };
+      const result = { success: true, data };
+      this.cache.set(cacheKey, result, this.CACHE_TTL.forecast);
+      return result;
     } catch (error) {
       this.logger.error('getWeatherForecast error:', error.message);
-      return await this.viaOpenMeteo('forecast', { location, days, _caller }, error);
+      const fallbackResult = await this.viaOpenMeteo('forecast', { location, days, _caller }, error);
+      if (fallbackResult.success) {
+        this.cache.set(cacheKey, fallbackResult, this.CACHE_TTL.forecast);
+      }
+      return fallbackResult;
     }
   }
 
@@ -305,7 +354,7 @@ export default class WeatherstackPlugin extends BasePlugin {
 
   async cleanup() {
     this.logger.info(`Cleaning up ${this.name} plugin...`);
-    this.cache.clear();
+    this.cache.flushAll();
     await PluginSettings.clearCache(this.name);
     this.initialized = false;
   }

@@ -51,7 +51,9 @@ export const TOOLS = ['send_sms', 'schedule_message', 'list_threads', 'read_thre
   // TextX 0.4.81 (4293 #521): forward the last incoming text to 7726, then block the number and delete the conversation
   'report_spam',
   // TextX 0.4.92 (2119 #458): translate a message on the phone (ML Kit, no cloud), group Translate, off by default
-  'translate_text'];
+  'translate_text',
+  // TextX 0.5.2: its own Read contact photos switch
+  'get_contact_photo'];
 // The † tools of §5: they wait on the user's tap on the phone (§6.5), so their results can come
 // back long after the request that asked for them.
 export const CONFIRMED_TOOLS = new Set(['send_sms', 'schedule_message', 'update_scheduled', 'send_scheduled_now',
@@ -1096,7 +1098,7 @@ export class TextXHub {
       const replied = await this.autoReply(device, { threadId, title, recent, m, mode: this.replyMode(device, body), forms: this.replyForms(device, body), maxSeconds: Number(body.max_seconds) || null, notes: threadNotes(body), invite: { mode, inv } });
       declined = replied === 'sent' && mode === 'decline';
     }
-    const id = invites.remember({ ...inv, from, title, threadId, deviceId: device.id });
+    const id = await invites.remember({ ...inv, from, title, threadId, deviceId: device.id });
     const calLine = mode === 'ask' && !declined ? await invites.calendarLine(this.agent, inv.when) : '';
     const n = invites.notice({ id, mode, inv, from, declined, calLine });
     this.logger.info?.(`TextX: invitation in "${title}" (${inv.what}${inv.when ? ` ${inv.when}` : ''}), mode ${mode}${declined ? ', declined' : ''}`);

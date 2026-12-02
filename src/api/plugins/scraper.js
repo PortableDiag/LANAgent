@@ -1638,6 +1638,9 @@ export default class ScraperPlugin extends BasePlugin {
       this.browser = null;
     }
     if (this.ssBrowser) {
+      // Let an in-flight screenshot (about 4s each) finish before its browser is
+      // closed under it; bounded so an unload or shutdown never waits long.
+      try { await this.ssLimiter?.drain({ timeoutMs: 3000 }); } catch { /* DRAIN_TIMEOUT: close anyway */ }
       try { await this.ssBrowser.close(); } catch { /* already dead */ }
       this.ssBrowser = null;
     }

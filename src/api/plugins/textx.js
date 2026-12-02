@@ -118,7 +118,9 @@ const FIRST_TOOL = {
   tabs: 'manage_tabs', templates: 'templates', gif: 'gif_search', edit: 'list_threads', forward: 'list_threads',
   deleteThread: 'list_threads', reportSpam: 'report_spam', blockRules: 'block_rules', settings: 'app_settings', pendingMms: 'pending_mms', backup: 'backup',
   // TextX 0.4.92
-  translate: 'translate_text'
+  translate: 'translate_text',
+  // TextX 0.5.2
+  contactPhoto: 'get_contact_photo'
 };
 
 const LANGS = { english: 'en', spanish: 'es', french: 'fr', german: 'de', italian: 'it', portuguese: 'pt', dutch: 'nl', russian: 'ru',
@@ -331,6 +333,12 @@ export default class TextXPlugin extends BasePlugin {
         description: "Look up a contact's phone numbers on the user's phone",
         usage: 'contact({ query: "Sam" })  (query "all" lists the contacts saved from the phone)',
         examples: ["what is Sam's number", 'look up the plumber in my contacts']
+      },
+      {
+        command: 'contactPhoto',
+        description: "Show a contact's photo from the user's phone (TextX get_contact_photo), and say what it shows if asked",
+        usage: 'contactPhoto({ contact: "Sam", question: "" })  (or { number: "+15550100" })',
+        examples: ["show me Sam's contact photo", "what does mom's contact picture look like", "send me the photo I have for the plumber"]
       },
       {
         command: 'watch',
@@ -558,6 +566,7 @@ export default class TextXPlugin extends BasePlugin {
         case 'search': return await this.search(data);
         case 'translate': return await this.translate(data);
         case 'contact': return await this.contact(data);
+        case 'contactPhoto': return await this.contactPhoto(data);
         case 'watch': return await this.watch(data);
         case 'unwatch': return await this.unwatch(data);
         case 'status': return await this.status();
@@ -1019,6 +1028,51 @@ export default class TextXPlugin extends BasePlugin {
     await hub.learnContacts(r.result, 'a contact lookup');
     const list = (r.result || []).map(line);
     return { success: true, result: list.length ? list.join('\n') : `No contact matches "${query}".` };
+  }
+
+  /**
+   * TextX 0.5.2 get_contact_photo {number} → a JPEG ≤1280 px / 256 KB (data_b64, plus the same in frames). Its own
+   * "Read contact photos" switch, off by default; a Private number on the contact hides the photo (not_found).
+   * The picture goes back to the user; a question about it goes to the vision model.
+   */
+  async contactPhoto(data) {
+    const who = String(data.number || data.contact || data.name || data.query || data.to || '').trim();
+    if (!who) return { success: false, error: 'Whose contact photo?' };
+    const res = await this.resolveRecipients(who);
+    if (res.error) return { success: false, error: res.error };
+    if (res.numbers.length !== 1) return { success: false, error: `Which one of ${who}'s contacts did you mean?` };
+    const r = await this.call('get_contact_photo', { number: res.numbers[0] });
+    if (!r.ok) {
+      const code = r.error?.code;
+      if (code === 'not_allowed') return { success: false, error: 'Reading contact photos is off for this agent in TextX. Turn on Read contact photos in TextX: Settings › Assistants › this agent.' };
+      if (code === 'not_found') return { success: true, result: `There's no contact photo for ${who} on the phone (or that contact is private).` };
+      if (code === 'permission_denied') return { success: false, error: "TextX doesn't have Android's Contacts permission, so it can't read contact photos." };
+      return errorResult(r);
+    }
+    const a = r.result || {};
+    const b64 = a.data_b64 || a.frames?.[0]?.data_b64;
+    if (!b64) return { success: false, error: 'The phone answered without a picture.' };
+    const buffer = Buffer.from(b64, 'base64');
+    const label = numberish(who) ? who : `${who}'s contact photo`;
+    let seen = '';
+    const question = String(data.question || '').trim();
+    if (question || /\b(look like|what('?s| is| does)|describe|who is in)\b/i.test(String(data._context?.originalInput || ''))) {
+      const { describeImages, VISION_CAVEAT } = await import('../../utils/describeImages.js');
+      const [d] = await describeImages(this.agent.providerManager, [{ name: 'contact photo', mime: a.mime || 'image/jpeg', buffer }],
+        question || String(data._context?.originalInput || ''));
+      seen = d?.text ? `\n${untrusted('PICTURE contact photo', d.text)}\n${VISION_CAVEAT}` : '';
+    }
+    // A file on disk reaches the chat as a photo (agent.js result.file); Telegram captions stop at 1024 characters.
+    const { tmpdir } = await import('os');
+    const { join } = await import('path');
+    const { writeFile, unlink } = await import('fs/promises');
+    const path = join(tmpdir(), `textx-contact-photo-${Date.now()}.jpg`);
+    await writeFile(path, buffer);
+    setTimeout(() => unlink(path).catch(() => {}), 10 * 60_000).unref?.();
+    return {
+      success: true, file: { path, filename: 'contact-photo.jpg' },
+      result: `${label}${a.width ? ` (${a.width}×${a.height})` : ''}.${seen}`.slice(0, 1000)
+    };
   }
 
   async watch(data) {

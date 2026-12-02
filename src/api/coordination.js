@@ -104,6 +104,23 @@ router.get('/stats', async (req, res) => {
 });
 
 /**
+ * GET /api/coordination/:intentHash
+ * Retrieve a single coordination intent by its unique hash
+ */
+router.get('/:intentHash', async (req, res) => {
+    try {
+        const intent = await AgentCoordination.findOne({ intentHash: req.params.intentHash }).lean();
+        if (!intent) {
+            return res.status(404).json({ success: false, error: 'Intent not found' });
+        }
+        res.json({ success: true, intent });
+    } catch (err) {
+        logger.error('Get intent error:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+/**
  * GET /api/coordination/participants/:participantId/reputation
  * Get reputation score and reliability metrics for a coordination participant
  */

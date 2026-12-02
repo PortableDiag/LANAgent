@@ -121,3 +121,90 @@ test('getDetection handles HTTP errors', async () => {
     axios.get = originalGet;
   }
 });
+
+test('listRules passes filter to the API and includes it in the cache key', async () => {
+  const plugin = new GoogleSecOpsPlugin({ logger: console });
+  plugin.config = { baseUrl: 'https://secops.example', accessToken: 'token' };
+
+  // Mock cache to observe set key
+  const cacheStore = new Map();
+  plugin.cache = {
+    get: (key) => cacheStore.get(key),
+    set: (key, val) => { cacheStore.set(key, val); }
+  };
+
+  let axiosGetCalls = [];
+  const originalGet = axios.get;
+  axios.get = async (url, config) => {
+    axiosGetCalls.push({ url, config });
+    return { data: { rules: [] } };
+  };
+
+  try {
+    const result = await plugin.execute({
+      action: 'listRules',
+      filter: 'display_name:test',
+      forceRefresh: true
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(axiosGetCalls.length, 1);
+    const call = axiosGetCalls[0];
+    assert.equal(call.url, 'https://secops.example/v1alpha/detectionengine/rules');
+    assert.deepEqual(call.config.params, { filter: 'display_name:test' });
+
+    // Check cache key includes the filter
+    const expectedKey = 'googlesecops:rules:list:::display_name:test';
+    assert.ok(cacheStore.has(expectedKey), `Cache key ${expectedKey} not found`);
+  } finally {
+    axios.get = originalGet;
+  }
+});
+
+test('listAllRules forwards filter to each page request', async () => {
+  const plugin = new GoogleSecOpsPlugin({ logger: console });
+  plugin.config = { baseUrl: 'https://secops.example', accessToken: 'token' };
+
+  const requests = [];
+  plugin.listRules = async ({ pageSize, pageToken, forceRefresh, filter }) => {
+    requests.push({ pageSize, pageToken, forceRefresh, filter });
+
+    if (!pageToken) {
+      return {
+        success: true,
+        data: { rules: [{ id: 'r1' }], nextPageToken: 'page-2' }
+      };
+    }
+    if (pageToken === 'page-2') {
+      return {
+        success: true,
+        data: { rules: [{ id: 'r2' }], next_page_token: 'page-3' }
+      };
+    }
+    return { success: true, data: { rules: [{ id: 'r3' }] } };
+  };
+
+  const result = await plugin.execute({
+    action: 'listAllRules',
+    pageSize: 2,
+    forceRefresh: true,
+    filter: 'reference_lists:allowlist'
+  });
+
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.rules, [
+    { id: 'r1' },
+    { id: 'r2' },
+    { id: 'r3' }
+  ]);
+  assert.equal(result.data.pageCount, 3);
+  assert.equal(result.data.totalRules, 3);
+  assert.deepEqual(
+    requests.map(({ pageToken }) => pageToken),
+    [undefined, 'page-2', 'page-3']
+  );
+  // Verify the filter was passed to each request
+  assert.ok(requests.every(req => req.filter === 'reference_lists:allowlist'));
+  assert.ok(requests.every(req => req.pageSize === 2));
+  assert.ok(requests.every(req => req.forceRefresh === true));
+});

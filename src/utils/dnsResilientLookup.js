@@ -27,6 +27,10 @@
 //   configurable backoff delays. Non-transient errors propagate immediately
 //   so genuinely-bad hostnames still fail fast.
 //
+//   An overall timeout (configurable via `timeout` option or `DNS_TIMEOUT_MS`
+//   env var) caps the total time spent in the retry sequence, preventing
+//   indefinite hangs when the resolver is completely unresponsive.
+//
 //   Emits operational events (`dns:retry`, `dns:success`, `dns:finalFailure`)
 //   and exposes aggregate statistics via `getStats()` so operators can monitor
 //   DNS resilience and adapt the retry policy to their environment.
@@ -67,6 +71,7 @@ const stats = {
   retries: 0,
   successesAfterRetry: 0,
   finalFailures: 0,
+  timeouts: 0,
   lastErrorTimestamp: null
 };
 
@@ -100,12 +105,28 @@ function resolveBackoffs(optionValue) {
 }
 
 /**
+ * Resolve the overall timeout for the retry sequence.
+ * 0 means no timeout. Falls back to DNS_TIMEOUT_MS env var.
+ */
+function resolveTimeout(optionValue) {
+  if (Number.isInteger(optionValue) && optionValue >= 0) return optionValue;
+  const env = process.env.DNS_TIMEOUT_MS;
+  if (env !== undefined && env.trim() !== '') {
+    const parsed = Number(env);
+    if (Number.isInteger(parsed) && parsed >= 0) return parsed;
+  }
+  return 0;
+}
+
+/**
  * Install the resilient DNS lookup wrapper.
  *
  * @param {Object} [options]
  * @param {number} [options.retries] - Retries after the first attempt (env DNS_RETRIES; default 3).
  * @param {number[]} [options.backoffDelays] - Delay before each retry in ms; the last value repeats
  *   (env DNS_BACKOFF_MS as a comma list; default 150,300,600,1200).
+ * @param {number} [options.timeout] - Overall timeout in ms for the entire retry sequence;
+ *   0 disables the timeout (env DNS_TIMEOUT_MS; default 0).
  * @param {EventEmitter} [options.emitter] - Receives the events below (default: exported `dnsEvents`).
  *
  * Events:
@@ -119,6 +140,7 @@ export function install(options = {}) {
 
   const retries = resolveRetries(options.retries);
   const backoffDelays = resolveBackoffs(options.backoffDelays);
+  const timeout = resolveTimeout(options.timeout);
   const emitter = options.emitter || dnsEvents;
   const delayFor = (attempt) => backoffDelays[Math.min(attempt, backoffDelays.length - 1)];
 
@@ -149,8 +171,26 @@ export function install(options = {}) {
     const opts = typeof optionsOrCallback === 'function' ? undefined : optionsOrCallback;
     let attempt = 0;
     stats.totalLookups++;
+    let settled = false;
+    let timeoutId = null;
+
+    if (timeout > 0) {
+      timeoutId = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          const timeoutError = new Error(`DNS lookup timed out after ${timeout}ms for ${hostname}`);
+          timeoutError.code = 'DNS_TIMEOUT';
+          stats.timeouts++;
+          logger.warn(`DNS lookup timed out for ${hostname} after ${timeout}ms`);
+          cb(timeoutError);
+        }
+      }, timeout);
+    }
+
     const tryOnce = () => {
+      if (settled) return;
       const innerCb = (err, ...args) => {
+        if (settled) return;
         if (err && isTransient(err) && attempt < retries) {
           const delay = delayFor(attempt);
           attempt++;
@@ -158,6 +198,9 @@ export function install(options = {}) {
           setTimeout(tryOnce, delay);
           return;
         }
+        // Lookup finished (success or final failure) — clear the overall timeout
+        if (timeoutId) clearTimeout(timeoutId);
+        settled = true;
         onDone(hostname, err, attempt > 0);
         cb(err, ...args);
       };
@@ -173,28 +216,59 @@ export function install(options = {}) {
   // Promise-style (used by some libraries that prefer dns.promises)
   dns.promises.lookup = async function patchedPromiseLookup(hostname, opts) {
     stats.totalLookups++;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const result = opts === undefined
-          ? await originalPromiseLookup(hostname)
-          : await originalPromiseLookup(hostname, opts);
-        onDone(hostname, null, attempt > 0);
-        return result;
-      } catch (err) {
-        if (!isTransient(err) || attempt >= retries) {
-          onDone(hostname, err, attempt > 0);
-          throw err;
+    let settled = false;
+    let timeoutId = null;
+
+    const retryLoop = async () => {
+      for (let attempt = 0; ; attempt++) {
+        if (settled) return; // overall timeout already fired
+        try {
+          const result = opts === undefined
+            ? await originalPromiseLookup(hostname)
+            : await originalPromiseLookup(hostname, opts);
+          if (!settled) {
+            if (timeoutId) clearTimeout(timeoutId);
+            settled = true;
+            onDone(hostname, null, attempt > 0);
+            return result;
+          }
+        } catch (err) {
+          if (settled) return; // overall timeout already fired
+          if (!isTransient(err) || attempt >= retries) {
+            if (timeoutId) clearTimeout(timeoutId);
+            settled = true;
+            onDone(hostname, err, attempt > 0);
+            throw err;
+          }
+          onRetry(hostname, err, attempt + 1);
+          await new Promise(r => setTimeout(r, delayFor(attempt)));
         }
-        onRetry(hostname, err, attempt + 1);
-        await new Promise(r => setTimeout(r, delayFor(attempt)));
       }
+    };
+
+    if (timeout > 0) {
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            const timeoutError = new Error(`DNS lookup timed out after ${timeout}ms for ${hostname}`);
+            timeoutError.code = 'DNS_TIMEOUT';
+            stats.timeouts++;
+            logger.warn(`DNS lookup timed out for ${hostname} after ${timeout}ms`);
+            reject(timeoutError);
+          }
+        }, timeout);
+      });
+      return Promise.race([retryLoop(), timeoutPromise]);
+    } else {
+      return retryLoop();
     }
   };
 }
 
 /**
  * Snapshot of the aggregate DNS resilience counters since install().
- * @returns {{ totalLookups: number, retries: number, successesAfterRetry: number, finalFailures: number, lastErrorTimestamp: number|null }}
+ * @returns {{ totalLookups: number, retries: number, successesAfterRetry: number, finalFailures: number, timeouts: number, lastErrorTimestamp: number|null }}
  */
 export function getStats() {
   return { ...stats };

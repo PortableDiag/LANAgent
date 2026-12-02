@@ -13,12 +13,12 @@ export default class GoogleSecOpsPlugin extends BasePlugin {
       {
         command: 'listRules',
         description: 'List detection rules (cached)',
-        usage: 'listRules [forceRefresh=false] [pageSize] [pageToken]'
+        usage: 'listRules [forceRefresh=false] [pageSize] [pageToken] [filter]'
       },
       {
         command: 'listAllRules',
         description: 'List all detection rules across every available page',
-        usage: 'listAllRules [pageSize] [maxPages] [forceRefresh=false]'
+        usage: 'listAllRules [pageSize] [maxPages] [forceRefresh=false] [filter]'
       },
       {
         command: 'getRule',
@@ -104,11 +104,23 @@ export default class GoogleSecOpsPlugin extends BasePlugin {
   }
 
   // Commands
-  async listRules({ forceRefresh = false, pageSize, pageToken } = {}) {
+  /**
+   * List detection rules, optionally filtered.
+   *
+   * @param {Object} options
+   * @param {boolean} [options.forceRefresh=false] Bypass cache.
+   * @param {number|string} [options.pageSize] Number of rules per page.
+   * @param {string} [options.pageToken] Pagination token.
+   * @param {string} [options.filter] Server-side filter, passed through as the API's `filter`
+   *   query parameter (rules.list accepts display_name:, reference_lists: and data_tables: terms).
+   *   The API has no ordering parameter, so none is offered.
+   * @returns {Promise<Object>} List of rules.
+   */
+  async listRules({ forceRefresh = false, pageSize, pageToken, filter } = {}) {
     try {
       this.requireConfig();
 
-      const cacheKey = `googlesecops:rules:list:${pageSize || ''}:${pageToken || ''}`;
+      const cacheKey = `googlesecops:rules:list:${pageSize || ''}:${pageToken || ''}:${filter || ''}`;
       if (!forceRefresh) {
         const cached = this.cache.get(cacheKey);
         if (cached) {
@@ -121,6 +133,7 @@ export default class GoogleSecOpsPlugin extends BasePlugin {
       const params = {};
       if (pageSize) params.pageSize = pageSize;
       if (pageToken) params.pageToken = pageToken;
+      if (filter) params.filter = filter;
 
       const request = async () => {
         return axios.get(url, {
@@ -151,9 +164,10 @@ export default class GoogleSecOpsPlugin extends BasePlugin {
    * @param {number|string} [options.pageSize] Number of rules requested per page.
    * @param {number|string} [options.maxPages=100] Maximum number of pages to fetch.
    * @param {boolean} [options.forceRefresh=false] Bypass cached individual pages.
+   * @param {string} [options.filter] Filter expression forwarded to each page request.
    * @returns {Promise<Object>} Aggregated rules and pagination metadata.
    */
-  async listAllRules({ pageSize, maxPages = 100, forceRefresh = false } = {}) {
+  async listAllRules({ pageSize, maxPages = 100, forceRefresh = false, filter } = {}) {
     try {
       this.requireConfig();
 
@@ -171,7 +185,8 @@ export default class GoogleSecOpsPlugin extends BasePlugin {
         const page = await this.listRules({
           pageSize,
           pageToken,
-          forceRefresh
+          forceRefresh,
+          filter
         });
 
         if (!page.success) {

@@ -17,6 +17,8 @@
  * unless the owner asks about them.
  */
 
+import { logger } from '../../utils/logger.js';
+
 export const NOTIFX_TOOLS = ['notifx.list_apps', 'notifx.list_channels', 'notifx.search', 'notifx.get_notification',
   'notifx.list_active', 'notifx.get_picture', 'notifx.watch', 'notifx.unwatch', 'notifx.list_watches',
   'notifx.reply', 'notifx.tap_action', 'notifx.dismiss'];
@@ -67,10 +69,10 @@ export function pictureOf(att) {
  * on the pairing as `notifxWatches: [{watchId, name, packages, silent, createdAt}]`.
  */
 export class NotifXWatches {
-  constructor({ hub, agent, logger = console } = {}) {
+  constructor({ hub, agent, logger: customLogger } = {}) {
     this.hub = hub;
     this.agent = agent;
-    this.logger = logger;
+    this.logger = customLogger || logger;
     this.recent = new Map(); // dedupe key -> time first told
   }
 
@@ -109,6 +111,46 @@ export class NotifXWatches {
     Object.assign(device, await this.hub.store.updateDevice(device.id, { notifxWatches: list }));
   }
 
+  /**
+   * Snooze a watch: temporarily silence notifications for the given duration.
+   * @param {Object} device - The device record (pairing).
+   * @param {string} watchId - The watch to snooze.
+   * @param {number} durationMs - How long to snooze, in milliseconds.
+   * @returns {Object} The updated device record.
+   */
+  async snooze(device, watchId, durationMs) {
+    const list = (device.notifxWatches || []).map(w => {
+      if (w.watchId === watchId) {
+        return { ...w, snoozedUntil: Date.now() + durationMs };
+      }
+      return w;
+    });
+    const updated = await this.hub.store.updateDevice(device.id, { notifxWatches: list });
+    Object.assign(device, updated);
+    this.logger.info?.(`NotifX: snoozed watch ${watchId} for ${durationMs}ms on device ${device.id}`);
+    return device;
+  }
+
+  /**
+   * Unsnooze a watch: clear any active snooze so notifications resume immediately.
+   * @param {Object} device - The device record (pairing).
+   * @param {string} watchId - The watch to unsnooze.
+   * @returns {Object} The updated device record.
+   */
+  async unsnooze(device, watchId) {
+    const list = (device.notifxWatches || []).map(w => {
+      if (w.watchId === watchId) {
+        const { snoozedUntil, ...rest } = w;
+        return rest;
+      }
+      return w;
+    });
+    const updated = await this.hub.store.updateDevice(device.id, { notifxWatches: list });
+    Object.assign(device, updated);
+    this.logger.info?.(`NotifX: unsnoozed watch ${watchId} on device ${device.id}`);
+    return device;
+  }
+
   meta(device, watchId) {
     return (device.notifxWatches || []).find(w => w.watchId === watchId) || null;
   }
@@ -118,6 +160,11 @@ export class NotifXWatches {
     if (body.kind !== 'notification.posted' || !body.notification) return;
     const n = body.notification;
     const meta = this.meta(device, body.watch_id);
+    // Skip if the watch is currently snoozed
+    if (meta?.snoozedUntil && Date.now() < meta.snoozedUntil) {
+      this.logger.info?.(`NotifX: watch ${meta.name ? `"${meta.name}"` : body.watch_id || '?'} is snoozed until ${new Date(meta.snoozedUntil).toISOString()}, skipping notification`);
+      return;
+    }
     const photo = pictureOf(body.picture);
     if (this.duplicate(device, n, Date.now(), { picture: !!photo })) {
       this.logger.info?.(`NotifX: watch ${meta?.name ? `"${meta.name}"` : body.watch_id || '?'} on ${this.phoneName(device, body)} matched a notification another phone already reported`);

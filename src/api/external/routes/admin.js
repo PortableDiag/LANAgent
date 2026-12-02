@@ -131,7 +131,7 @@ router.post('/download-tokens/inspect', async (req, res) => {
 });
 
 /**
- * GET /payments/recent — recent payments with optional filtering.
+ * GET /payments/recent — recent payments with optional filtering and pagination.
  * Query params:
  *   serviceId      (string)  filter by service identifier
  *   chain          (string)  filter by blockchain
@@ -139,12 +139,15 @@ router.post('/download-tokens/inspect', async (req, res) => {
  *   callerAgentId  (string)  filter by caller agent ID
  *   since          (ISO date) lower bound on createdAt (inclusive)
  *   until          (ISO date) upper bound on createdAt (inclusive)
- *   limit          (number, default 20, max 100) maximum results
+ *   page           (number, default 1) page number for pagination
+ *   limit          (number, default 20, max 100) results per page
  * All filters are optional; when none are provided the endpoint returns the
  * most recent payments across all services.
+ * Response includes pagination metadata: { page, limit, total, hasNext, hasPrev }
  */
 router.get('/payments/recent', async (req, res) => {
-  const limit = Math.min(parseInt(req.query.limit, 10) || 20, 100);
+  const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
 
   try {
     // Build MongoDB query from provided filters
@@ -185,20 +188,37 @@ router.get('/payments/recent', async (req, res) => {
       }
     }
 
-    logger.debug('Fetching recent payments with filters', { filters: query, limit });
+    logger.debug('Fetching recent payments with filters', { filters: query, page, limit });
 
-    // Retry the database query up to 3 times on transient failures
+    // Count total matching documents (retry on transient failures)
+    const total = await retryOperation(
+      () => ExternalPayment.countDocuments(query),
+      { retries: 3, context: 'admin/payments/recent/count' }
+    );
+
+    // Fetch the requested page of results
     const payments = await retryOperation(
       () =>
         ExternalPayment
           .find(query, { txHash: 1, chain: 1, serviceId: 1, callerAgentId: 1, amount: 1, currency: 1, creditsIssued: 1, usdValue: 1, createdAt: 1, _id: 0 })
           .sort({ createdAt: -1 })
+          .skip((page - 1) * limit)
           .limit(limit)
           .lean(),
       { retries: 3, context: 'admin/payments/recent' }
     );
 
-    res.json({ success: true, payments });
+    res.json({
+      success: true,
+      payments,
+      pagination: {
+        page,
+        limit,
+        total,
+        hasNext: page * limit < total,
+        hasPrev: page > 1
+      }
+    });
   } catch (err) {
     logger.error('admin/payments/recent failed:', err);
     res.status(500).json({ success: false, error: err.message });

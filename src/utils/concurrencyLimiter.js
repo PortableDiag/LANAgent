@@ -25,6 +25,7 @@ export class ConcurrencyLimiter {
     this.initialMaxQueue = this.maxQueue;
     this.cancelled = 0;
     this.timedOut = 0;
+    this._drainResolvers = [];  // pending drain() promises
   }
 
   /**
@@ -229,6 +230,16 @@ export class ConcurrencyLimiter {
 
   _release() {
     this.active--;
+
+    // If no active tasks and queue is empty, resolve all pending drain promises
+    if (this.active === 0 && this.queue.length === 0) {
+      const resolvers = this._drainResolvers;
+      this._drainResolvers = [];
+      for (const { resolve } of resolvers) {
+        resolve();
+      }
+    }
+
     if (this.queue.length > 0 && this.active < this.max) {
       const next = this._heapDequeue();
       if (next) this._start(next);
@@ -425,6 +436,51 @@ export class ConcurrencyLimiter {
     return this.updateConfig({
       maxConcurrent: this.initialMax,
       maxQueue: this.initialMaxQueue
+    });
+  }
+
+  /**
+   * Returns a promise that resolves when all active and queued tasks have
+   * completed.  Useful for graceful shutdown or safe resource cleanup.
+   *
+   * @param {Object} [options] - Drain options
+   * @param {number} [options.timeoutMs] - Maximum time to wait before rejecting
+   * @returns {Promise<void>} Resolves when the limiter is idle
+   */
+  drain({ timeoutMs } = {}) {
+    return new Promise((resolve, reject) => {
+      // Already drained – resolve immediately
+      if (this.active === 0 && this.queue.length === 0) {
+        return resolve();
+      }
+
+      const resolver = { resolve, reject };
+      this._drainResolvers.push(resolver);
+
+      if (timeoutMs !== undefined) {
+        const timer = setTimeout(() => {
+          const idx = this._drainResolvers.indexOf(resolver);
+          if (idx !== -1) {
+            this._drainResolvers.splice(idx, 1);
+          }
+          const err = new Error('Drain timeout exceeded');
+          err.code = 'DRAIN_TIMEOUT';
+          reject(err);
+        }, timeoutMs);
+
+        // Store timer so we can clear it if the drain resolves normally
+        resolver.timer = timer;
+      }
+
+      // Wrap resolve to clear any timeout before fulfilling
+      const originalResolve = resolve;
+      resolver.resolve = () => {
+        if (resolver.timer) {
+          clearTimeout(resolver.timer);
+          resolver.timer = null;
+        }
+        originalResolve();
+      };
     });
   }
 }

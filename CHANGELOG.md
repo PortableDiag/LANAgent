@@ -2,6 +2,46 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.954] - 2026-12-01
+
+Self-improvement PR sweep (#2852-#2936): 21 merged after review and repair, 48 closed with reasons.
+
+### Added
+- ClickUp plugin (tasks; off until a `CLICKUP_API_KEY` is set).
+- Skills: `merge` two overlapping skills by hand; it refuses a skill with itself and says when the two are different.
+- NotifX: `snooze` / `unsnooze` a notification watch; `watches` shows when one is muted until.
+- Govee: "toggle the light", warmer/cooler, half/quarter brightness; device groups take `add_device` / `remove_device`.
+- Guest chats keep the last few exchanges for 30 minutes, per person per chat (never by display name).
+- TextX invitations are saved, so their Accept/Decline buttons still work after a restart (14 days).
+- Web search: per-request include/exclude domains and an instance-wide `WEB_SEARCH_EXCLUDE_DOMAINS`.
+- `GET /api/coordination/:intentHash`; `POST /batch-immunity` on the scammer registry (up to 50 addresses).
+- MessageBird `listMessages` date range; Google SecOps rule `filter`; admin `payments/recent` pagination.
+- VPN WireGuard status lists guarded firewall rules that are missing (`postUpMissing`), read-only.
+- Optional `CONVERSATION_STYLE` and `DNS_TIMEOUT_MS` settings.
+
+### Fixed
+- Songs left "generating" by a restart are marked failed instead of reported as the current job.
+- Trust attestation caches are cleared on every write path.
+- Weatherstack answers are cached per type; a free-fallback answer is never served to a paid caller.
+- Startup version comparison handles pre-release tags and ignores build metadata.
+- The scraper waits up to 3 s for an in-flight screenshot before closing its browser.
+
+## [2.25.953] - 2026-12-01
+
+### Changed
+- Bots & Borgs is free under its All-Access pass (store 0.82): a `409 pass_only` answer to a single purchase or top-up is reported as that, not as a failed payment.
+- A free All-Access pass has no download cap (store 0.82.2 reports `left: null, unlimited: true`): new packs are all taken and nothing is held in reserve. Read as 0, that answer would have stopped every new pack.
+
+## [2.25.952] - 2026-12-01
+
+### Fixed
+- All-Access auto-take: a seasonal pack in season is taken first and may use the downloads kept in reserve, and clip and props packs go before sets. Sets had used up the period's downloads, so a seasonal props pack would have waited for the renewal, halfway through its season.
+
+## [2.25.951] - 2026-12-01
+
+### Added
+- TextX contact photos: "show me Sam's contact photo" fetches the picture from the phone (TextX 0.5.2 `get_contact_photo`) and sends it to the chat; asked what it shows, the agent looks at it. Off until the owner turns on Read contact photos for the agent in TextX; a private contact's photo is never given.
+
 ## [2.25.950] - 2026-11-26
 
 ### Documentation

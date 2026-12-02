@@ -18,14 +18,76 @@ export const LAST_VERSION_SETTING = 'telegram.startupNoticeVersion';
 const MAX_HEADLINES = 8;
 const CHANGELOG_READ_BYTES = 256 * 1024; // newest entries are at the top; the file is >1 MB
 
-/** -1 / 0 / 1 for dotted numeric versions ("2.25.518"). */
+/**
+ * Compare two version strings following SemVer precedence rules,
+ * including pre-release identifiers (e.g., "2.25.518-beta.1").
+ *
+ * - Splits each version on the first hyphen to separate the core
+ *   numeric version from an optional pre-release tag.
+ * - Compares numeric parts as before; if equal, compares pre-release
+ *   tags using SemVer precedence (alpha < beta < rc, numeric
+ *   identifiers compared numerically, shorter pre-release lists
+ *   have lower precedence).
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {-1 | 0 | 1}  -1 if a < b, 0 if equal, 1 if a > b
+ */
 export function compareVersions(a, b) {
-  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
-  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  // Split on the FIRST hyphen only: a pre-release tag may itself contain hyphens ("1.0.0-rc-2").
+  // Build metadata after '+' carries no precedence under SemVer and is dropped.
+  const splitPre = (v) => {
+    const s = String(v).split('+')[0];
+    const i = s.indexOf('-');
+    return i < 0 ? [s, undefined] : [s.slice(0, i), s.slice(i + 1)];
+  };
+  const [coreA, preA] = splitPre(a);
+  const [coreB, preB] = splitPre(b);
+
+  // Compare core numeric parts
+  const pa = coreA.split('.').map(n => parseInt(n, 10) || 0);
+  const pb = coreB.split('.').map(n => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] || 0) - (pb[i] || 0);
     if (d) return d > 0 ? 1 : -1;
   }
+
+  // Core versions equal — compare pre-release tags
+  if (preA === undefined && preB === undefined) return 0;
+  if (preA === undefined) return 1;   // a has no pre-release → a > b
+  if (preB === undefined) return -1;  // b has no pre-release → a < b
+
+  const idA = preA.split('.');
+  const idB = preB.split('.');
+  const maxLen = Math.max(idA.length, idB.length);
+
+  for (let i = 0; i < maxLen; i++) {
+    const partA = idA[i];
+    const partB = idB[i];
+
+    // Shorter list has lower precedence if all preceding equal
+    if (partA === undefined) return -1;
+    if (partB === undefined) return 1;
+
+    const isNumA = /^\d+$/.test(partA);
+    const isNumB = /^\d+$/.test(partB);
+
+    if (isNumA && isNumB) {
+      const nA = parseInt(partA, 10);
+      const nB = parseInt(partB, 10);
+      if (nA !== nB) return nA < nB ? -1 : 1;
+    } else if (isNumA) {
+      // Numeric identifiers have lower precedence than non-numeric
+      return -1;
+    } else if (isNumB) {
+      return 1;
+    } else {
+      // Both non-numeric — compare lexically
+      if (partA < partB) return -1;
+      if (partA > partB) return 1;
+    }
+  }
+
   return 0;
 }
 

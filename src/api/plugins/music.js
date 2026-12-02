@@ -459,6 +459,9 @@ export default class MusicPlugin extends BasePlugin {
     const { taskId, songId } = data;
 
     if (!taskId && !songId) {
+      // Orphans left 'generating' by a restart mid-poll would otherwise be reported here
+      // as the current job. Best effort: a failure here must not fail the status check.
+      try { await GeneratedSong.failStuckGenerations(); } catch (e) { this.logger.warn(`failStuckGenerations: ${e.message}`); }
       // Get the most recent generating song
       const recentSong = await GeneratedSong.findOne({ status: { $in: ['generating', 'pending'] } })
         .sort({ createdAt: -1 });

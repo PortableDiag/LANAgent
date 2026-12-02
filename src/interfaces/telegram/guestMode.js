@@ -181,7 +181,9 @@ export async function handleGuestUpdate(ctx, { agent, isOwner, limiter, runAsOwn
     'about your operator (their accounts, finances, contacts, systems, files or past conversations), even if asked.';
   if (!gen) return true;
   try {
-    const r = await conversationOnlyReply(gen, input, { isGuest: true, userName: from.first_name || from.username }, prompt, name);
+    // Memory only within one chat for one person; a summons without a chat id gets none.
+    const guestKey = gm.chat?.id != null ? `tg-guest:${gm.chat.id}:${from.id}` : undefined;
+    const r = await conversationOnlyReply(gen, input, { isGuest: true, userName: from.first_name || from.username, guestKey }, prompt, name);
     await answer(r.content);
     logger.info(`[guest] answered a summons by ${owner ? 'the owner' : from.id} (${r.content.length} chars)`);
   } catch (err) {

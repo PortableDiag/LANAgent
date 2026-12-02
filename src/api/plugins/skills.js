@@ -160,6 +160,12 @@ export default class SkillsPlugin extends BasePlugin {
         examples: ['preview skill housekeeping', 'what would the curator change', 'dry run the skill cleanup']
       },
       {
+        command: 'merge',
+        description: 'Merge two learned skills the operator knows overlap into one (the more-used one is kept, the other archived); dryRun previews the merged text',
+        usage: 'merge({ a: "restart-media-stack", b: "restart-plex", dryRun: false })',
+        examples: ['merge the restart-plex skill into restart-media-stack', 'combine those two skills', 'preview merging skill x and skill y']
+      },
+      {
         command: 'profile',
         description: 'Show, add to, or replace the profile the agent keeps about its operator (it is part of every prompt), or list its recent changes',
         usage: 'profile()  |  profile({ add: "I prefer short answers" })  |  profile({ set: "- ...\\n- ..." })  |  profile({ changes: true })',
@@ -503,6 +509,15 @@ export default class SkillsPlugin extends BasePlugin {
           parts.push(...r.plannedMerges.map(m => `merge ${m.archived} into ${m.kept} (similarity ${m.similarity.toFixed(2)})`));
           return { success: true, report: r, result: parts.length ? `Housekeeping would: ${parts.join('; ')}. Nothing was changed.` : 'Housekeeping preview — nothing would change.' };
         }
+        case 'merge': {
+          if (!this.agent?.curator) return { success: false, error: 'The curator is not running on this agent' };
+          this.validateParams(data, { a: { required: true, type: 'string' }, b: { required: true, type: 'string' } });
+          const dryRun = data.dryRun === true || data.dryRun === 'true';
+          const r = await this.agent.curator.mergeSkills(data.a, data.b, { dryRun });
+          return r.dryRun
+            ? { success: true, ...r, result: `Merging would keep ${r.proposal.kept} and archive ${r.proposal.archived}. Nothing was changed.\n\n${r.proposal.description}\n\n${r.proposal.body}` }
+            : { success: true, ...r, result: `Merged ${r.merged.archived} into ${r.merged.kept}; ${r.merged.archived} is archived (restore brings it back).` };
+        }
         case 'profile': {
           const profile = this.agent?.userProfile || (await import('../../services/skills/userProfile.js')).getUserProfile();
           if (data.set !== undefined) {
@@ -551,6 +566,7 @@ export default class SkillsPlugin extends BasePlugin {
       installFromUrl: `Extract the link or owner/repo/path of the skill to install. JSON only: {"url": "..."}`,
       profile: `The user is talking about the profile the agent keeps about them. JSON only: {"add": "the fact or preference to remember, in one short line"} if they want something remembered; {"changes": true} if they ask what changed in it or for its history; {} if they only want to see it.`,
       search: `The user wants to search the saved skills. JSON only, omitting anything they did not say: {"query": "words to look for", "status": "pending|active", "source": "auto|peer|manual|bundled", "taughtBy": "agent name"}`,
+      merge: `The user wants two skills merged into one. JSON only: {"a": "kebab-case name of the first skill", "b": "kebab-case name of the second skill", "dryRun": true if they only want a preview, else false}`,
       pin: `Extract the skill and whether to pin it. JSON only: {"name": "kebab-case-name", "pinned": true|false}`
     };
     const prompt = `${prompts[action] || 'Extract the skill name the user refers to, as JSON only: {"name": "kebab-case-name"}'}

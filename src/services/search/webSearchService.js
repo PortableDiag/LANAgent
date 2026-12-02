@@ -31,6 +31,10 @@ class WebSearchService {
     // WEB_SEARCH_DISABLED_PROVIDERS=duckduckgo,… takes a backend out without removing its key.
     this.disabledProviders = new Set((env.WEB_SEARCH_DISABLED_PROVIDERS || '')
       .split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+    // WEB_SEARCH_EXCLUDE_DOMAINS=pinterest.com,… drops those sites (and their subdomains) from
+    // every result list unless a request passes its own excludeDomains. There is deliberately no
+    // instance-wide include list: it would silently empty most searches.
+    this.defaultExcludeDomains = WebSearchService.normalizeDomains((env.WEB_SEARCH_EXCLUDE_DOMAINS || '').split(','));
   }
 
   /**
@@ -61,10 +65,65 @@ class WebSearchService {
     return `no search backend is configured (set BRAVE_SEARCH_API_KEY, YANDEX_SEARCH_API_KEY + YANDEX_SEARCH_FOLDER_ID or SEARXNG_URL, or leave DUCKDUCKGO_SEARCH on; available backends: ${names})`;
   }
 
+  /** Lower-cased bare domains: no scheme, path, leading dot or www. */
+  static normalizeDomains(list) {
+    return (Array.isArray(list) ? list : [])
+      .map(d => String(d || '').trim().toLowerCase()
+        .replace(/^[a-z]+:\/\//, '').replace(/\/.*$/, '').replace(/^\.+/, '').replace(/^www\./, ''))
+      .filter(Boolean);
+  }
+
+  /**
+   * Check whether a hostname matches a domain (exact or subdomain).
+   * @param {string} hostname - lowercased hostname from URL
+   * @param {string} domain - lowercased domain to match against
+   * @returns {boolean}
+   */
+  _matchesDomain(hostname, domain) {
+    return hostname === domain || hostname.endsWith('.' + domain);
+  }
+
+  /**
+   * Filter results by include/exclude domain lists.
+   * @param {Array} results - array of result objects with a `url` property
+   * @param {string[]} includeDomains - only keep results matching these domains (if non-empty)
+   * @param {string[]} excludeDomains - drop results matching these domains
+   * @returns {Array} filtered results
+   */
+  _filterByDomains(results, includeDomains, excludeDomains) {
+    if (!results || !results.length) return results;
+    if (!includeDomains.length && !excludeDomains.length) return results;
+
+    return results.filter(result => {
+      let url;
+      try {
+        url = new URL(result.url);
+      } catch {
+        // No parseable host: nothing to exclude it by, and it cannot satisfy an include list.
+        return !includeDomains.length;
+      }
+      const hostname = url.hostname.toLowerCase();
+
+      // Exclude takes precedence: if any exclude domain matches, drop the result.
+      if (excludeDomains.length) {
+        if (excludeDomains.some(domain => this._matchesDomain(hostname, domain))) {
+          return false;
+        }
+      }
+
+      // If include list is provided, only keep results that match at least one domain.
+      if (includeDomains.length) {
+        return includeDomains.some(domain => this._matchesDomain(hostname, domain));
+      }
+
+      return true;
+    });
+  }
+
   /**
    * @param {string} query
-   * @param {{count?:number, timeoutMs?:number, noCache?:boolean, tier?:'all'|'keyed'|'keyless'}} [opts]
-   * @returns {Promise<{success:boolean, provider?:string, results?:Array, error?:string, cached?:boolean}>}
+   * @param {{count?:number, timeoutMs?:number, noCache?:boolean, tier?:'all'|'keyed'|'keyless', includeDomains?:string[], excludeDomains?:string[], retryDelayMs?:number}} [opts]
+   * @returns {Promise<{success:boolean, provider?:string, results?:Array, error?:string, cached?:boolean, tookMs?:number}>}
    */
   async search(query, opts = {}) {
     const q = String(query ?? '').trim();
@@ -77,7 +136,22 @@ class WebSearchService {
     }
 
     const count = Math.min(Math.max(parseInt(opts.count, 10) || 10, 1), 20);
-    const cacheKey = `${q}::${count}::${tier}`;
+
+    // Domain filters apply to the results a backend returned, so a filtered search can come
+    // back with fewer than `count`. A request's own excludeDomains replaces the env default.
+    const includeDomains = WebSearchService.normalizeDomains(opts.includeDomains);
+    const excludeDomains = opts.excludeDomains?.length
+      ? WebSearchService.normalizeDomains(opts.excludeDomains)
+      : this.defaultExcludeDomains;
+
+    // Build a cache key that includes domain filters so filtered results are not
+    // served for an unfiltered request and vice versa.
+    const domainKey = [
+      includeDomains.length ? `inc:${[...includeDomains].sort().join(',')}` : '',
+      excludeDomains.length ? `exc:${[...excludeDomains].sort().join(',')}` : '',
+    ].filter(Boolean).join('|');
+    const cacheKey = `${q}::${count}::${tier}${domainKey ? `::${domainKey}` : ''}`;
+
     if (!opts.noCache) {
       const hit = this.cache.get(cacheKey);
       if (hit) return { ...hit, cached: true };
@@ -102,15 +176,17 @@ class WebSearchService {
     for (const provider of available) {
       try {
         const { results, tookMs } = await searchOnce(provider);
+        // Apply domain filtering before caching / returning.
+        const filtered = this._filterByDomains(results, includeDomains, excludeDomains);
         // An empty result set is a legitimate answer, not a failure — do not
         // fall through to the next backend and spend its quota on it.
-        const payload = { success: true, provider: provider.name, results, tookMs, cached: false };
+        const payload = { success: true, provider: provider.name, results: filtered, tookMs, cached: false };
         if (!opts.noCache) {
           // maxKeys makes set() throw once the cache is full; a full cache must
           // never fail the search that filled it.
           try { this.cache.set(cacheKey, payload); } catch { this.cache.flushAll(); }
         }
-        logger.info(`Web search "${q}" → ${results.length} result(s) via ${provider.name} (${tookMs}ms)`);
+        logger.info(`Web search "${q}" → ${filtered.length} result(s) via ${provider.name} (${tookMs}ms)${domainKey ? ` [domain filter active]` : ''}`);
         return payload;
       } catch (err) {
         failures.push(`${provider.name}: ${err.message}`);

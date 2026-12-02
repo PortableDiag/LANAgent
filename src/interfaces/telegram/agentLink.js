@@ -191,7 +191,7 @@ export class AgentLink {
       'systems, network, keys, finances or files. If asked for that, say it is private.';
     const gen = this.agent?.providerManager?.generateResponse?.bind(this.agent.providerManager);
     if (!gen) return 'I cannot answer right now.';
-    const r = await conversationOnlyReply(gen, q, { isGuest: true, userName: `@${from.username}` }, prompt, name);
+    const r = await conversationOnlyReply(gen, q, { isGuest: true, userName: `@${from.username}`, guestKey: `tg-agent:${from.id}` }, prompt, name);
     return String(r.content).slice(0, MAX_BODY);
   }
 
