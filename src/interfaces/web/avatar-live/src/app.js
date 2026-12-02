@@ -843,16 +843,21 @@ function stopTalk(note) {
 $('talk').addEventListener('click', () => (call ? stopTalk() : startTalk()));
 
 let voiceBubble = null;
+// The talk goes browser → OpenAI, so the agent keeps what was said only if it is sent back: each line, as it is
+// transcribed, becomes part of the owner's conversation (a recap on Telegram later finds it).
+function keepLine(user, text) {
+  api('POST', '/api/voice/line', { user, text: String(text).trim() }).catch(() => {});
+}
 async function onVoiceEvent(e) {
   window.__voice?.events.push(e.type);
   if (/speech_started|speech_stopped|response\.(created|done)|output_audio/.test(e.type)) lastVoice = performance.now();
-  if (e.type === 'conversation.item.input_audio_transcription.completed' && e.transcript?.trim()) addMsg('you-said user', e.transcript.trim());
+  if (e.type === 'conversation.item.input_audio_transcription.completed' && e.transcript?.trim()) { addMsg('you-said user', e.transcript.trim()); keepLine(true, e.transcript); }
   if (e.type === 'response.output_audio_transcript.delta') {
     if (!voiceBubble) voiceBubble = addMsg('assistant', '');
     voiceBubble.textContent += e.delta;
     $('log').scrollTop = $('log').scrollHeight;
   }
-  if (e.type === 'response.output_audio_transcript.done') voiceBubble = null;
+  if (e.type === 'response.output_audio_transcript.done') { voiceBubble = null; if (e.transcript?.trim()) keepLine(false, e.transcript); }
   if (e.type === 'error') { report('voice_error', e.error?.code || e.error?.type || 'error'); addMsg('error', e.error?.message || 'voice error'); }
   if (e.type === 'response.function_call_arguments.done' && e.name === 'ask_agent') {
     lastVoice = performance.now();

@@ -9,6 +9,11 @@
  * The model has two tools. ask_agent is the agent itself: the app sends the request through the same path as a
  * typed chat message (/api/command/execute, or a relay `message`) and hands the reply back as the tool's output,
  * so anything the agent can do in chat it can do by voice. end_talk closes the session.
+ *
+ * What is said goes straight from the phone to OpenAI, so the agent never hears it. The app posts each
+ * transcribed line back (POST /api/voice/realtime/line or x.talk_line) and it is kept as the owner's own
+ * conversation, under the same id as their Telegram chat: "recap what we talked about" on Telegram found
+ * nothing of a talk the evening before (2026-12-01).
  */
 import { sessionConfig, REALTIME_MODEL, REALTIME_VOICE } from './textx/dialxRealtime.js';
 import { getDialXSettings } from './textx/dialx.js';
@@ -74,12 +79,35 @@ export function talkSessionConfig({ instructions, voice }) {
  * Mint a talk session: { client_secret, expires_at, model, voice }. Throws with a reason the app shows.
  * The voice is DialX's realtimeVoice setting, so calls and talk sound alike.
  */
+/** The owner's conversation id: their Telegram chat when there is one, so every channel shares one history. */
+export function talkUserId(env = process.env) {
+  return String(env.TELEGRAM_USER_ID || 'web-user');
+}
+
+const MAX_LINE = 4000;
+/**
+ * One transcribed line of a talk ({ user: true } for the owner's words, false for the agent's), kept as the
+ * owner's conversation: the live buffer (follow-ups, recaps on any channel within 30 min) and the transcript
+ * (searchable history, `interface: 'talk'`). The owner's words also go to fact learning, as a typed message does.
+ */
+export async function recordTalkLine(agent, { user, text, surface = 'app' } = {}, env = process.env) {
+  const line = String(text || '').trim().slice(0, MAX_LINE);
+  if (!line) throw Object.assign(new Error('no text'), { code: 'protocol' });
+  const mm = agent?.memoryManager;
+  if (!mm?.storeConversation) throw Object.assign(new Error('this agent keeps no conversation history'), { code: 'unavailable' });
+  const mine = user === true || user === 'true' || user === 'user';
+  await mm.storeConversation(talkUserId(env), mine ? line : '', mine ? '' : line,
+    { interface: surface === 'avatar' ? 'talk-avatar' : 'talk', isMaster: true });
+  return { stored: true };
+}
+
 export async function mintTalkSession(agent, { userId = 'default', voice: voiceAsked = null, surface = 'app', env = process.env, fetch: f = globalThis.fetch } = {}) {
   if (!env.OPENAI_API_KEY) throw Object.assign(new Error('Talk mode needs an OpenAI API key on the agent.'), { code: 'unavailable' });
   if (env.TALK_REALTIME === 'off') throw Object.assign(new Error('Talk mode is turned off on the agent.'), { code: 'unavailable' });
   const name = agent?.config?.name || env.AGENT_NAME || 'the assistant';
   const owner = env.OWNER_NAME || 'the owner';
-  const recent = agent?.memoryManager?.getRecentTurns?.(userId, undefined, 6) || [];
+  // The owner's shared conversation (talkUserId): what was just said on Telegram or in an earlier talk.
+  const recent = agent?.memoryManager?.getRecentTurns?.(talkUserId(env), undefined, 6) || [];
   // A slow database must not hold up the talk: past 1.5 s the default voice is used.
   const settings = await Promise.race([getDialXSettings().catch(() => null), new Promise(r => setTimeout(r, 1500, null).unref?.())]);
   // The live avatar page asks for its body's own voice (AvatarX parity: each avatar keeps its own).

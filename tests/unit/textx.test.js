@@ -792,7 +792,7 @@ test('agent extensions: x.status, x.transcribe, x.speak answer with x.result; un
   r.agent.providerManager.transcribeAudio = async (buf) => `heard ${buf.length} bytes`;
   r.agent.ttsService = { generateSpeech: async (t) => ({ buffer: Buffer.from(`mp3:${t}`) }) };
   const p = await pairedPhone(r);
-  assert.deepEqual(p.sent.find(e => e.type === 'welcome').body.extensions, ['x.status', 'x.transcribe', 'x.speak', 'x.realtime']);
+  assert.deepEqual(p.sent.find(e => e.type === 'welcome').body.extensions, ['x.status', 'x.transcribe', 'x.speak', 'x.realtime', 'x.talk_line']);
   const st = env('x.status', {});
   const tr = env('x.transcribe', { audio_b64: Buffer.from('abcd').toString('base64'), mime: 'audio/ogg' });
   const sp = env('x.speak', { text: 'hello' });

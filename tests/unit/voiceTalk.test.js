@@ -46,3 +46,36 @@ test('talk instructions: the model must use ask_agent for real actions and never
   assert.equal(TALK_TOOLS.find(x => x.name === 'ask_agent').parameters.required[0], 'request');
   assert.equal(talkSessionConfig({ instructions: 'x', voice: 'marin' }).session.audio.output.voice, 'marin');
 });
+
+// 2026-12-01: a talk went phone → OpenAI only, so a Telegram recap that evening found nothing of it.
+test('a talk line is kept as the owner\'s own conversation, under their Telegram id', async () => {
+  const { recordTalkLine, talkUserId } = await import('../../src/services/voiceTalk.js');
+  const stored = [];
+  const agent = { memoryManager: { storeConversation: async (...a) => { stored.push(a); } } };
+  const env = { TELEGRAM_USER_ID: '1234' };
+  await recordTalkLine(agent, { user: true, text: '  Let us play the train game  ' }, env);
+  await recordTalkLine(agent, { user: false, text: 'All aboard!' }, env);
+  await recordTalkLine(agent, { user: true, text: 'dance', surface: 'avatar' }, env);
+  assert.deepEqual(stored[0], ['1234', 'Let us play the train game', '', { interface: 'talk', isMaster: true }]);
+  assert.deepEqual(stored[1], ['1234', '', 'All aboard!', { interface: 'talk', isMaster: true }]);
+  assert.equal(stored[2][3].interface, 'talk-avatar');
+  assert.equal(talkUserId({}), 'web-user');
+  await assert.rejects(recordTalkLine(agent, { user: true, text: '   ' }, env), e => e.code === 'protocol');
+  await assert.rejects(recordTalkLine({}, { user: true, text: 'hi' }, env), e => e.code === 'unavailable');
+});
+
+test('the talk session reads the owner\'s shared conversation as context', async () => {
+  const { mintTalkSession } = await import('../../src/services/voiceTalk.js');
+  let asked = null;
+  const agent = { config: { name: 'ALICE' }, memoryManager: { getRecentTurns: (uid) => { asked = uid; return [{ role: 'user', content: 'train game' }]; } } };
+  let body = null;
+  const fetch = async (_u, o) => { body = JSON.parse(o.body); return { ok: true, json: async () => ({ value: 's', expires_at: 1 }) }; };
+  await mintTalkSession(agent, { userId: 'textx:dev1', env: { OPENAI_API_KEY: 'k', TELEGRAM_USER_ID: '1234' }, fetch });
+  assert.equal(asked, '1234');
+  assert.match(JSON.stringify(body), /train game/);
+});
+
+test('x.talk_line is an advertised relay extension', async () => {
+  const { EXTENSIONS } = await import('../../src/services/textx/textxHub.js');
+  assert.ok(EXTENSIONS.includes('x.talk_line'));
+});

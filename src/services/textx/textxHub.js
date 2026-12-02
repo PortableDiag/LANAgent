@@ -10,7 +10,7 @@ import { resultText } from '../../interfaces/web/openaiCompat.js';
 import * as invites from './invitations.js';
 import { describeImages, isPicture, VISION_CAVEAT } from '../../utils/describeImages.js';
 import { DIALX_TOOLS, DIALX_CONFIRMED, CALL_SESSION, isDialX, DialXCalls, memoryCallStore, getDialXSettings } from './dialx.js';
-import { mintTalkSession } from '../voiceTalk.js';
+import { mintTalkSession, recordTalkLine } from '../voiceTalk.js';
 import { NOTIFX_TOOLS, NOTIFX_CONFIRMED, isNotifX, NotifXWatches } from './notifx.js';
 
 /**
@@ -68,7 +68,7 @@ const INBOUND_TYPES = new Set(['hello', 'message', 'tool_result', 'event', 'ping
 // protocol, answered with `x.result {of, ok, data|error}`. TextX never sends them; the LANAgent
 // Android app uses them for its Status tab and voice when it reaches the agent through the relay.
 const EXTENSION_TYPE = /^x\.[a-z][a-z0-9_.]{0,40}$/;
-export const EXTENSIONS = ['x.status', 'x.transcribe', 'x.speak', 'x.realtime'];
+export const EXTENSIONS = ['x.status', 'x.transcribe', 'x.speak', 'x.realtime', 'x.talk_line'];
 const MAX_AUDIO_IN = 3 * 1024 * 1024;
 const MAX_SPEAK_CHARS = 4000;
 
@@ -758,11 +758,14 @@ export class TextXHub {
           this.logger.info?.(`TextX: talk mode session minted for ${device.name} (${session.model}, ${session.voice})`);
           return await answer(true, session);
         }
+        case 'x.talk_line':
+          // A line of that talk, transcribed on the phone: kept as the owner's conversation (voiceTalk.recordTalkLine).
+          return await answer(true, await recordTalkLine(this.agent, { user: b.user, text: b.text, surface: b.surface }));
         default:
           return await answer(false, { code: 'unsupported', message: `${env.type} is not supported; this agent knows ${EXTENSIONS.join(', ')}` });
       }
     } catch (error) {
-      return answer(false, { code: error.code === 'unavailable' ? 'unavailable' : 'internal', message: error.message });
+      return answer(false, { code: ['unavailable', 'protocol'].includes(error.code) ? error.code : 'internal', message: error.message });
     }
   }
 

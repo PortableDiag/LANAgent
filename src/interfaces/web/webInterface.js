@@ -1019,6 +1019,17 @@ export class WebInterface {
       }
     });
 
+    // Talk mode: one transcribed line of the talk, kept as the owner's conversation (voiceTalk.recordTalkLine)
+    this.app.post('/api/voice/realtime/line', authenticateToken, async (req, res) => {
+      try {
+        const { recordTalkLine } = await import('../../services/voiceTalk.js');
+        const { user, text, surface } = req.body || {};
+        res.json({ success: true, ...(await recordTalkLine(this.agent, { user, text, surface })) });
+      } catch (error) {
+        res.status(error.code === 'protocol' ? 400 : error.code === 'unavailable' ? 503 : 500).json({ success: false, error: error.message });
+      }
+    });
+
     // Text-to-speech endpoint (text -> audio URL)
     this.app.post('/api/voice/speak', authenticateToken, async (req, res) => {
       try {

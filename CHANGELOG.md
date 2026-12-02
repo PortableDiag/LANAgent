@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.955] - 2026-12-01
+
+### Fixed
+- Talk mode remembers what was said. A talk goes from the phone (or the live avatar page) straight to OpenAI, so the agent never heard it and a recap later on Telegram found nothing. Each transcribed line now comes back (`POST /api/voice/realtime/line`, relay extension `x.talk_line`, avatar page `POST /api/avatar-live/voice/line`) and is kept as the owner's own conversation under the same id as their Telegram chat (transcript interface `talk` / `talk-avatar`). A new talk also starts with that shared conversation as context. Needs LANAgent app 1.8.1 for phone talks.
+
 ## [2.25.954] - 2026-12-01
 
 Self-improvement PR sweep (#2852-#2936): 21 merged after review and repair, 48 closed with reasons.

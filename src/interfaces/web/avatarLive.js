@@ -365,6 +365,18 @@ export function avatarLiveRouter(agent, live = createLiveAvatar(agent), { auth =
     }
   });
 
+  // Each transcribed line of a talk: the browser talks to OpenAI directly, so this is the only way the agent learns
+  // what was said (kept as the owner's conversation, voiceTalk.recordTalkLine).
+  r.post('/voice/line', express.json(), async (req, res) => {
+    try {
+      const { recordTalkLine } = await import('../../services/voiceTalk.js');
+      res.json(await recordTalkLine(agent, { user: req.body?.user, text: req.body?.text, surface: 'avatar' }));
+    } catch (e) {
+      if (e.code === 'protocol') return res.status(400).json({ error: e.message });
+      fail(res, e);
+    }
+  });
+
   // Live puppeting (Bots & Borgs 0.57): a viewer token for this page, the owner's own (dashboard login): the "owner"
   // stream of the body worn now. The account key stays on the server; the token is bound to that one body.
   r.get('/puppet', async (req, res) => {
