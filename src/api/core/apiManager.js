@@ -1,3 +1,4 @@
+import { gatePlugin } from '../../services/avatar/meetingGuard.js';
 import { EventEmitter } from 'events';
 import { logger, pluginLogger } from '../../utils/logger.js';
 import fs from 'fs/promises';
@@ -84,6 +85,13 @@ export class APIManager extends EventEmitter {
       if (!plugin.name || !plugin.version || !plugin.execute) {
         throw new Error(`Plugin ${filename} missing required properties (name, version, execute)`);
       }
+
+      // Every path into a plugin's execute (executeAPI, the router's direct calls) passes the meeting gate.
+      const rawExecute = plugin.execute.bind(plugin);
+      plugin.execute = async (params = {}, ...rest) => {
+        await gatePlugin(plugin.name, 'execute', params);
+        return rawExecute(params, ...rest);
+      };
       
       // Initialize plugin if it has an init method
       if (plugin.initialize) {
@@ -223,6 +231,9 @@ export class APIManager extends EventEmitter {
         throw new Error(`Method ${method} not found in plugin ${name}`);
       }
       
+      // A turn from an AvatarX meeting: no wallet plugins, the owner's yes before anything goes to another person.
+      if (method !== 'execute') await gatePlugin(name, method, params); // execute is gated by its wrapper
+
       // Execute the method with timeout protection
       const execution = method === 'execute'
         ? plugin.instance.execute(params)

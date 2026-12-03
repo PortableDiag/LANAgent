@@ -1,3 +1,4 @@
+import { seedFor } from '../avatar/meetingGuard.js';
 import { logger } from '../../utils/logger.js';
 import abiManager from './abiManager.js';
 import walletService from './walletService.js';
@@ -261,7 +262,7 @@ class ContractService {
     const wallet = await CryptoWallet.findOne({});
     if (!wallet) throw new Error('No wallet configured');
 
-    const mnemonic = decrypt(wallet.encryptedSeed);
+    const mnemonic = decrypt(seedFor(wallet));
     const hdWallet = ethers.Wallet.fromPhrase(mnemonic);
     return hdWallet.connect(provider);
   }

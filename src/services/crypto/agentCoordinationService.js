@@ -1,3 +1,4 @@
+import { seedFor } from '../avatar/meetingGuard.js';
 import { cryptoLogger as logger } from '../../utils/logger.js';
 import contractServiceWrapper from './contractServiceWrapper.js';
 import walletService from './walletService.js';
@@ -90,7 +91,7 @@ class AgentCoordinationService {
         const ethers = await import('ethers');
         const wallet = await walletService.getWallet();
         if (!wallet) throw new Error('Wallet not initialized');
-        const mnemonic = decrypt(wallet.encryptedSeed);
+        const mnemonic = decrypt(seedFor(wallet));
         const derivedWallet = ethers.Wallet.fromPhrase(mnemonic);
         const provider = await contractServiceWrapper.getProvider(this.network);
         return derivedWallet.connect(provider);

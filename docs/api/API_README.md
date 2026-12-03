@@ -575,6 +575,32 @@ Live in-memory snapshot of download-token usage (tokens within their TTL window)
 
 ---
 
+## Recent Updates (December 2, 2026)
+
+### v2.25.957 — AvatarX group meetings
+
+Mint an API key named `avatarx-meet` (`POST /api/keys`). That key is refused (403) anywhere except the routes below.
+
+**`POST /v1/chat/completions` on the meeting key** — one meeting turn.
+```json
+{"model": "alice", "user": "avatarx-meet:<meeting id>",
+ "metadata": {"meeting": {"id": "<id>", "present": ["Nexus", "ALICE", "Orbit"], "floor": "owner"}},
+ "messages": [{"role": "user", "name": "Orbit", "content": "..."},
+              {"role": "user", "content": "<the owner's words>"}]}
+```
+The last unnamed user message is the owner's turn. Named messages are other agents' lines (at most 12 are used), given to the agent as context only. The answer is in `choices[0].message.content`. During the turn:
+- Wallet signing and the wallet plugins are refused.
+- Email, SMS, call and post actions wait for the owner's Telegram confirm.
+
+**`POST /api/avatarx/meet/voice-session`** (meeting key) — body `{"room": ["ALICE", "Orbit"], "meeting": "<id>"}`.
+
+Returns `{client_secret: {value, expires_at}, expires_at, model, voice}`: an OpenAI Realtime client secret for 120 s, minted with the agent's own key.
+- Turn detection is off (the session is driven with text).
+- One tool, `ask_agent {request}`.
+- Errors: 503 when the agent has no OpenAI key, 502 when minting fails.
+
+---
+
 ## Recent Updates (November 16, 2026)
 
 ### v2.25.837–839 — The agent's own live avatar (`/api/avatar-live`)

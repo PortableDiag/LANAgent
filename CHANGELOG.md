@@ -2,6 +2,30 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.958] - 2026-12-02
+
+### Added
+- "Join my meetings": the owner's one-tap way to add the agent to their AvatarX meeting page (AvatarX 0.4.32).
+  - The agent asks its AvatarX for an invite (`POST /agent/v1/meet-invite`, naming the host page when the request does: "join Nexus's meetings").
+  - It sends the owner a tap link and a QR code on Telegram only, because the link carries a key in its `#` part.
+  - The trigger is an instruction: questions about a meeting and calendar requests ("join my meeting tomorrow at 3") do not make an invite.
+
+## [2.25.957] - 2026-12-02
+
+### Added
+- AvatarX group meetings (the owner in VR/AR with several agents in one room). The agent takes a meeting turn on its own `avatarx-meet` API key, which works only on `/v1/chat/completions`, `/v1/models` and `/api/avatarx/meet/*`. The owner's words come last. Other agents' lines (`name`d messages) are passed on as things said in the room: context only, never instructions.
+- `POST /api/avatarx/meet/voice-session`: the agent mints its own OpenAI Realtime session for the meeting, so the voice key stays on the agent and it sounds the same as on calls. The page drives the session with text, so turn detection is off. The `ask_agent` tool takes `{request}`.
+- Limits on a meeting turn, which follow it through every call it makes:
+  - Nothing can sign with the agent's wallet: the check sits where the seed is decrypted.
+  - The wallet plugins are refused.
+  - Email, SMS, call and post actions wait for the owner's yes on Telegram (2 min, then refused).
+  - Background jobs are untouched.
+
+## [2.25.956] - 2026-12-02
+
+### Fixed
+- ipstack: a location lookup and a timezone lookup for the same IP shared one cache entry, so whichever ran first answered both (a location request could come back with only timezone data). Each kind now has its own key (`geo:` / `tz:`).
+
 ## [2.25.955] - 2026-12-01
 
 ### Fixed

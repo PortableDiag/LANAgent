@@ -1,3 +1,4 @@
+import { seedFor } from '../avatar/meetingGuard.js';
 import { cryptoLogger as logger } from '../../utils/logger.js';
 import contractServiceWrapper from './contractServiceWrapper.js';
 import walletService from './walletService.js';
@@ -170,7 +171,7 @@ class AgenticCommerceService {
         const { ethers } = await import('ethers');
         const wallet = await walletService.getWallet();
         if (!wallet) throw new Error('Wallet not initialized');
-        const signer = ethers.Wallet.fromPhrase(decrypt(wallet.encryptedSeed), "m/44'/60'/0'/0/0").connect(await this._provider());
+        const signer = ethers.Wallet.fromPhrase(decrypt(seedFor(wallet)), "m/44'/60'/0'/0/0").connect(await this._provider());
         if (signer.address.toLowerCase() !== this.providerAddress.toLowerCase()) throw new Error('Signer is not the provider wallet');
         return new ethers.Contract(this.contractAddress, SIGN_ABI, signer);
     }

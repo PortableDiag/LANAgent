@@ -1899,6 +1899,14 @@ export class TelegramDashboard extends TelegramInterface {
         await ctx.reply(`❌ ${error.message}`);
       }
     });
+    // Yes / No on a request made in an AvatarX meeting (services/avatar/meetingGuard.js).
+    this.bot.action(/^mtg:([a-f0-9]+):(y|n)$/, async (ctx) => {
+      ctx.answerCbQuery().catch(() => {});
+      if (!ctx.isMaster) return;
+      await ctx.editMessageReplyMarkup(undefined).catch(() => {});
+      const { answerMeetingConfirm } = await import('../../services/avatar/meetingGuard.js');
+      await ctx.reply(answerMeetingConfirm(ctx.match[1], ctx.match[2] === 'y')).catch(() => {});
+    });
     // Accept / Decline / Add to calendar on a TextX invitation notice (services/textx/invitations.js).
     this.bot.action(/^inv:([a-z0-9]+):(a|d|c)$/, async (ctx) => {
       ctx.answerCbQuery().catch(() => {});

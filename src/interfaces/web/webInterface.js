@@ -41,6 +41,7 @@ import deviceAliasRoutes from './deviceAliasRoutes.js';
 import mqttRoutes from './mqtt.js';
 import mcpRoutes from './mcp.js';
 import { createOpenAICompatRouter } from './openaiCompat.js';
+import { createAvatarXMeetRouter } from './avatarxMeet.js';
 import { createStageRouter, startStageTls } from './stage.js';
 import { createTextXPhoneRouter, createTextXAdminRouter } from './textx.js';
 import { getTextX } from '../../services/textx/index.js';
@@ -314,6 +315,8 @@ export class WebInterface {
 
     // OpenAI-compatible chat endpoint (Home Assistant Assist, Open WebUI, openai SDK clients)
     this.app.use('/v1', createOpenAICompatRouter(this.agent));
+    // AvatarX group meetings: ALICE's own voice session, on the meeting key only (avatarxMeet.js)
+    this.app.use('/api/avatarx/meet', createAvatarXMeetRouter(this.agent));
 
     // The body, its dances and its set for a program that draws it (Gapless); read only, its own key
     this.app.use('/stage/v1', createStageRouter(this.agent));

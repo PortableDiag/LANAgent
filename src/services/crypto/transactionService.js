@@ -1,3 +1,4 @@
+import { seedFor } from '../avatar/meetingGuard.js';
 import { logger } from '../../utils/logger.js';
 import walletService from './walletService.js';
 import contractServiceWrapper from './contractServiceWrapper.js';
@@ -52,7 +53,7 @@ class TransactionService {
         }
 
         // Decrypt seed and create signer (same approach as swapService)
-        const mnemonic = decrypt(wallet.encryptedSeed);
+        const mnemonic = decrypt(seedFor(wallet));
         const derivedWallet = ethers.Wallet.fromPhrase(mnemonic);
 
         // Get provider and connect

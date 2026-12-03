@@ -160,6 +160,9 @@ export function isTokenRevoked(token) {
  *   res.json({ message: 'Access granted' });
  * });
  */
+export const MEET_KEY_NAME = 'avatarx-meet';
+const MEET_KEY_PATHS = /^\/(v1\/(chat\/completions|models)|api\/avatarx\/meet\/[a-z-]+)\/?$/;
+
 export async function authenticateToken(req, res, next) {
   // Check for API key first
   const apiKey = req.headers['x-api-key'] || 
@@ -171,6 +174,11 @@ export async function authenticateToken(req, res, next) {
     try {
       const keyInfo = await apiKeyService.validateApiKey(apiKey);
       if (keyInfo) {
+        // The AvatarX meeting key reaches only the meeting turn and its voice session: anywhere else it
+        // would skip the meeting's limits (services/avatar/meetingGuard.js).
+        if (keyInfo.name === MEET_KEY_NAME && !MEET_KEY_PATHS.test((req.originalUrl || '').split('?')[0])) {
+          return res.status(403).json({ success: false, error: 'This key is for AvatarX meetings only' });
+        }
         req.apiKey = keyInfo;
         req.authType = 'apikey';
         return next();

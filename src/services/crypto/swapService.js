@@ -1,3 +1,4 @@
+import { seedFor } from '../avatar/meetingGuard.js';
 import { cryptoLogger as logger } from '../../utils/logger.js';
 import walletService from './walletService.js';
 import contractServiceWrapper from './contractServiceWrapper.js';
@@ -856,7 +857,7 @@ class SwapService {
         const wallet = await walletService.getWallet();
         if (!wallet) throw new Error('Wallet not initialized');
 
-        const mnemonic = decrypt(wallet.encryptedSeed);
+        const mnemonic = decrypt(seedFor(wallet));
         const derivedWallet = ethers.Wallet.fromPhrase(mnemonic);
         const provider = await contractServiceWrapper.getProvider(network);
         const signer = derivedWallet.connect(provider);
@@ -1107,7 +1108,7 @@ class SwapService {
         const wallet = await walletService.getWallet();
         if (!wallet) throw new Error('Wallet not initialized');
 
-        const mnemonic = decrypt(wallet.encryptedSeed);
+        const mnemonic = decrypt(seedFor(wallet));
         const derivedWallet = ethers.Wallet.fromPhrase(mnemonic);
         const provider = await contractServiceWrapper.getProvider(network);
         const signer = derivedWallet.connect(provider);
@@ -3061,7 +3062,7 @@ class SwapService {
             }
 
             // Decrypt seed and create signer
-            const mnemonic = decrypt(wallet.encryptedSeed);
+            const mnemonic = decrypt(seedFor(wallet));
             const derivedWallet = ethers.Wallet.fromPhrase(mnemonic);
 
             const provider = await contractServiceWrapper.getProvider(network);
@@ -4046,7 +4047,7 @@ class SwapService {
         const wallet = await walletService.getWallet();
         let lpBalance = 0n;
         if (wallet) {
-            const mnemonic = decrypt(wallet.encryptedSeed);
+            const mnemonic = decrypt(seedFor(wallet));
             const derivedWallet = ethers.Wallet.fromPhrase(mnemonic);
             lpBalance = await pair.balanceOf(derivedWallet.address);
         }
@@ -4094,7 +4095,7 @@ class SwapService {
         const wallet = await walletService.getWallet();
         if (!wallet) throw new Error('Wallet not initialized');
 
-        const mnemonic = decrypt(wallet.encryptedSeed);
+        const mnemonic = decrypt(seedFor(wallet));
         const derivedWallet = ethers.Wallet.fromPhrase(mnemonic);
         const provider = await contractServiceWrapper.getProvider(network);
         const signer = derivedWallet.connect(provider);
@@ -4182,7 +4183,7 @@ class SwapService {
         const wallet = await walletService.getWallet();
         if (!wallet) throw new Error('Wallet not initialized');
 
-        const mnemonic = decrypt(wallet.encryptedSeed);
+        const mnemonic = decrypt(seedFor(wallet));
         const derivedWallet = ethers.Wallet.fromPhrase(mnemonic);
         const provider = await contractServiceWrapper.getProvider(network);
         const signer = derivedWallet.connect(provider);

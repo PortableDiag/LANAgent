@@ -328,3 +328,30 @@ export async function backgroundOnAvatarX(name, opts = {}) {
   if (state.background !== name) await call('PATCH', '/agent/v1/state', JSON.stringify({ background: name }));
   return { before: state.background };
 }
+
+/**
+ * "Join my meetings" (AvatarX 0.4.32, Trellis 2119 #701): a one-tap invite for the owner's meeting page. The key rides in
+ * the link's # part, so the link goes to the owner's own chat only. host names a page in AvatarX's [meet_pages], or the
+ * sidecar's default. Returns { host, agent, link, qr, code }.
+ */
+export async function meetInviteFromAvatarX({ host = null, ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const r = await call('POST', '/agent/v1/meet-invite', JSON.stringify(host ? { host } : {}));
+  if (!r?.link) throw new Error('AvatarX sent no invite link');
+  logger.info(`AvatarX: meeting invite made for ${r.host || host || 'the default host'}`);
+  return r;
+}
+
+/**
+ * The owner asking this agent to join their meetings: an instruction, not a question about a meeting
+ * ("did Nexus join my meeting?" must not mint a key).
+ */
+export const MEET_JOIN = /^\s*(?:(?:hey|ok|okay)\s+)?(?:\w+\s*,\s*)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:join|come\s+to|add\s+yourself\s+to|get\s+into)\s+(?:my|the|our|\w+'?s)\s+(?:(?:vr|ar)\s+(?:group\s+)?meetings?|(?:group\s+)?meetings)\b|\b(?:send|give)\s+me\s+(?:a|the|your)\s+(?:vr\s+|ar\s+)?meeting\s+(?:invite|link|qr|code)\b/i;
+
+/** A host page named in the request ("join Nexus's meetings"), else null for the sidecar's default. */
+export function meetHostIn(text) {
+  const m = /\b(nexus|orbit|bolt)\b/i.exec(String(text || ''));
+  return m ? m[1].toLowerCase() : null;
+}
+

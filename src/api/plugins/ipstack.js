@@ -195,7 +195,7 @@ export default class IPstackPlugin extends BasePlugin {
     }
 
     if (data.ip) {
-      return await this.getCachedData(data.ip, () => this.fetchGeolocation(data.ip));
+      return await this.getCachedData(`geo:${data.ip}`, () => this.fetchGeolocation(data.ip));
     } else if (data.ipRange) {
       return await this.fetchGeolocationBatch(data.ipRange);
     }
@@ -243,7 +243,7 @@ export default class IPstackPlugin extends BasePlugin {
   async fetchGeolocationBatch(ipRange) {
     const results = [];
     for (const ip of ipRange) {
-      const result = await this.getCachedData(ip, () => this.fetchGeolocation(ip));
+      const result = await this.getCachedData(`geo:${ip}`, () => this.fetchGeolocation(ip));
       results.push(result);
     }
     return { success: true, data: results };
@@ -258,7 +258,7 @@ export default class IPstackPlugin extends BasePlugin {
       ip: { required: true, type: 'string' }
     });
 
-    return await this.getCachedData(data.ip, () => this.fetchTimezone(data.ip));
+    return await this.getCachedData(`tz:${data.ip}`, () => this.fetchTimezone(data.ip));
   }
 
   async fetchTimezone(ip) {
@@ -284,7 +284,7 @@ export default class IPstackPlugin extends BasePlugin {
   async fetchTimezoneBatch(ipAddresses) {
     const results = [];
     for (const ip of ipAddresses) {
-      const result = await this.getCachedData(ip, () => this.fetchTimezone(ip));
+      const result = await this.getCachedData(`tz:${ip}`, () => this.fetchTimezone(ip));
       results.push(result);
     }
     return { success: true, data: results };

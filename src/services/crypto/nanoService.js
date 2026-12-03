@@ -1,3 +1,4 @@
+import { seedFor } from '../avatar/meetingGuard.js';
 import { cryptoLogger as logger } from '../../utils/logger.js';
 import { decrypt } from '../../utils/encryption.js';
 import { retryOperation } from '../../utils/retryUtils.js';
@@ -146,7 +147,7 @@ class NanoService {
         const wallet = await CryptoWallet.findOne();
         if (!wallet || !wallet.encryptedSeed) throw new Error('No wallet found');
 
-        const mnemonic = decrypt(wallet.encryptedSeed);
+        const mnemonic = decrypt(seedFor(wallet));
         const lib = await this.loadLibrary();
         const nanoWallet = lib.wallet.fromMnemonic(mnemonic);
         return nanoWallet.accounts[0].privateKey;

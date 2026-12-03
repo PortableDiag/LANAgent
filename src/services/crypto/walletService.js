@@ -1,3 +1,4 @@
+import { seedFor } from '../avatar/meetingGuard.js';
 import crypto from 'crypto';
 import { cryptoLogger as logger } from '../../utils/logger.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
@@ -589,7 +590,7 @@ class WalletService {
         
         try {
             // Decrypt seed phrase
-            const mnemonic = decrypt(this.wallet.encryptedSeed);
+            const mnemonic = decrypt(seedFor(this.wallet));
             
             // Create wallet directly from mnemonic
             const wallet = this.ethers.Wallet.fromPhrase(mnemonic, "m/44'/60'/0'/0/0");

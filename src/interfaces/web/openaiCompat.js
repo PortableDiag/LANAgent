@@ -3,6 +3,8 @@ import fs from 'fs/promises';
 import crypto from 'node:crypto';
 import { authenticateToken } from './auth.js';
 import { logger } from '../../utils/logger.js';
+import { isMeetingRequest, meetingMeta, meetingPrompt } from './avatarxMeet.js';
+import { runMeetingTurn, setMeetingAgent } from '../../services/avatar/meetingGuard.js';
 
 /**
  * OpenAI-compatible chat endpoint.
@@ -58,7 +60,16 @@ export function resultText(result) {
   return out || JSON.stringify(result);
 }
 
+function sendCompletion(res, { content, started, model }) {
+  res.json({
+    id: `chatcmpl-${crypto.randomUUID()}`, object: 'chat.completion', created: Math.floor(started / 1000), model,
+    choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+  });
+}
+
 export function createOpenAICompatRouter(agent) {
+  setMeetingAgent(agent);
   const router = express.Router();
   const modelId = () => (process.env.AGENT_NAME || 'LANAgent').toLowerCase();
 
@@ -77,6 +88,28 @@ export function createOpenAICompatRouter(agent) {
       return res.status(400).json({ error: { message: '`messages` must be a non-empty array', type: 'invalid_request_error' } });
     }
 
+    // A turn from an AvatarX group meeting (the meeting key): the owner's words, other agents' lines as context
+    // only, and the meeting's limits on the whole run (no wallet; the owner's yes before anything reaches another person).
+    if (isMeetingRequest(req)) {
+      const meta = meetingMeta(req.body);
+      const turn = meetingPrompt(messages, meta, agent?.config?.name || process.env.AGENT_NAME);
+      if (!turn) return res.status(400).json({ error: { message: "No owner line in the meeting turn", type: 'invalid_request_error' } });
+      const started = Date.now();
+      let result;
+      try {
+        result = await runMeetingTurn(meta, () => agent.processNaturalLanguage(turn.input, {
+          userId: `openai:avatarx-meet:${meta.id}`, interface: 'avatarx-meet', meeting: meta, conversationContext: turn.context
+        }));
+      } catch (error) {
+        if (!error?.meetingRefusal) logger.error('AvatarX meeting turn failed:', error);
+        result = { content: error?.meetingRefusal ? error.message : 'Something went wrong on my side.' };
+      }
+      if (result?.cleanup && result?.path) fs.unlink(result.path).catch(() => {});
+      const content = resultText(result);
+      logger.info(`AvatarX meeting ${meta.id}: reply in ${Date.now() - started}ms (${content.length} chars, room ${meta.present.join(', ') || '-'})`);
+      return sendCompletion(res, { content, started, stream: false, model: modelId() });
+    }
+
     const lastUserIdx = messages.map(m => m?.role).lastIndexOf('user');
     const input = lastUserIdx >= 0 ? messageText(messages[lastUserIdx].content).trim() : '';
     if (!input) {
@@ -88,7 +121,7 @@ export function createOpenAICompatRouter(agent) {
     const history = messages.slice(0, lastUserIdx)
       .filter(m => m?.role === 'user' || m?.role === 'assistant')
       .slice(-20)
-      .map(m => `${m.role === 'user' ? 'User' : 'You'}: ${messageText(m.content).substring(0, 2000)}`)
+      .map(m => `${m.role === 'assistant' ? 'You' : m.name ? `${String(m.name).slice(0, 40)} (not the user)` : 'User'}: ${messageText(m.content).substring(0, 2000)}`)
       .join('\n');
     const clientName = req.apiKey?.name || req.user?.userId || 'client';
     const userId = `openai:${req.body.user || clientName}`;

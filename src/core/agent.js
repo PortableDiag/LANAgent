@@ -58,6 +58,7 @@ import { parseLightCommand, isLightComplaint, isLightCheck, findDevice, schedule
 import { parseLightSchedule } from '../services/govee/lightSchedule.js';
 import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
 import { lullPairing, LULL_PAIR } from '../interfaces/web/stage.js';
+import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn } from '../services/avatar/avatarx.js';
 
 const execAsync = promisify(exec);
 const __filename = fileURLToPath(import.meta.url);
@@ -1050,6 +1051,32 @@ export class Agent extends EventEmitter {
     }
   }
 
+  /** "Join my meetings": a one-tap AvatarX meeting invite (a key in the link's # part), to the owner's Telegram only. */
+  async _meetInvite(input, context = {}) {
+    if (context.trellis || context.interface === 'trellis') return 'A meeting invite holds a key, so I only send it to your Telegram. Ask me there or in the dashboard.';
+    const tg = this.interfaces?.get?.('telegram');
+    if (!tg?.bot?.telegram?.sendPhoto || !tg.authorizedUserId) return 'I can join your meetings, but Telegram is not connected, and that is the only place I send the invite.';
+    try {
+      const inv = await meetInviteFromAvatarX({ host: meetHostIn(input) });
+      if (!inv) return 'AvatarX is not set up on this machine, so I cannot join meetings yet.';
+      const host = inv.host ? inv.host.charAt(0).toUpperCase() + inv.host.slice(1) : 'your';
+      const QRCode = (await import('qrcode')).default;
+      const png = await QRCode.toBuffer(inv.link, { margin: 4, width: 480 });
+      const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      await tg.bot.telegram.sendPhoto(tg.authorizedUserId, { source: png, filename: 'meeting-invite.png' }, {
+        caption: `Add me to ${host === 'your' ? 'your' : `${esc(host)}'s`} meetings: tap <a href="${esc(inv.link)}">Add ${esc(this.config?.name || 'me')}</a> ` +
+          'on the device with your meeting page, then press Add. From another screen: scan this code.\n\nThe link holds a key: keep it to yourself.',
+        parse_mode: 'HTML'
+      });
+      logger.info(`AvatarX meetings: invite for ${inv.host || 'the default host'} sent to the owner on Telegram`);
+      return context.interface === 'telegram' ? 'Here is my meeting invite: tap Add on the device with your meeting page, or scan the code.'
+        : 'I sent my meeting invite to your Telegram: tap it on the device with your meeting page, then press Add.';
+    } catch (err) {
+      logger.warn(`AvatarX meeting invite: ${err.message}`);
+      return `I could not make a meeting invite: ${err.message}.`;
+    }
+  }
+
   async processNaturalLanguage(input, context = {}, systemPrompt = null) {
     // Anyone who is not the operator gets a model reply and nothing else: this router runs
     // plugins, and the guest path's restrictions used to be ignored here.
@@ -1088,6 +1115,13 @@ export class Agent extends EventEmitter {
       // the owner's Telegram only, never into a shared channel (Lull 1.20, Trellis card 5180).
       if (LULL_PAIR.test(input)) {
         const content = await this._pairLull(context);
+        await this.memoryManager?.storeConversation(context.userId, input, content, context);
+        return { type: 'text', content };
+      }
+
+      // "Join my meetings" (AvatarX 0.4.32): the invite holds a key, so it goes to the owner's Telegram only.
+      if (MEET_JOIN.test(input)) {
+        const content = await this._meetInvite(input, context);
         await this.memoryManager?.storeConversation(context.userId, input, content, context);
         return { type: 'text', content };
       }
