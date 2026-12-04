@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry } from '../../src/services/avatar/avatarx.js';
+import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo } from '../../src/services/avatar/avatarx.js';
 
 function rig(state) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avatarx-'));
@@ -83,4 +83,33 @@ test('blocked clips: sent before the body shows, once, lifted with null; an olde
     old.opts.fetchFn = async (u, o) => (/blocked/.test(o.body || '') ? { ok: false, status: 400, json: async () => ({}) } : inner(u, o));
     assert.equal(await pushModelToAvatarX('store-x', old.opts), 'updated');
   } finally { setBlockedSource(null); }
+});
+
+test('clip info (AvatarX 0.4.35 meeting moves): one call with every clip, only on the full list, keyed by AvatarX name', async () => {
+  const { opts, calls } = rig({ gestures: ['wave'], animations: ['turn-left-90', 'handshake', 'wave', 'bnb-wave'] });
+  const dir = path.dirname(opts.keyFile);
+  const turn = avatarxClipInfo({ loop: false, faces: 'front', energy: 'calm', bodies: 'any' }, { root_motion: { turn_deg: 90 }, tags: ['turn'] });
+  assert.deepEqual(turn, { dance: false, loop: false, faces: 'front', energy: 'calm', bodies: 'any', root_motion: { turn_deg: 90 } });
+  const hand = avatarxClipInfo({ loop: false, energy: 'normal' }, { pair: { partner_facing: 180, same_clip: true } });
+  assert.deepEqual(hand.pair, { partner_facing: 180, same_clip: true });
+  assert.equal(avatarxClipInfo({ gesture: 'dance', loop: true }).dance, true);
+  const clips = [
+    { file: path.join(dir, 'turn-left-90.vrma'), info: turn },
+    { file: path.join(dir, 'Handshake.vrma'), info: hand },
+    { file: path.join(dir, 'wave.vrma'), info: { dance: false, loop: false } }
+  ];
+  // A partial push (a fixed clip, one clip to play) never sends clip-info: it would replace the whole file.
+  await pushClipsToAvatarX(clips, opts);
+  assert.ok(!calls.some(c => /clip-info/.test(c.url)));
+  calls.length = 0;
+  assert.deepEqual(await pushClipsToAvatarX(clips, { ...opts, allClips: true }), ['turn-left-90', 'handshake', 'bnb-wave']);
+  const ci = calls.filter(c => /\/agent\/v1\/clip-info$/.test(c.url));
+  assert.equal(ci.length, 1);
+  assert.deepEqual(Object.keys(JSON.parse(ci[0].body)), ['turn-left-90', 'handshake', 'bnb-wave']);
+  assert.deepEqual(JSON.parse(ci[0].body)['turn-left-90'].root_motion, { turn_deg: 90 });
+  // An AvatarX before 0.4.35 (no route) still gets its clips.
+  const old = rig({ gestures: [], animations: ['turn-left-90'] });
+  const inner = old.opts.fetchFn;
+  old.opts.fetchFn = async (u, o) => (/clip-info/.test(u) ? { ok: false, status: 404, json: async () => ({}) } : inner(u, o));
+  assert.deepEqual(await pushClipsToAvatarX([clips[0]], { ...old.opts, allClips: true }), ['turn-left-90']);
 });

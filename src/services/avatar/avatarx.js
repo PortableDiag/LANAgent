@@ -49,6 +49,8 @@ export function avatarxClipName(file) {
  * and a re-upload replaces, so this is safe to repeat. A name that is one of AvatarX's built-in gestures gets a bnb-
  * prefix, never shadowing it. clips: [{ file (absolute path), name?, replace? }]: `replace` uploads even when AvatarX holds
  * the name already (the store reissued the file: Set One's Wave, 2026-11-09). Returns the names AvatarX holds, or 'not connected'.
+ * `info` on a clip ({ dance, loop, faces, energy, bodies, root_motion, pair }) is sent with opts.allClips only: AvatarX
+ * 0.4.35+ POST /agent/v1/clip-info REPLACES its whole file, so only the full list may send it (2119 #705), never a partial push.
  */
 export async function pushClipsToAvatarX(clips, opts = {}) {
   const call = await connect(opts);
@@ -57,6 +59,7 @@ export async function pushClipsToAvatarX(clips, opts = {}) {
   const builtIn = new Set(state.gestures || []);
   const have = new Set(state.animations || []);
   const names = [];
+  const info = {};
   for (const c of clips) {
     let name = avatarxClipName(c.name || c.file);
     if (!name) continue;
@@ -68,8 +71,22 @@ export async function pushClipsToAvatarX(clips, opts = {}) {
       logger.info(`AvatarX: added clip ${name}`);
     }
     names.push(name);
+    if (c.info) info[name] = c.info;
+  }
+  if (opts.allClips && Object.keys(info).length) {
+    const r = await call('POST', '/agent/v1/clip-info', JSON.stringify(info))
+      .catch(e => { logger.warn(`AvatarX: clip info not sent (${e.message}); AvatarX before 0.4.35 has no clip-info`); return null; });
+    if (r) logger.info(`AvatarX: clip info for ${r.clips ?? Object.keys(info).length} clips`);
   }
   return names;
+}
+
+/** What AvatarX's meeting page needs to know of a listed store clip (store.json entry + its pack's clips.json entry). */
+export function avatarxClipInfo(entry, packEntry = {}) {
+  const info = { dance: entry.gesture === 'dance', loop: !!entry.loop };
+  for (const k of ['faces', 'energy', 'bodies']) if (entry[k]) info[k] = entry[k];
+  for (const k of ['root_motion', 'pair']) if (packEntry[k] && typeof packEntry[k] === 'object') info[k] = packEntry[k];
+  return info;
 }
 
 /**

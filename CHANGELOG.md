@@ -2,6 +2,14 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.959] - 2026-12-03
+
+### Added
+- Meeting moves (AvatarX 0.4.35): the agent sends AvatarX its clip info, so its body can turn to face someone and shake hands or high-five in a meeting.
+  - One `POST /agent/v1/clip-info` call per full clip sync. It holds every bought clip: dance, loop, faces, energy and bodies, plus `root_motion` and `pair` from the pack's clips.json.
+  - AvatarX replaces the whole file on each call, so a partial push (one fixed clip, one clip to play) never sends it.
+  - An AvatarX older than 0.4.35 still gets its clips; the missing clip info is only logged.
+
 ## [2.25.958] - 2026-12-02
 
 ### Added

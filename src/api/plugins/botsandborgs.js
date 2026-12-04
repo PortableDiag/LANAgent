@@ -3448,8 +3448,17 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const listed = await writeStoreAnimations(items, this.libraryDir(), this.vrmDir(), { warn: (m) => this.logger.warn(`botsandborgs: ${m}`) });
     const withProps = listed.filter(c => c.props?.length).length;
     this.logger.info(`botsandborgs: ${listed.length} bought clips listed for the designer and the playground${withProps ? `, ${withProps} with props` : ''}`);
-    const { pushClipsToAvatarX } = await import('../../services/avatar/avatarx.js');
-    const pushed = await pushClipsToAvatarX(listed.map(c => ({ file: path.join(this.vrmDir(), 'animations', c.file) })))
+    const { pushClipsToAvatarX, avatarxClipInfo } = await import('../../services/avatar/avatarx.js');
+    // Each pack's clips.json entry by file name: root_motion (turns) and pair (handshake) for AvatarX meetings (0.4.35).
+    const packs = new Map();
+    for (const v of new Set(listed.map(c => c.variant))) {
+      const m = await fs.readFile(path.join(this.libraryDir(), safeName(v), 'clips.json'), 'utf8').then(JSON.parse).catch(() => null);
+      packs.set(v, new Map((Array.isArray(m?.clips) ? m.clips : []).filter(c => c?.file && !/(^|\/)broad\//i.test(c.file)).map(c => [path.basename(c.file).toLowerCase(), c])));
+    }
+    const pushed = await pushClipsToAvatarX(listed.map(c => ({
+      file: path.join(this.vrmDir(), 'animations', c.file),
+      info: avatarxClipInfo(c, packs.get(c.variant)?.get(path.basename(c.file).toLowerCase()))
+    })), { allClips: true })
       .catch(e => { this.logger.warn(`botsandborgs: AvatarX clips not added: ${e.message}`); return null; });
     if (Array.isArray(pushed)) this.logger.info(`botsandborgs: AvatarX holds ${pushed.length} bought clips`);
     await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
