@@ -141,3 +141,10 @@ test('room props (AvatarX 0.4.48): sit, play, stand up, and what is not a reques
   assert.equal(useRequest('sit in the chair', []), null);
   assert.equal(useRequest('what a nice room', things), null);
 });
+
+test('places to stand (AvatarX 0.4.51): "stand on the table top", while "stand up" still stands up', () => {
+  const things = [{ mark: 'chair', label: 'comfy chair', verbs: ['sit'] }, { mark: 'table-top', label: 'table top', verbs: ['stand'] }];
+  assert.deepEqual(useRequest('stand on the table top', things), { mark: 'table-top' });
+  assert.deepEqual(useRequest('climb on the table', things), { mark: 'table-top' });
+  assert.deepEqual(useRequest('stand up', things), { mark: 'none' });
+});

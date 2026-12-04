@@ -2,6 +2,13 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.961] - 2026-12-04
+
+### Added
+- Places to stand in a room (AvatarX 0.4.51): "stand on the table top" moves the body to that spot.
+  - A place is any of the set's later spots that allows standing and has no clip.
+  - "Stand up" still means get up.
+
 ## [2.25.960] - 2026-12-03
 
 ### Added

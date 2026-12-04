@@ -126,3 +126,10 @@ test('room things (AvatarX 0.4.48): read from the room showing, label from uses/
   assert.deepEqual(JSON.parse(post.body), { mark: 'chair' });
   assert.deepEqual(await roomUsesOnAvatarX(rig({ background: 'nebula', sets: [] }).opts), { room: null, things: [] });
 });
+
+test('places to stand (AvatarX 0.4.51): a later mark with stand and no clip; the first mark and main are not offered', async () => {
+  const state = { background: 'board', animations: [], sets: [{ id: 'board', title: 'Board Room', labels: { 'table-top': { label: 'table top' } },
+    marks: [{ id: 'door', use: ['stand'] }, { id: 'main', use: ['stand'] }, { id: 'table-top', use: ['stand'] }, { id: 'window', use: ['stand', 'talk'] }] }] };
+  const r = await roomUsesOnAvatarX(rig(state).opts);
+  assert.deepEqual(r.things.map(t => [t.mark, t.label, t.clip, t.haveClip]), [['table-top', 'table top', null, true], ['window', 'window', null, true]]);
+});

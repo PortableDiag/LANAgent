@@ -338,7 +338,7 @@ export async function pushSetsToAvatarX(sets, { sent = {}, ...opts } = {}) {
 
 /**
  * The things in the room showing now that the body can use in place (AvatarX 0.4.48, 2119 #730: a set's marks with
- * `uses`, e.g. sit in its chair, play its deck): { room, things: [{ mark, label, verbs, clip, haveClip }] }, or null.
+ * `uses`, e.g. sit in its chair, play its deck; 0.4.51 places to stand): { room, things: [{ mark, label, verbs, clip, haveClip }] }, or null.
  */
 export async function roomUsesOnAvatarX(opts = {}) {
   const call = await connect(opts);
@@ -354,6 +354,11 @@ export async function roomUsesOnAvatarX(opts = {}) {
     clip: m.uses.clip,
     haveClip: have.has(m.uses.clip) || have.has(`bnb-${m.uses.clip}`)
   }));
+  // Places to stand (0.4.51: the board room's table top): a mark past the first, not main, no clip, `stand` in its use.
+  (doc.marks || []).forEach((m, i) => {
+    if (i === 0 || m.id === 'main' || m.uses?.clip || !(m.use || []).includes('stand')) return;
+    things.push({ mark: m.id, label: doc.labels?.[m.id]?.label || String(m.id).replace(/-/g, ' '), verbs: ['stand'], clip: null, haveClip: true });
+  });
   return { room: doc.title || doc.id, things };
 }
 
