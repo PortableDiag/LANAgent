@@ -5,7 +5,7 @@ import path from 'path';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, moveRequest, placeRequest, secondsAsked, spokenLabel } from '../../services/avatar/moveRequest.js';
+import { flatWords, moveRequest, placeRequest, secondsAsked, spokenLabel, useRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed } from '../../services/store/assetLibrary.js';
@@ -3753,6 +3753,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const labels = [...new Set(files.map(f => f.label).filter(Boolean))];
     if (!labels.length) return null;
     const recent = this._move && Date.now() - this._move.at < 5 * 60 * 1000 ? this._move : null;
+    const used = await this.useByWords(text).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
+    if (used) return used;
     const place = await this.placeByWords(text).catch(e => { this.logger.warn(`botsandborgs: place not read: ${e.message}`); return null; });
     const ask = moveRequest(text, { labels, recent });
     if (!ask) return place;
@@ -4211,6 +4213,27 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       this.logger.info(`botsandborgs: AvatarX holds ${Object.keys(now).length} sets`);
     }
     return now;
+  }
+
+  /**
+   * "Sit in the chair", "play the turntable", "stand up", said where the body is seen: AvatarX (0.4.48+) walks it to the
+   * room's thing and uses it in place. Only in a room that lists such things. Returns the words to answer with, or null.
+   */
+  async useByWords(text) {
+    const { roomUsesOnAvatarX, useOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    const room = await roomUsesOnAvatarX();
+    if (!room?.things?.length) return null;
+    const ask = useRequest(text, room.things);
+    if (!ask) return null;
+    if (ask.mark === 'none') {
+      await useOnAvatarX('none');
+      return 'Standing up.';
+    }
+    const thing = room.things.find(t => t.mark === ask.mark);
+    if (!thing.haveClip) return `I don't have the move for the ${thing.label} yet.`;
+    await useOnAvatarX(thing.mark);
+    this.logger.info(`botsandborgs: using the ${thing.label} in ${room.room} on AvatarX`);
+    return `On the ${thing.label} now.`;
   }
 
   /**

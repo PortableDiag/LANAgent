@@ -42,6 +42,33 @@ export function placeRequest(text) {
 }
 
 /**
+ * Whether a message asks the body to use a thing in the room it stands in (AvatarX 0.4.48 room props): "sit in the
+ * chair", "play the turntable", "take a seat" → { mark }; "stand up", "get off the chair" → { mark: 'none' }; else null.
+ * `things` are the room's usable things ({ mark, label, verbs }), from AvatarX.
+ */
+export function useRequest(text, things = []) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length > 300 || !things.length) return null;
+  // A thing's own name is not another medium: "record player" is not "record a video".
+  const rest = things.reduce((t, x) => t.replace(new RegExp(String(x.label).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' '), raw);
+  if (ELSEWHERE.test(rest)) return null;
+  const said = flatWords(raw);
+  if (/ (?:stand|get|jump|hop) up | get (?:off|out of) (?:the|that|your) | stop (?:sitting|playing|using) | leave (?:the|that) (?:chair|seat|deck|turntable|mic) /.test(said)) return { mark: 'none' };
+  if (/ (?:what|which) (?:can you|could you) (?:use|sit|play) | (?:can|could|do) you (?:see|like|think) /.test(said)) return null;
+  const verb = / (?:sit|sitting|seat|play|playing|use|using|go to|walk to|head to|get on|spin|sing at|take a seat|have a seat|lounge|relax|chill) /.test(said);
+  if (!verb) return null;
+  const hit = things.find(t => said.includes(flatWords(t.label)))
+    || things.find(t => flatWords(t.label).trim().split(' ').filter(w => w.length > 3).some(w => said.includes(` ${w} `)));
+  if (hit) return { mark: hit.mark };
+  // "sit down", "take a seat": the one thing here made for sitting.
+  if (/ (?:sit|sit down|take a seat|have a seat) /.test(said)) {
+    const seats = things.filter(t => t.verbs.includes('sit'));
+    if (seats.length === 1) return { mark: seats[0].mark };
+  }
+  return null;
+}
+
+/**
  * What a message asks this body to do: { kind: 'named', label } | { kind: 'dance' } | { kind: 'another' } | { kind: 'again' }
  * | { kind: 'list' } | null, with `seconds` when a length was asked. `labels` are the moves it owns now, `recent` the last
  * move played here within a few minutes ({ label }), so "try another" and "again" mean something.

@@ -2,6 +2,14 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.960] - 2026-12-03
+
+### Added
+- Room props on AvatarX (0.4.48+): said where the body is seen, "sit in the chair", "play the record player", "take a seat" and "stand up" make it walk to the room's thing and use it in place.
+  - It works only in a room whose set lists such things (marks with `uses`).
+  - The thing is matched by its label, or by "sit" when the room has one seat.
+  - A thing whose clip the agent does not own is answered plainly.
+
 ## [2.25.959] - 2026-12-03
 
 ### Added

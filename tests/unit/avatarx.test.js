@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo } from '../../src/services/avatar/avatarx.js';
+import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo, roomUsesOnAvatarX, useOnAvatarX } from '../../src/services/avatar/avatarx.js';
 
 function rig(state) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avatarx-'));
@@ -112,4 +112,17 @@ test('clip info (AvatarX 0.4.35 meeting moves): one call with every clip, only o
   const inner = old.opts.fetchFn;
   old.opts.fetchFn = async (u, o) => (/clip-info/.test(u) ? { ok: false, status: 404, json: async () => ({}) } : inner(u, o));
   assert.deepEqual(await pushClipsToAvatarX([clips[0]], { ...old.opts, allClips: true }), ['turn-left-90']);
+});
+
+test('room things (AvatarX 0.4.48): read from the room showing, label from uses/labels/verb; use posts the mark', async () => {
+  const state = { background: 'shop', animations: ['sit-chair'], sets: [{ id: 'shop', title: 'Record Shop', labels: { deck: { label: 'record player' } },
+    marks: [{ id: 'main' }, { id: 'chair', use: ['stand', 'sit'], uses: { node: 'chair', clip: 'sit-chair' } }, { id: 'turn', use: ['turntable'], uses: { node: 'deck', clip: 'dj-scratch' } }] }] };
+  const { opts, calls } = rig(state);
+  assert.deepEqual(await roomUsesOnAvatarX(opts), { room: 'Record Shop', things: [
+    { mark: 'chair', label: 'sit', verbs: ['sit'], clip: 'sit-chair', haveClip: true },
+    { mark: 'turn', label: 'record player', verbs: ['turntable'], clip: 'dj-scratch', haveClip: false }] });
+  await useOnAvatarX('chair', opts);
+  const post = calls.find(c => /\/agent\/v1\/use$/.test(c.url));
+  assert.deepEqual(JSON.parse(post.body), { mark: 'chair' });
+  assert.deepEqual(await roomUsesOnAvatarX(rig({ background: 'nebula', sets: [] }).opts), { room: null, things: [] });
 });

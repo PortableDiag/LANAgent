@@ -336,6 +336,36 @@ export async function pushSetsToAvatarX(sets, { sent = {}, ...opts } = {}) {
   return out;
 }
 
+/**
+ * The things in the room showing now that the body can use in place (AvatarX 0.4.48, 2119 #730: a set's marks with
+ * `uses`, e.g. sit in its chair, play its deck): { room, things: [{ mark, label, verbs, clip, haveClip }] }, or null.
+ */
+export async function roomUsesOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const state = await call('GET', '/agent/v1/state');
+  const doc = (state.sets || []).find(x => x.id === state.background);
+  if (!doc) return { room: null, things: [] };
+  const have = new Set(state.animations || []);
+  const things = (doc.marks || []).filter(m => m?.uses?.clip).map(m => ({
+    mark: m.id,
+    label: m.uses.label || doc.labels?.[m.uses.node]?.label || (m.use || []).find(v => !['stand', 'talk'].includes(v)) || m.id,
+    verbs: (m.use || []).filter(v => !['stand', 'talk'].includes(v)),
+    clip: m.uses.clip,
+    haveClip: have.has(m.uses.clip) || have.has(`bnb-${m.uses.clip}`)
+  }));
+  return { room: doc.title || doc.id, things };
+}
+
+/** Go to a room thing and use it in place (its mark id), or 'none' to stand up. Returns AvatarX's answer, or null. */
+export async function useOnAvatarX(mark, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const r = await call('POST', '/agent/v1/use', JSON.stringify({ mark }));
+  logger.info(`AvatarX: use ${mark}`);
+  return r;
+}
+
 /** Stand the body in a background or set AvatarX holds. Returns { before } (what it showed), or null when it lacks it. */
 export async function backgroundOnAvatarX(name, opts = {}) {
   const call = await connect(opts);

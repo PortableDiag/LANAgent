@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { moveRequest, secondsAsked } from '../../src/services/avatar/moveRequest.js';
+import { moveRequest, secondsAsked, useRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -122,4 +122,22 @@ test('a head shake is never a booty shake', async () => {
   const { emotesHeld } = await import('../../src/services/avatar/autoEmote.js');
   assert.deepEqual(emotesHeld(['booty-shake', 'maracas-shake', 'bnb-booty-shake', 'booty-shake-facing-away']), []);
   for (const n of ['emote-shake', 'shake_head', 'bnb-shake', 'emote-head-shake']) assert.equal(emotesHeld([n])[0]?.key, 'shake_head', n);
+});
+
+test('room props (AvatarX 0.4.48): sit, play, stand up, and what is not a request', () => {
+  const things = [
+    { mark: 'chair', label: 'comfy chair', verbs: ['sit'] },
+    { mark: 'deck', label: 'record player', verbs: ['turntable'] }
+  ];
+  assert.deepEqual(useRequest('sit in the comfy chair', things), { mark: 'chair' });
+  assert.deepEqual(useRequest('go sit in the chair', things), { mark: 'chair' });
+  assert.deepEqual(useRequest('take a seat', things), { mark: 'chair' });
+  assert.deepEqual(useRequest('play the record player', things), { mark: 'deck' });
+  assert.deepEqual(useRequest('stand up', things), { mark: 'none' });
+  assert.deepEqual(useRequest('get off the chair', things), { mark: 'none' });
+  assert.equal(useRequest('do you like the chair?', things), null);
+  assert.equal(useRequest('play some music on youtube', things), null);
+  assert.equal(useRequest('sit in the chair tomorrow', things), null);
+  assert.equal(useRequest('sit in the chair', []), null);
+  assert.equal(useRequest('what a nice room', things), null);
 });
