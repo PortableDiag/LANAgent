@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.972] - 2026-12-04
+
+### Fixed
+- A room thing whose name starts with "a" or "an" ("a booth") is no longer answered "On the a booth now".
+
 ## [2.25.971] - 2026-12-04
 
 ### Added

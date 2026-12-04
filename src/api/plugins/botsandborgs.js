@@ -4242,7 +4242,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       return 'Standing up.';
     }
     // Labels may carry their own article ("the pole"): never "the the pole".
-    const the = (l) => `the ${String(l).replace(/^the /i, '')}`;
+    const the = (l) => `the ${String(l).replace(/^(?:the|an?) /i, '')}`;
     const listed = () => {
       const here = [...new Set(room.things.map(t => the(t.label)))];
       return here.length > 1 ? `${here.slice(0, -1).join('; ')} or ${here.at(-1)}` : here[0];
