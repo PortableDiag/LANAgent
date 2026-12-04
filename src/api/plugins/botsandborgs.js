@@ -3556,10 +3556,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       else if (hits.length && this.moveContent(asked.replace(/\bdanc\w*/gi, ' '))) hits = [];
     }
     const longest = Math.max(0, ...hits.map(p => flat(p.file.label).length));
-    const named = hits.filter(p => flat(p.file.label).length === longest);
+    let named = hits.filter(p => flat(p.file.label).length === longest);
     const purpose = clipGesture(clip || asked);
     // A named dance ("do the can-can") is that dance or a plain no, never some other dance; "dance for me" is any.
     const specific = /pole|rumba|belly|can.?can|cabbage|running man|roger|go.?go|booty|twerk|samba|ballet|hip.?hop|dab/i.exec(`${clip || ''} ${asked}`);
+    // Named in other words: "dance on the pole" is the Pole Dance ("I have no pole clip", 2026-12-04, with it owned).
+    if (!named.length && specific) named = pool.filter(p => flat(p.file.label).includes(flat(specific[0])));
     // Speaking with no move named: the clip made to play under speech (clips.json while_talking, calm), never a random dance.
 // It loops: a 1.6 s accent under a 9 s line stood still for 7 of them (the owner's video to a contact, 2026-11-23).
     const calmTalk = speaking ? pool.filter(p => p.file.whileTalking && ((p.file.tags || []).includes('talk') || (p.file.energy || 'calm') === 'calm')) : [];
@@ -4227,25 +4229,30 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const room = await roomUsesOnAvatarX();
     if (!room?.things?.length) return null;
     const read = pointed ? { words: said, pointed } : pointedAt(said);
+    // Another room named is a place to go, not a thing here: "go to the velvet club" sat on the "front club chair"
+    // (2026-12-04). This room's own name is only where the thing is ("sit on the stool in the record shop").
+    const others = (await this.ownedSets().catch(() => [])).flatMap(x => [x.spec.title, String(x.spec.id || '').replace(/-/g, ' ')])
+      .filter(n => n && flatWords(n).trim().length > 3 && flatWords(n) !== flatWords(room.room || ''));
+    if (others.some(n => flatWords(read.words).includes(flatWords(n)))) return null;
     const ask = useRequest(read.words, room.things, { pointed: read.pointed });
     if (!ask) return null;
     if (ask.mark === 'none') {
       await useOnAvatarX('none');
       return 'Standing up.';
     }
-    if (ask.unusable) {
-      const here = [...new Set(room.things.map(t => t.label))];
-      return `I can't use the ${ask.unusable}. Here I can use the ${here.length > 1 ? `${here.slice(0, -1).join(', ')} or the ${here.at(-1)}` : here[0]}.`;
-    }
-    if (ask.missing) {
-      const here = [...new Set(room.things.map(t => t.label))];
-      return `There's no ${ask.missing} in the ${room.room}. I can use the ${here.length > 1 ? `${here.slice(0, -1).join(', ')} or the ${here.at(-1)}` : here[0]}.`;
-    }
+    // Labels may carry their own article ("the pole"): never "the the pole".
+    const the = (l) => `the ${String(l).replace(/^the /i, '')}`;
+    const listed = () => {
+      const here = [...new Set(room.things.map(t => the(t.label)))];
+      return here.length > 1 ? `${here.slice(0, -1).join('; ')} or ${here.at(-1)}` : here[0];
+    };
+    if (ask.unusable) return `I can't use ${the(ask.unusable)}. Here I can use ${listed()}.`;
+    if (ask.missing) return `There's no ${ask.missing} in the ${room.room}. I can use ${listed()}.`;
     const thing = room.things.find(t => t.mark === ask.mark);
-    if (!thing.haveClip) return `I don't have the move for the ${thing.label} yet.`;
+    if (!thing.haveClip) return `I don't have the move for ${the(thing.label)} yet.`;
     await useOnAvatarX(thing.mark);
-    this.logger.info(`botsandborgs: using the ${thing.label} in ${room.room} on AvatarX`);
-    return `On the ${thing.label} now.`;
+    this.logger.info(`botsandborgs: using ${the(thing.label)} in ${room.room} on AvatarX`);
+    return `On ${the(thing.label)} now.`;
   }
 
   /**

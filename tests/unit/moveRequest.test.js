@@ -193,3 +193,28 @@ test('pointing: the note is context, "there/that" is the pointed thing', () => {
   assert.deepEqual(moveRequest(w, { labels: ['Dance'] }), { kind: 'dance' });
   assert.equal(placeRequest(pointedAt('what do you think of that?' + note('turntable')).words, ['Record Shop']), null);
 });
+
+// The club sets (Pole Stage Lounge, 2026-12-04): the pole is a mark with use ["dance","pole"]; catwalk is a dance mark
+// AvatarX cannot walk to yet (400), so it stays a plain dance.
+test('dance on the pole uses the room pole; other dances stay dances', () => {
+  const club = [{ mark: 'main', label: 'the pole', aka: ['the pole', 'pole'], verbs: ['dance', 'pole'] },
+    { mark: 'booth-l-1', label: 'left booth, outer seat', aka: ['left booth'], verbs: ['sit', 'viewer'] }];
+  assert.deepEqual(useRequest('dance on the pole', club), { mark: 'main' });
+  assert.deepEqual(useRequest('dance at the pole for me', club), { mark: 'main' });
+  assert.deepEqual(useRequest('go to the pole', club), { mark: 'main' });
+  assert.equal(useRequest('dance on the catwalk', club), null);
+  assert.equal(useRequest('dance in the booth', club), null);
+  assert.equal(useRequest('dance for me', club), null);
+  assert.deepEqual(useRequest('sit in the booth', club), { mark: 'booth-l-1' });
+  const r = pointedAt('dance there (I am pointing at the pole in the Pole Stage Lounge: a chrome pole.)');
+  assert.deepEqual(useRequest(r.words, club, { pointed: r.pointed }), { mark: 'main' });
+});
+
+test('the seat sharing the most words wins (Velvet Club, 2026-12-04)', () => {
+  const seats = ['ringside left armchair 1', 'ringside left armchair 2', 'ringside center armchair 1', 'ringside center armchair 2', 'ringside right armchair 1']
+    .map((label, i) => ({ mark: `s${i}`, label, verbs: ['sit', 'viewer'] }));
+  assert.deepEqual(useRequest('sit in the ringside center armchair', seats), { mark: 's2' });
+  assert.deepEqual(useRequest('sit in center armchair 2', seats), { mark: 's3' });
+  assert.deepEqual(useRequest('sit in the right armchair', seats), { mark: 's4' });
+  assert.deepEqual(useRequest('sit in an armchair', seats), { mark: 's0' });
+});

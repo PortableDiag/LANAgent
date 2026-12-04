@@ -2,6 +2,23 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.970] - 2026-12-04
+
+### Fixed
+- Room seats: "sit in the ringside center armchair" takes a center armchair, not the first seat sharing one word ("ringside left armchair 1"). The thing sharing the most words with the request wins.
+
+## [2.25.969] - 2026-12-04
+
+### Fixed
+- "Go to the velvet club" now goes to the Velvet Club. It used to sit the body on the "front club chair" of the room it was in, because a word of the room's name matched a seat. Naming another owned room now always means going there.
+- Room things whose names carry "the" ("the pole") are no longer answered "On the the pole".
+
+## [2.25.968] - 2026-12-04
+
+### Fixed
+- Club rooms on AvatarX: "dance on the pole", "go to the pole", or "dance there" while pointing at it, now walk the body to the room's pole and dance there. A dance verb only takes a thing made for dancing: "dance on the catwalk" is still a plain dance.
+- "Dance on the pole" no longer answers "I have no pole clip" when the Pole Dance is owned. A named dance is now found when the words name it in another order.
+
 ## [2.25.967] - 2026-12-04
 
 ### Added

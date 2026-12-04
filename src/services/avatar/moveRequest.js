@@ -92,14 +92,24 @@ export function useRequest(text, things = [], { pointed = null } = {}) {
   if (/ (?:stand|get|jump|hop) up | get (?:off|out of) (?:the|that|your) | stop (?:sitting|playing|using) | leave (?:the|that) (?:chair|seat|deck|turntable|mic) /.test(said)) return { mark: 'none' };
   if (/ (?:what|which) (?:can you|could you) (?:use|sit|play) | (?:can|could|do) you (?:see|like|think) /.test(said)) return null;
   const verb = / (?:sit|sitting|seat|play|playing|use|using|go to|walk to|head to|get on|stand on|stand at|stand by|climb on|jump on|spin|sing at|take a seat|have a seat|lounge|relax|chill) /.test(said);
-  if (!verb) return null;
+  // "Dance on the pole", "dance at the pole" (the club sets, 2026-12-04): a dance verb uses only a thing made for dancing.
+  // Any other answer is not ours: "dance on the catwalk" (a dance mark AvatarX can't walk to yet) is still a dance.
+  if (!verb) {
+    if (!/ (?:dance|dancing|twirl|spin) /.test(said)) return null;
+    const dancer = (t) => (t.verbs || []).some(v => v === 'dance' || v === 'pole');
+    const r = useRequest(raw.replace(/\b(?:dance|dancing|twirl|spin)\b/gi, 'use'), things, { pointed });
+    return r?.mark && r.mark !== 'none' && dancer(things.find(t => t.mark === r.mark) || {}) ? r : null;
+  }
   if (pointed?.label && / (?:there|that|this|it|that one|this one|here) /.test(said)) {
     const at = thingNamed(pointed.label, things, pointed.about);
     if (at) return { mark: at.mark };
     if (!things.some(t => said.includes(flatWords(t.label)))) return { unusable: pointed.label };
   }
-  const hit = things.find(t => said.includes(flatWords(t.label)))
-    || things.find(t => flatWords(t.label).trim().split(' ').filter(w => w.length > 3).some(w => said.includes(` ${w} `)));
+  // Else the thing sharing the MOST words: "the ringside center armchair" is center armchair 1, not left armchair 1,
+  // which shares only "ringside"/"armchair" (2026-12-04). A tie keeps the room's order.
+  const shared = (t) => flatWords(t.label).trim().split(' ').filter(w => w.length > 3 || /^\d+$/.test(w)).filter(w => said.includes(` ${w} `)).length;
+  const best = things.reduce((b, t) => { const n = shared(t); return n > b.n ? { t, n } : b; }, { t: null, n: 0 });
+  const hit = things.find(t => said.includes(flatWords(t.label))) || best.t;
   if (hit) return { mark: hit.mark };
   // A thing named that this room lacks ("sit in the hot tub" in the Record Shop) is said so, not swapped for the stool.
   const named = / (?:in|on|at|by|to|into|onto) (?:the|a|an|that|this|your) ((?:[a-z0-9]+ ?){1,3}) $/.exec(said.replace(/ (?:please|now|for me|for a bit|for a while) /g, ' '));
