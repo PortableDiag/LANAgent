@@ -2,6 +2,16 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.963] - 2026-12-04
+
+### Fixed
+- Room props: when asked to use a thing the room doesn't have ("sit in the hot tub" in the Record Shop), the agent says so and lists what the room has. It used to take the room's only seat. A bare "sit down" or "take a seat" still takes the only seat.
+
+## [2.25.962] - 2026-12-04
+
+### Fixed
+- "Go to the record shop" now moves the body to the Record Shop. The "record a video" exclusion was dropping it, because "record" is in the room's name. A room's own name is now removed before that check, the same as a thing's name in room props ("record player").
+
 ## [2.25.961] - 2026-12-04
 
 ### Added

@@ -4229,6 +4229,10 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       await useOnAvatarX('none');
       return 'Standing up.';
     }
+    if (ask.missing) {
+      const here = [...new Set(room.things.map(t => t.label))];
+      return `There's no ${ask.missing} in the ${room.room}. I can use the ${here.length > 1 ? `${here.slice(0, -1).join(', ')} or the ${here.at(-1)}` : here[0]}.`;
+    }
     const thing = room.things.find(t => t.mark === ask.mark);
     if (!thing.haveClip) return `I don't have the move for the ${thing.label} yet.`;
     await useOnAvatarX(thing.mark);
@@ -4241,11 +4245,11 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * stands it there. Returns the words for it ('On the Sunset Beach.'), or null.
    */
   async placeByWords(text) {
-    const ask = placeRequest(text);
-    if (!ask) return null;
-    const { backgroundOnAvatarX } = await import('../../services/avatar/avatarx.js');
     const sets = await this.ownedSets();
     if (!sets.length) return null;
+    const ask = placeRequest(text, sets.flatMap(x => [x.spec.title, String(x.spec.id || '').replace(/-/g, ' ')]));
+    if (!ask) return null;
+    const { backgroundOnAvatarX } = await import('../../services/avatar/avatarx.js');
     const kept = (await PluginSettings.getCached(this.name, 'avatarxBackground').catch(() => null)) || {};
     const isSet = (n) => sets.some(x => x.spec.id === n);
     const found = setNamed(String(text).replace(/\bto\b/gi, 'in'), sets);

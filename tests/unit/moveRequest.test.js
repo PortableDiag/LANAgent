@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { moveRequest, secondsAsked, useRequest } from '../../src/services/avatar/moveRequest.js';
+import { moveRequest, placeRequest, secondsAsked, useRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -147,4 +147,19 @@ test('places to stand (AvatarX 0.4.51): "stand on the table top", while "stand u
   assert.deepEqual(useRequest('stand on the table top', things), { mark: 'table-top' });
   assert.deepEqual(useRequest('climb on the table', things), { mark: 'table-top' });
   assert.deepEqual(useRequest('stand up', things), { mark: 'none' });
+});
+
+test('a room named like another medium (live 2026-12-04): "go to the record shop" is a place, "record a video" is not', () => {
+  const names = ['Record Shop', 'record shop', 'Observatory Dome at Night'];
+  assert.equal(placeRequest('go to the record shop', names), 'go');
+  assert.equal(placeRequest('go to the record shop'), null);
+  assert.equal(placeRequest('record a video in the observatory', names), null);
+});
+
+test('room props: a thing the room lacks is named back, never swapped for the only seat (live 2026-12-04)', () => {
+  const things = [{ mark: 'stool', label: 'listening stool', verbs: ['sit'] }, { mark: 'turntable', label: 'turntable', verbs: ['turntable'] }];
+  assert.deepEqual(useRequest('sit in the hot tub', things), { missing: 'hot tub' });
+  assert.deepEqual(useRequest('sit on the stool please', things), { mark: 'stool' });
+  assert.deepEqual(useRequest('sit down', things), { mark: 'stool' });
+  assert.deepEqual(useRequest('take a seat', things), { mark: 'stool' });
 });

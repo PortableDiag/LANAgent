@@ -30,11 +30,13 @@ const VERB = '(?:do|doing|dance|dancing|perform|performing|play|playing|run|runn
 /**
  * Whether a message asks the body to BE somewhere ("go to the beach", "put yourself in the cozy room", "change the
  * background to the desert", "dance on the rooftop"): 'go', 'leave' ("go back to your normal background"), or null. Which
- * place is for the caller, who knows the sets.
+ * place is for the caller, who knows the sets; `names` are their names, never read as another medium.
  */
-export function placeRequest(text) {
+export function placeRequest(text, names = []) {
   const raw = String(text || '').trim();
-  if (!raw || raw.length > 300 || ELSEWHERE.test(raw.replace(/\btonight\b|\bphone\b/gi, ' '))) return null;
+  // A room's own name is not another medium: "the record shop" is not "record a video" (2026-12-04, live).
+  const rest = names.filter(Boolean).reduce((t, n) => t.replace(new RegExp(String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' '), raw);
+  if (!raw || raw.length > 300 || ELSEWHERE.test(rest.replace(/\btonight\b|\bphone\b/gi, ' '))) return null;
   const said = flatWords(raw);
   if (/ (?:leave|go back|get out of|back to|return to|normal|usual|regular|old|default|original) .*(?:background|scene|place|beach|room|desert|snow|stage|studio|rooftop|set|normal|home) | (?:remove|clear|get rid of) .*(?:background|scene|set) | go back $| go home $/.test(said)) return 'leave';
   if (/ (?:go|take|put|stand|move|change|switch|set|be|bring|teleport|head|come|step|use|show|travel|let s|get|jump|dance|dancing|do|perform) .*(?:to|in|on|at|into|onto|inside) /.test(said)) return 'go';
@@ -60,6 +62,9 @@ export function useRequest(text, things = []) {
   const hit = things.find(t => said.includes(flatWords(t.label)))
     || things.find(t => flatWords(t.label).trim().split(' ').filter(w => w.length > 3).some(w => said.includes(` ${w} `)));
   if (hit) return { mark: hit.mark };
+  // A thing named that this room lacks ("sit in the hot tub" in the Record Shop) is said so, not swapped for the stool.
+  const named = / (?:in|on|at|by|to|into|onto) (?:the|a|an|that|this|your) ((?:[a-z0-9]+ ?){1,3}) $/.exec(said.replace(/ (?:please|now|for me|for a bit|for a while) /g, ' '));
+  if (named) return { missing: named[1].trim() };
   // "sit down", "take a seat": the one thing here made for sitting.
   if (/ (?:sit|sit down|take a seat|have a seat) /.test(said)) {
     const seats = things.filter(t => t.verbs.includes('sit'));
