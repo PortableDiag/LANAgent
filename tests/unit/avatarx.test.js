@@ -160,3 +160,13 @@ test('clip-info carries tempo and the pole grip (AvatarX 0.4.55), validated', ()
   assert.deepEqual(avatarxClipInfo({}, { pole: { position: [0.1, 1.2, 0.3], axis: [0, 1, 0] } }).pole, { position: [0.1, 1.2, 0.3], axis: [0, 1, 0] });
   assert.equal(avatarxClipInfo({}, { pole: { position: [0.1, 1.2] } }).pole, undefined);
 });
+
+test('clip-info carries a clip posture (standing|seated|floor|perch), nothing else', () => {
+  assert.equal(avatarxClipInfo({ loop: true }, { posture: 'seated' }).posture, 'seated');
+  assert.equal(avatarxClipInfo({ loop: true, posture: 'floor' }, {}).posture, 'floor');
+  assert.equal(avatarxClipInfo({}, { posture: 'lying' }).posture, undefined);
+  assert.equal(avatarxClipInfo({}, {}).posture, undefined);
+  assert.deepEqual(avatarxClipInfo({ loop: true }, { posture: 'seated', posture_role: 'talk' }), { dance: false, loop: true, posture: 'seated', posture_role: 'talk' });
+  assert.equal(avatarxClipInfo({}, { role: 'in' }).role, undefined);
+  assert.equal(avatarxClipInfo({}, { role: 'talk' }).posture_role, undefined);
+});

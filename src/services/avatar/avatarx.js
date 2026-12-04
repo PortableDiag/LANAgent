@@ -112,6 +112,13 @@ export function avatarxClipInfo(entry, packEntry = {}) {
     const beats = num(packEntry.beats);
     if (beats !== null && beats > 0) info.beats = Math.round(beats);
   }
+  // The body's posture for idle/talk/sit clips (4784 #46/#47): the page talks and idles within the posture it is in,
+  // instead of standing up to speak.
+  const posture = packEntry.posture ?? entry.posture;
+  if (['standing', 'seated', 'floor', 'perch'].includes(posture)) info.posture = posture;
+  // Which loop to talk or idle with in that posture (4784 #52): `posture_role`, never `role` (that names companions).
+  const pr = packEntry.posture_role ?? entry.posture_role;
+  if (pr === 'talk' || pr === 'idle') info.posture_role = pr;
   // Where the hands grip the pole, so AvatarX can stand the body at a room's pole (0.4.55).
   const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(x => num(x) !== null);
   if (packEntry.pole && vec3(packEntry.pole.position) && (packEntry.pole.axis == null || vec3(packEntry.pole.axis))) {

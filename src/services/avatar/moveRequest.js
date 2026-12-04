@@ -42,7 +42,8 @@ export function pointedAt(text) {
   const head = (colon >= 0 ? inner.slice(0, colon) : inner).trim();
   const about = colon >= 0 ? inner.slice(colon + 1).trim() : '';
   const at = head.lastIndexOf(' in ');
-  const label = (at > 0 ? head.slice(0, at) : head).replace(/^(?:the|a|an|that|this) /i, '').trim();
+  // An unresolved point names the raw mesh node ("wall_right", "room_outer"; 3910/4784 #26): read it as words.
+  const label = (at > 0 ? head.slice(0, at) : head).replace(/[_-]+/g, ' ').replace(/^(?:the|a|an|that|this) /i, '').trim();
   const set = at > 0 ? head.slice(at + 4).replace(/^the /i, '').trim() : '';
   return { words: (raw.slice(0, m.index) + ' ' + raw.slice(m.index + m[0].length)).trim(), pointed: label ? { label, set, about } : null };
 }
@@ -94,6 +95,15 @@ export function useRequest(text, things = [], { pointed = null } = {}) {
   const verb = / (?:sit|sitting|seat|play|playing|use|using|go to|walk to|head to|get on|stand on|stand at|stand by|climb on|jump on|spin|sing at|take a seat|have a seat|lounge|relax|chill) /.test(said);
   // "Dance on the pole", "dance at the pole" (the club sets, 2026-12-04): a dance verb uses only a thing made for dancing.
   // Any other answer is not ours: "dance on the catwalk" (a dance mark AvatarX can't walk to yet) is still a dance.
+  // Table things (the Night Train's newspaper and cup, 3910 #8228-#8231): "read the newspaper", "drink your coffee",
+  // "pick up the cup". These verbs are everyday speech ("read me the news"), so they act only on a thing this room has,
+  // never answer "there's no X here".
+  const HANDS = '(?:read|reading|drink|drinking|sip|sipping|pick up|pick (?:it|that|this|them) up|grab|hold|holding|take|eat|eating|open|look at|flip through)';
+  if (!verb && new RegExp(` ${HANDS} `).test(said)) {
+    const r = useRequest(raw.replace(/\bpick (it|that|this|them) up\b/gi, 'use $1').replace(new RegExp(`\\b${HANDS}\\b`, 'gi'), 'use'), things, { pointed });
+    if (r?.mark && r.mark !== 'none') return r;
+    if (!/ (?:dance|dancing|twirl|spin) /.test(said)) return null;
+  }
   if (!verb) {
     if (!/ (?:dance|dancing|twirl|spin) /.test(said)) return null;
     const dancer = (t) => (t.verbs || []).some(v => v === 'dance' || v === 'pole');
@@ -107,7 +117,9 @@ export function useRequest(text, things = [], { pointed = null } = {}) {
   }
   // Else the thing sharing the MOST words: "the ringside center armchair" is center armchair 1, not left armchair 1,
   // which shares only "ringside"/"armchair" (2026-12-04). A tie keeps the room's order.
-  const shared = (t) => flatWords(t.label).trim().split(' ').filter(w => w.length > 3 || /^\d+$/.test(w)).filter(w => said.includes(` ${w} `)).length;
+  // Words of 3 letters count too ("cup", "mug", "bar"), not the small ones every sentence has.
+  const SMALL = new Set(['the', 'and', 'for', 'you', 'your', 'its', 'one', 'two', 'with', 'from', 'that', 'this']);
+  const shared = (t) => [t.label, ...(t.aka || [])].map(l => flatWords(l).trim().split(' ').filter(w => (w.length >= 3 && !SMALL.has(w)) || /^\d+$/.test(w)).filter(w => said.includes(` ${w} `)).length).reduce((a, b) => Math.max(a, b), 0);
   const best = things.reduce((b, t) => { const n = shared(t); return n > b.n ? { t, n } : b; }, { t: null, n: 0 });
   const hit = things.find(t => said.includes(flatWords(t.label))) || best.t;
   if (hit) return { mark: hit.mark };

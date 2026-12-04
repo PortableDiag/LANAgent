@@ -1100,7 +1100,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // A loop whose own entry says nothing takes its companions' need (Pack 1: mug-sip-idle has only `prop`, its
     // -in/-out/-once say required). `prop` alone is not a need: talk-loop's mic and the phone call play fine without.
     for (const c of Array.isArray(m?.clips) ? m.clips : []) {
-      if (!c.file || c.role) continue;
+      // Companions are in/out/once; "talk"/"idle" (4784 #49) mark a loop's purpose and still inherit the need.
+      if (!c.file || ['in', 'out', 'once'].includes(c.role)) continue;
       const name = (/(^|\/)broad\//i.test(c.file) ? `broad ${path.basename(c.file)}` : path.basename(c.file)).toLowerCase();
       if (out.has(name)) continue;
       const stem = name.replace(/\.vrma$/, '');

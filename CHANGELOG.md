@@ -2,6 +2,17 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.971] - 2026-12-04
+
+### Added
+- AvatarX postures: the clip info sent to AvatarX carries each clip's `posture` (standing, seated, floor, perch) and `posture_role` (talk, idle) from the pack's clips.json, so AvatarX 0.4.58 talks and idles in the posture the body is in instead of standing up to speak.
+- Room things you handle: "read the newspaper", "drink your coffee", "pick up the cup", and "pick that up" while pointing, use the room's thing. These words only act on a thing the room has: "read me the news" is still an ordinary request.
+
+### Fixed
+- Pointing at a part of a room with no friendly name (a raw mesh name like `win_l`) reads it as words.
+- Short names ("cup", "mug", "bar") match room things too.
+- A looping clip tagged talk/idle keeps the prop its lead-in clips need (the mug sip keeps its mug).
+
 ## [2.25.970] - 2026-12-04
 
 ### Fixed

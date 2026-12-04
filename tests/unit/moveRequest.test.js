@@ -218,3 +218,42 @@ test('the seat sharing the most words wins (Velvet Club, 2026-12-04)', () => {
   assert.deepEqual(useRequest('sit in the right armchair', seats), { mark: 's4' });
   assert.deepEqual(useRequest('sit in an armchair', seats), { mark: 's0' });
 });
+
+test('an unresolved point (raw mesh node) reads as words', () => {
+  assert.equal(pointedAt('use that (I am pointing at the wall_right in the Space Station Cabin.)').pointed.label, 'wall right');
+  const things = [{ mark: 'bunk', label: 'bunk', aka: ['bed'], verbs: ['sit'] }];
+  const r = pointedAt('sit there (I am pointing at the room_outer in the Space Station Cabin.)');
+  assert.deepEqual(useRequest(r.words, things, { pointed: r.pointed }), { unusable: 'room outer' });
+});
+
+test('table things: read, drink, pick up act only on a thing the room has', () => {
+  const train = [{ mark: 'paper', label: 'newspaper', aka: ['folded newspaper'], verbs: ['read'] },
+    { mark: 'cup', label: 'coffee cup', aka: ['mug'], verbs: ['drink'] }, { mark: 'seat-a', label: 'window seat', verbs: ['sit'] }];
+  assert.deepEqual(useRequest('read the newspaper', train), { mark: 'paper' });
+  assert.deepEqual(useRequest('drink your coffee', train), { mark: 'cup' });
+  assert.deepEqual(useRequest('pick up the cup', train), { mark: 'cup' });
+  assert.equal(useRequest('read me the news', train), null);
+  assert.equal(useRequest('read the article on the website', train), null);
+  assert.equal(useRequest('drink a toast to the team', train), null);
+  const r = pointedAt('pick that up (I am pointing at the folded newspaper in the Night Train Carriage.)');
+  assert.deepEqual(useRequest(r.words, train, { pointed: r.pointed }), { mark: 'paper' });
+});
+
+// Store 4784 #49: loops get role "talk"/"idle". Only in/out/once are companions; an "idle" loop still takes its
+// companions' required prop (mug-sip-idle needs the mug).
+test('requiredProps: an idle-role loop inherits its companions\' need', async () => {
+  PluginSettings.getCached = async () => null;
+  const p = new BotsAndBorgsPlugin({ interfaces: new Map(), agentModel: {} });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'req-'));
+  p.libraryDir = () => dir;
+  fs.mkdirSync(path.join(dir, 'vrm-props-pack-1'));
+  fs.writeFileSync(path.join(dir, 'vrm-props-pack-1', 'clips.json'), JSON.stringify({ clips: [
+    { file: 'mug-sip-idle.vrma', posture_role: 'idle', posture: 'standing' },
+    { file: 'mug-sip-idle-in.vrma', role: 'in', props: [{ prop: 'mug', need: 'required' }] },
+    { file: 'seated-talk-loop.vrma', posture_role: 'talk', posture: 'seated' }
+  ] }));
+  const need = await p.requiredProps('vrm-props-pack-1');
+  assert.deepEqual(need.get('mug-sip-idle.vrma'), ['mug']);
+  assert.equal(need.get('seated-talk-loop.vrma'), undefined);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
