@@ -28,6 +28,39 @@ const ELSEWHERE = /https?:|\b(?:videos?|film|record|gif|text|texts|email|e-mail|
 const VERB = '(?:do|doing|dance|dancing|perform|performing|play|playing|run|running|show|showing|start|starting|try|trying|hit|bust out|loop|looping|repeat|engage|trigger|see|give|keep)';
 
 /**
+ * The owner's own words and what they point at. AvatarX (0.4.46+) puts a click, tap or VR trigger on part of a room into
+ * the message as text: "sit there (I am pointing at the stool in the Record Shop: a red bar stool.)". Read whole, the note's
+ * words were taken for the request: "record" in the room's name read as "record a video", so "sit there", "dance here"
+ * and every other move said while pointing did nothing (2026-12-04). → { words, pointed: { label, set, about } | null }.
+ */
+export function pointedAt(text) {
+  const raw = String(text || '');
+  const m = /\s*\(\s*I am pointing at ([^()]*)\)\s*/i.exec(raw);
+  if (!m) return { words: raw.trim(), pointed: null };
+  const inner = m[1].trim().replace(/\.$/, '');
+  const colon = inner.indexOf(':');
+  const head = (colon >= 0 ? inner.slice(0, colon) : inner).trim();
+  const about = colon >= 0 ? inner.slice(colon + 1).trim() : '';
+  const at = head.lastIndexOf(' in ');
+  const label = (at > 0 ? head.slice(0, at) : head).replace(/^(?:the|a|an|that|this) /i, '').trim();
+  const set = at > 0 ? head.slice(at + 4).replace(/^the /i, '').trim() : '';
+  return { words: (raw.slice(0, m.index) + ' ' + raw.slice(m.index + m[0].length)).trim(), pointed: label ? { label, set, about } : null };
+}
+
+/**
+ * The room thing a pointed label names, by its own name or its node's (`aka`: "DJ counter" is the turntable): the same
+ * words, else a shared word of 4+ letters ("bar stool" → the stool), else a thing the note's description names
+ * ("record": "A vinyl record on the turntable").
+ */
+function thingNamed(label, things, about = '') {
+  const f = flatWords(label);
+  const names = (t) => [t.label, ...(t.aka || [])].map(flatWords);
+  return things.find(t => names(t).some(n => f.includes(n) || n.includes(f)))
+    || things.find(t => names(t).some(n => n.trim().split(' ').filter(w => w.length > 3).some(w => f.includes(` ${w} `))))
+    || (about && things.find(t => new RegExp(` (?:on|in|at|inside) (?:the|a|an)${flatWords(t.label).trimEnd()} `).test(flatWords(about))));
+}
+
+/**
  * Whether a message asks the body to BE somewhere ("go to the beach", "put yourself in the cozy room", "change the
  * background to the desert", "dance on the rooftop"): 'go', 'leave' ("go back to your normal background"), or null. Which
  * place is for the caller, who knows the sets; `names` are their names, never read as another medium.
@@ -39,16 +72,17 @@ export function placeRequest(text, names = []) {
   if (!raw || raw.length > 300 || ELSEWHERE.test(rest.replace(/\btonight\b|\bphone\b/gi, ' '))) return null;
   const said = flatWords(raw);
   if (/ (?:leave|go back|get out of|back to|return to|normal|usual|regular|old|default|original) .*(?:background|scene|place|beach|room|desert|snow|stage|studio|rooftop|set|normal|home) | (?:remove|clear|get rid of) .*(?:background|scene|set) | go back $| go home $/.test(said)) return 'leave';
-  if (/ (?:go|take|put|stand|move|change|switch|set|be|bring|teleport|head|come|step|use|show|travel|let s|get|jump|dance|dancing|do|perform) .*(?:to|in|on|at|into|onto|inside) /.test(said)) return 'go';
+  if (/ (?:go|take|put|stand|move|change|switch|set|be|bring|teleport|head|come|step|use|show|travel|let s|get|jump|dance|dancing|do|perform) .*(?<= )(?:to|in|on|at|into|onto|inside) /.test(said)) return 'go';
   return null;
 }
 
 /**
  * Whether a message asks the body to use a thing in the room it stands in (AvatarX 0.4.48 room props): "sit in the
  * chair", "play the turntable", "take a seat", "stand on the table top" → { mark }; "stand up", "get off the chair" → { mark: 'none' }; else null.
- * `things` are the room's usable things ({ mark, label, verbs }), from AvatarX.
+ * `things` are the room's usable things ({ mark, label, verbs }), from AvatarX. `pointed` is what the owner points at
+ * (pointedAt): "sit there", "use that", "play this" mean it. Pointing at a thing nobody can use → { unusable: label }.
  */
-export function useRequest(text, things = []) {
+export function useRequest(text, things = [], { pointed = null } = {}) {
   const raw = String(text || '').trim();
   if (!raw || raw.length > 300 || !things.length) return null;
   // A thing's own name is not another medium: "record player" is not "record a video".
@@ -59,6 +93,11 @@ export function useRequest(text, things = []) {
   if (/ (?:what|which) (?:can you|could you) (?:use|sit|play) | (?:can|could|do) you (?:see|like|think) /.test(said)) return null;
   const verb = / (?:sit|sitting|seat|play|playing|use|using|go to|walk to|head to|get on|stand on|stand at|stand by|climb on|jump on|spin|sing at|take a seat|have a seat|lounge|relax|chill) /.test(said);
   if (!verb) return null;
+  if (pointed?.label && / (?:there|that|this|it|that one|this one|here) /.test(said)) {
+    const at = thingNamed(pointed.label, things, pointed.about);
+    if (at) return { mark: at.mark };
+    if (!things.some(t => said.includes(flatWords(t.label)))) return { unusable: pointed.label };
+  }
   const hit = things.find(t => said.includes(flatWords(t.label)))
     || things.find(t => flatWords(t.label).trim().split(' ').filter(w => w.length > 3).some(w => said.includes(` ${w} `)));
   if (hit) return { mark: hit.mark };

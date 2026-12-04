@@ -119,8 +119,8 @@ test('room things (AvatarX 0.4.48): read from the room showing, label from uses/
     marks: [{ id: 'main' }, { id: 'chair', use: ['stand', 'sit'], uses: { node: 'chair', clip: 'sit-chair' } }, { id: 'turn', use: ['turntable'], uses: { node: 'deck', clip: 'dj-scratch' } }] }] };
   const { opts, calls } = rig(state);
   assert.deepEqual(await roomUsesOnAvatarX(opts), { room: 'Record Shop', things: [
-    { mark: 'chair', label: 'sit', verbs: ['sit'], clip: 'sit-chair', haveClip: true },
-    { mark: 'turn', label: 'record player', verbs: ['turntable'], clip: 'dj-scratch', haveClip: false }] });
+    { mark: 'chair', label: 'sit', verbs: ['sit'], aka: ['chair'], clip: 'sit-chair', haveClip: true },
+    { mark: 'turn', label: 'record player', verbs: ['turntable'], aka: ['record player', 'deck'], clip: 'dj-scratch', haveClip: false }] });
   await useOnAvatarX('chair', opts);
   const post = calls.find(c => /\/agent\/v1\/use$/.test(c.url));
   assert.deepEqual(JSON.parse(post.body), { mark: 'chair' });

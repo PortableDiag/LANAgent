@@ -2,6 +2,18 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.965] - 2026-12-04
+
+### Fixed
+- Pointing on AvatarX: "play that" while pointing at the DJ counter (or at the record on the turntable) now plays the turntable. Pointing names the room's part ("DJ counter"), not the usable thing ("turntable"), so it was answered "I can't use the DJ counter". A thing now also answers to its part's name, and to a pointed part whose description puts it on that thing.
+
+## [2.25.964] - 2026-12-04
+
+### Fixed
+- Pointing on AvatarX: a move or a room use said while pointing ("sit there", "play that", "dance here") now happens. The pointing note on the message was read as part of the request, so a word in it like "record" (the Record Shop, a record player) dropped every such request. The note is now set aside and only the owner's words are read.
+- "Sit there", "use that", "play this" while pointing mean the thing pointed at. Pointing at something that can't be used gets "I can't use the counter" and a list of what the room has.
+- "What do you think of that?" is no longer read as a request to go somewhere: the place check matched the "at" inside "that".
+
 ## [2.25.963] - 2026-12-04
 
 ### Fixed

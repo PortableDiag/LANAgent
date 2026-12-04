@@ -351,6 +351,8 @@ export async function roomUsesOnAvatarX(opts = {}) {
     mark: m.id,
     label: m.uses.label || doc.labels?.[m.uses.node]?.label || (m.use || []).find(v => !['stand', 'talk'].includes(v)) || m.id,
     verbs: (m.use || []).filter(v => !['stand', 'talk'].includes(v)),
+    // Pointing names the room's node ("DJ counter"), not the thing ("turntable"): both name it.
+    aka: [doc.labels?.[m.uses.node]?.label, m.uses.node && String(m.uses.node).replace(/_/g, ' ')].filter(Boolean),
     clip: m.uses.clip,
     haveClip: have.has(m.uses.clip) || have.has(`bnb-${m.uses.clip}`)
   }));

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { moveRequest, placeRequest, secondsAsked, useRequest } from '../../src/services/avatar/moveRequest.js';
+import { moveRequest, placeRequest, pointedAt, secondsAsked, useRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -162,4 +162,34 @@ test('room props: a thing the room lacks is named back, never swapped for the on
   assert.deepEqual(useRequest('sit on the stool please', things), { mark: 'stool' });
   assert.deepEqual(useRequest('sit down', things), { mark: 'stool' });
   assert.deepEqual(useRequest('take a seat', things), { mark: 'stool' });
+});
+
+// AvatarX 0.4.46 pointing arrives as text on the owner's message. Read whole, "record" in the Record Shop's name read as
+// "record a video" and every move or use said while pointing did nothing (2026-12-04).
+test('pointing: the note is context, "there/that" is the pointed thing', () => {
+  const things = [{ mark: 'stool', label: 'stool', verbs: ['sit'] }, { mark: 'deck', label: 'turntable', verbs: ['play'] }];
+  const note = (l, about = 'a red bar stool by the counter') => ` (I am pointing at the ${l} in the Record Shop: ${about}.)`;
+  assert.deepEqual(pointedAt('sit there' + note('bar stool')), { words: 'sit there', pointed: { label: 'bar stool', set: 'Record Shop', about: 'a red bar stool by the counter' } });
+  assert.deepEqual(pointedAt('just words'), { words: 'just words', pointed: null });
+  const use = (w, l, about) => { const r = pointedAt(w + note(l, about)); return useRequest(r.words, things, { pointed: r.pointed }); };
+  assert.deepEqual(use('sit there', 'bar stool'), { mark: 'stool' });
+  assert.deepEqual(use('sit on that', 'stool'), { mark: 'stool' });
+  assert.deepEqual(use('play this', 'turntable', 'a belt-drive deck spinning a record, music on'), { mark: 'deck' });
+  assert.deepEqual(use('sit there', 'counter'), { unusable: 'counter' });
+  // The Record Shop as AvatarX lists it: the deck's node is "DJ counter"; the record on it says so in its note.
+  const shop = [{ mark: 'turntable', label: 'turntable', aka: ['DJ counter', 'dj counter'], verbs: ['turntable'] }, { mark: 'stool', label: 'listening stool', aka: ['listening stool', 'stool'], verbs: ['sit'] }];
+  const inShop = (w, l, about) => { const r = pointedAt(`${w} (I am pointing at the ${l} in the Record Shop: ${about}.)`); return useRequest(r.words, shop, { pointed: r.pointed }); };
+  assert.deepEqual(inShop('play that', 'DJ counter', 'The shop counter with a record deck and an amplifier'), { mark: 'turntable' });
+  assert.deepEqual(inShop('play that', 'record', 'A vinyl record on the turntable'), { mark: 'turntable' });
+  assert.deepEqual(inShop('sit there', 'listening stool', 'A round stool by the counter'), { mark: 'stool' });
+  assert.deepEqual(inShop('use that', 'shop window', ''), { unusable: 'shop window' });
+  // Named in the words wins over the pointing.
+  assert.deepEqual(use('play the turntable', 'counter'), { mark: 'deck' });
+  // A question about the pointed thing is for the model.
+  assert.equal(use('can you see this?', 'stool'), null);
+  assert.equal(use('what do you think of that?', 'turntable'), null);
+  // Moves and places read the words alone.
+  const w = pointedAt('dance here' + note('stool')).words;
+  assert.deepEqual(moveRequest(w, { labels: ['Dance'] }), { kind: 'dance' });
+  assert.equal(placeRequest(pointedAt('what do you think of that?' + note('turntable')).words, ['Record Shop']), null);
 });

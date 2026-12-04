@@ -5,7 +5,7 @@ import path from 'path';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, moveRequest, placeRequest, secondsAsked, spokenLabel, useRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, moveRequest, placeRequest, pointedAt, secondsAsked, spokenLabel, useRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed } from '../../services/store/assetLibrary.js';
@@ -3748,12 +3748,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * A move asked for where the owner sees the body (AvatarX, the live page): played at once, with no model in between.
    * Returns the words to answer with, or null when the message is not such a request.
    */
-  async moveByWords(text) {
+  async moveByWords(said) {
+    // A pointing note (AvatarX 0.4.46) is context, not the request: only the owner's own words are read.
+    const { words: text, pointed } = pointedAt(said);
+    if (!text) return null;
     const files = (await this.libraryItems()).flatMap(i => i.files.filter(f => f.kind === 'animation' && f.bodyFit !== 'broad' && !f.role && !f.whileTalking));
     const labels = [...new Set(files.map(f => f.label).filter(Boolean))];
     if (!labels.length) return null;
     const recent = this._move && Date.now() - this._move.at < 5 * 60 * 1000 ? this._move : null;
-    const used = await this.useByWords(text).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
+    const used = await this.useByWords(text, { pointed }).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
     if (used) return used;
     const place = await this.placeByWords(text).catch(e => { this.logger.warn(`botsandborgs: place not read: ${e.message}`); return null; });
     const ask = moveRequest(text, { labels, recent });
@@ -4219,15 +4222,20 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * "Sit in the chair", "play the turntable", "stand up", said where the body is seen: AvatarX (0.4.48+) walks it to the
    * room's thing and uses it in place. Only in a room that lists such things. Returns the words to answer with, or null.
    */
-  async useByWords(text) {
+  async useByWords(said, { pointed = null } = {}) {
     const { roomUsesOnAvatarX, useOnAvatarX } = await import('../../services/avatar/avatarx.js');
     const room = await roomUsesOnAvatarX();
     if (!room?.things?.length) return null;
-    const ask = useRequest(text, room.things);
+    const read = pointed ? { words: said, pointed } : pointedAt(said);
+    const ask = useRequest(read.words, room.things, { pointed: read.pointed });
     if (!ask) return null;
     if (ask.mark === 'none') {
       await useOnAvatarX('none');
       return 'Standing up.';
+    }
+    if (ask.unusable) {
+      const here = [...new Set(room.things.map(t => t.label))];
+      return `I can't use the ${ask.unusable}. Here I can use the ${here.length > 1 ? `${here.slice(0, -1).join(', ')} or the ${here.at(-1)}` : here[0]}.`;
     }
     if (ask.missing) {
       const here = [...new Set(room.things.map(t => t.label))];
