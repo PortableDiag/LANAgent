@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.967] - 2026-12-04
+
+### Added
+- AvatarX dance tempo: the clip info sent to AvatarX now carries each dance's `bpm`, `beats` and `beat0` (from the pack's clips.json), so AvatarX 0.4.55+ can play a dance on the music's beat. A pole clip's `pole {position, axis}` grip point is passed on too, for standing the body at a room's pole. Values outside AvatarX's range (bpm 40–240, beat0 ≥ 0) are left out.
+
 ## [2.25.966] - 2026-12-04
 
 ### Added

@@ -102,6 +102,21 @@ export function avatarxClipInfo(entry, packEntry = {}) {
   const info = { dance: entry.gesture === 'dance', loop: !!entry.loop };
   for (const k of ['faces', 'energy', 'bodies']) if (entry[k]) info[k] = entry[k];
   for (const k of ['root_motion', 'pair']) if (packEntry[k] && typeof packEntry[k] === 'object') info[k] = packEntry[k];
+  // Tempo (AvatarX 0.4.55, 3910 #8213): the page plays a dance at the music's beat. bpm 40-240, beat0 >= 0 seconds.
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const bpm = num(packEntry.bpm);
+  if (bpm !== null && bpm >= 40 && bpm <= 240) {
+    info.bpm = bpm;
+    const beat0 = num(packEntry.beat0 ?? packEntry.first_beat_s);
+    if (beat0 !== null && beat0 >= 0) info.beat0 = beat0;
+    const beats = num(packEntry.beats);
+    if (beats !== null && beats > 0) info.beats = Math.round(beats);
+  }
+  // Where the hands grip the pole, so AvatarX can stand the body at a room's pole (0.4.55).
+  const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(x => num(x) !== null);
+  if (packEntry.pole && vec3(packEntry.pole.position) && (packEntry.pole.axis == null || vec3(packEntry.pole.axis))) {
+    info.pole = { position: packEntry.pole.position, ...(packEntry.pole.axis ? { axis: packEntry.pole.axis } : {}) };
+  }
   return info;
 }
 

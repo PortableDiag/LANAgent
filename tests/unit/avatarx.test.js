@@ -148,3 +148,15 @@ test('avatarxBusy reads AvatarX 0.4.53 health busy; older or down is null', asyn
   assert.equal(await avatarxBusy({ url: '', keyFile: '' }), null);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('clip-info carries tempo and the pole grip (AvatarX 0.4.55), validated', () => {
+  const belly = avatarxClipInfo({ gesture: 'dance', loop: true }, { name: 'Belly Dance', bpm: 129.3, beat0: 0, beats: 36 });
+  assert.deepEqual(belly, { dance: true, loop: true, bpm: 129.3, beat0: 0, beats: 36 });
+  assert.equal(avatarxClipInfo({ gesture: 'dance' }, { bpm: 75, first_beat_s: 0.367 }).beat0, 0.367);
+  // Out of AvatarX's range or malformed: left out, never sent.
+  assert.equal(avatarxClipInfo({}, { bpm: 300, beat0: 0 }).bpm, undefined);
+  assert.equal(avatarxClipInfo({}, { bpm: 'fast' }).bpm, undefined);
+  assert.equal(avatarxClipInfo({}, { bpm: 100, beat0: -1 }).beat0, undefined);
+  assert.deepEqual(avatarxClipInfo({}, { pole: { position: [0.1, 1.2, 0.3], axis: [0, 1, 0] } }).pole, { position: [0.1, 1.2, 0.3], axis: [0, 1, 0] });
+  assert.equal(avatarxClipInfo({}, { pole: { position: [0.1, 1.2] } }).pole, undefined);
+});
