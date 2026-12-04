@@ -2,6 +2,12 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.966] - 2026-12-04
+
+### Added
+- Deploys and the hourly self-update wait while someone is talking on AvatarX (0.4.53+). They hold while AvatarX's voice is waiting on an agent turn, or someone spoke there in the last 2 minutes. A restart in the middle of an ask cut the answer short. An AvatarX that is not set up, unreachable or older never holds a deploy.
+- `GET /api/health` from the host itself reports `avatarx {asks, quietS, busy}` next to `phone`.
+
 ## [2.25.965] - 2026-12-04
 
 ### Fixed

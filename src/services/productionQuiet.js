@@ -59,8 +59,17 @@ async function phoneState() {
   return textxIfStarted()?.hub?.dialx?.phoneState || null;
 }
 
-export async function busyReasons({ db = mongoose.connection?.db, now = Date.now(), tail = logTail, phone = phoneState } = {}) {
+// Someone talking on AvatarX (0.4.53+): an agent turn the voice waits on, or a word in the last 2 minutes.
+async function avatarxState() {
+  const { avatarxBusy } = await import('./avatar/avatarx.js');
+  return avatarxBusy();
+}
+
+export async function busyReasons({ db = mongoose.connection?.db, now = Date.now(), tail = logTail, phone = phoneState, avatarx = avatarxState } = {}) {
   const busy = [];
+  const a = await Promise.resolve().then(avatarx).catch(() => null);
+  if (a?.asks > 0) busy.push(`AvatarX is waiting on ${a.asks} agent turn(s)`);
+  else if (a?.busy) busy.push(`someone spoke on AvatarX ${a.quietS}s ago`);
   // The owner's own calls too, not only ALICE's: this job could restart ALICE in the middle of one, which the
   // deploy scripts' gate stopped doing in 2.25.662. Unknown is not busy here (no DialX paired = no phone to protect).
   try {

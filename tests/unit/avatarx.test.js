@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo, roomUsesOnAvatarX, useOnAvatarX } from '../../src/services/avatar/avatarx.js';
+import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo, roomUsesOnAvatarX, useOnAvatarX, avatarxBusy } from '../../src/services/avatar/avatarx.js';
 
 function rig(state) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avatarx-'));
@@ -132,4 +132,19 @@ test('places to stand (AvatarX 0.4.51): a later mark with stand and no clip; the
     marks: [{ id: 'door', use: ['stand'] }, { id: 'main', use: ['stand'] }, { id: 'table-top', use: ['stand'] }, { id: 'window', use: ['stand', 'talk'] }] }] };
   const r = await roomUsesOnAvatarX(rig(state).opts);
   assert.deepEqual(r.things.map(t => [t.mark, t.label, t.clip, t.haveClip]), [['table-top', 'table top', null, true], ['window', 'window', null, true]]);
+});
+
+test('avatarxBusy reads AvatarX 0.4.53 health busy; older or down is null', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avx-busy-'));
+  const keyFile = path.join(dir, 'key');
+  fs.writeFileSync(keyFile, 'k\n');
+  const with_ = (body, ok = true) => ({ url: 'http://127.0.0.1:8795', keyFile, fetchFn: async () => ({ ok, status: ok ? 200 : 500, json: async () => body }) });
+  assert.deepEqual(await avatarxBusy(with_({ busy: { asks: 1, quiet_s: 2 } })), { asks: 1, quietS: 2, busy: true });
+  assert.deepEqual(await avatarxBusy(with_({ busy: { asks: 0, quiet_s: 30 } })), { asks: 0, quietS: 30, busy: true });
+  assert.deepEqual(await avatarxBusy(with_({ busy: { asks: 0, quiet_s: null } })), { asks: 0, quietS: null, busy: false });
+  assert.deepEqual(await avatarxBusy(with_({ busy: { asks: 0, quiet_s: 600 } })), { asks: 0, quietS: 600, busy: false });
+  assert.equal(await avatarxBusy(with_({ status: 'ok' })), null);
+  assert.equal(await avatarxBusy(with_({}, false)), null);
+  assert.equal(await avatarxBusy({ url: '', keyFile: '' }), null);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

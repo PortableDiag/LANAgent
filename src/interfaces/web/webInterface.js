@@ -378,7 +378,7 @@ export class WebInterface {
         const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress);
         // The owner's phone: on a call (theirs, Orbit's or ALICE's), the gate holds the deploy (owner's rule, 2026-10-26).
         // dialx.voice_status answers in about a second over DialX's socket; no answer in 5 s = unknown, never idle.
-        let phone;
+        let phone, avatarx;
         if (local) {
           // DialX 0.7.75 reports every change as an event: ask the phone only when no report has come since start.
           const known = getTextX(this.agent).hub.dialx?.phoneState;
@@ -391,12 +391,14 @@ export class WebInterface {
           const state = r?.ok ? (r.result?.call_state || (r.result?.call_up || r.result?.agent_call ? 'in_call' : 'idle')) : ev?.state;
           const idleFor = state === 'idle' && ev?.idleSince ? Math.round((Date.now() - ev.idleSince) / 1000) : null; // null: no call ended since start
           phone = state && state !== 'unknown' ? { callState: state, idleForS: idleFor, busy: state !== 'idle' || (idleFor !== null && idleFor < 120) } : { unknown: true };
+          // AvatarX 0.4.53+: an owner talking to the body (null = not set up, unreachable or older: no hold).
+          avatarx = await import('../../services/avatar/avatarx.js').then(m => m.avatarxBusy()).catch(() => null);
         }
         res.json({
           status: isHealthy ? 'ok' : 'unhealthy',
           health,
           reportAgeSeconds: reportAgeMs !== null ? Math.floor(reportAgeMs / 1000) : null,
-          ...(local ? { inFlight: { external: externalRequestsInFlight(), command: commandRequestsInFlight() }, phone } : {}),
+          ...(local ? { inFlight: { external: externalRequestsInFlight(), command: commandRequestsInFlight() }, phone, avatarx } : {}),
           timestamp: new Date().toISOString(),
           uptime: process.uptime(),
           // Reported so the gateway can publish a live version instead of a

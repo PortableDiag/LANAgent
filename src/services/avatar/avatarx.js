@@ -35,6 +35,22 @@ async function connect({ url = process.env.AVATARX_URL, keyFile = process.env.AV
   };
 }
 
+/**
+ * Whether someone is talking on AvatarX (0.4.53+ /api/health `busy {asks, quiet_s}`): asks = agent turns the voice is
+ * waiting on, quiet_s = seconds since anyone spoke (null: nobody since it started). A restart of this agent mid-ask cuts the
+ * owner's answer short, so the deploy gates hold on it. → { asks, quietS, busy } or null when AvatarX is not set up here,
+ * is unreachable, or is older (no `busy`): never a reason to hold by itself.
+ */
+export async function avatarxBusy(opts = {}) {
+  const call = await connect(opts).catch(() => null);
+  if (!call) return null;
+  const h = await Promise.race([call('GET', '/api/health').catch(() => null), new Promise(r => setTimeout(r, 4000, null))]);
+  if (!h?.busy) return null;
+  const asks = Number(h.busy.asks) || 0;
+  const quietS = h.busy.quiet_s == null ? null : Number(h.busy.quiet_s);
+  return { asks, quietS, busy: asks > 0 || (quietS !== null && quietS < 120) };
+}
+
 /** The agent-API caller, or null when AvatarX is not set up here. */
 export const avatarxCaller = (opts) => connect(opts);
 
