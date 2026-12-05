@@ -2,6 +2,14 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1001] - 2026-12-05
+
+### Added
+- Store 0.94 avatar looks. Each owned anime avatar has a body (standard or detailed) and clothing (its sold outfit, none, or an outfit the owner holds). The owner can ask ALICE to change the clothing ("take your avatar's clothes off", "put the cheerleader outfit on Racer Red", "put your normal outfit back on"); the owner's words become the store's value, and only the owner's own channels can change it. The look list now shows each avatar's body, clothing and the outfits it can wear.
+
+### Fixed
+- The public body always keeps its sold outfit. Its copy is fetched with `?clothing=default`, and a file the store marks (`X-Clothing`) as any other clothing is never installed as the public body. Any look other than the standard body in its sold outfit goes to the private copy, which only the owner's AvatarX page shows. Before, a clothing choice made on the store's website would have become ALICE's public body at the next update.
+
 ## [2.25.1000] - 2026-12-05
 
 ### Changed

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import BotsAndBorgsPlugin, { PRIVATE_BODY, ownerChannel } from '../../src/api/plugins/botsandborgs.js';
+import BotsAndBorgsPlugin, { PRIVATE_BODY, ownerChannel, standardUrl, isPublicLook, servedLook, clothingValue, outfitChoices } from '../../src/api/plugins/botsandborgs.js';
 import { PluginSettings } from '../../src/models/PluginSettings.js';
 import { isPrivateModel, detailedModelId } from '../../src/services/store/assetLibrary.js';
 import { avatars } from '../../src/services/avatar/liveAvatar.js';
@@ -267,4 +267,73 @@ test('AvatarX 0.4.71: the detailed file is the standard body\'s private detail, 
   delete state.adult_view; calls.length = 0;
   assert.equal(await setDetailOnAvatarX('store-vrm-aa-core', path.join(dir, 'd.vrm'), opts), 'unsupported');
   assert.ok(!calls.some(c => c.endsWith('/detail')));
+});
+
+// Store 0.94: a clothing choice per avatar (default = the sold outfit, none = skin only, wardrobe:<build>). Any look but
+// the standard body in the sold outfit is private; the public body keeps the sold outfit.
+test('the public copy is asked for in its sold outfit, and the look is read from both headers', () => {
+  assert.match(standardUrl('https://botsandborgs.com/api/live/vrm-aa-core/vrm'), /\?anatomy=standard&clothing=default$/);
+  assert.equal(isPublicLook({ anatomy: 'standard', clothing: 'default' }), true);
+  assert.equal(isPublicLook({ anatomy: 'standard' }), true, 'a store before 0.94 says nothing of clothing');
+  assert.equal(isPublicLook({ anatomy: 'standard', clothing: 'none' }), false);
+  assert.equal(isPublicLook({ anatomy: 'detailed', clothing: 'default' }), false);
+  assert.equal(servedLook({ 'x-anatomy': 'standard', 'x-clothing': 'wardrobe:racer-red-cheerleader' }), 'private');
+  assert.equal(servedLook({ 'x-anatomy': 'standard', 'x-clothing': 'default' }), 'public');
+  assert.equal(servedLook({}), null);
+});
+
+test('the public fetch served in other clothing (skin only) is never installed as the public body', async () => {
+  const { p, store } = plugin({ anatomy: { avatars: [{ product: 'vrm-aa-core', anatomy: 'standard', clothing: 'default' }] } });
+  await ownStandard(p, store);
+  const before = stdBytes(p);
+  p.fetchLive = async () => ({ status: 200, headers: { etag: '"x"', 'x-anatomy': 'standard', 'x-clothing': 'none' }, data: vrm('Core skin only') });
+  const r = await p.syncLive();
+  assert.equal(r[0].status, 'error');
+  assert.match(r[0].error, /private look/);
+  assert.ok(stdBytes(p).equals(before));
+});
+
+test('clothing none on the standard body: the private copy, and the public body keeps its outfit', async () => {
+  const { p, store } = plugin({ anatomy: { avatars: [{ product: 'vrm-aa-core', anatomy: 'standard', clothing: 'none' }] } });
+  await ownStandard(p, store);
+  p.fetchLive = async (url, h) => /clothing=default/.test(url)
+    ? { status: 200, headers: { etag: '"std2"', 'x-anatomy': 'standard', 'x-clothing': 'default' }, data: vrm('Core standard v2') }
+    : { status: 200, headers: { etag: '"skin"', 'x-anatomy': 'standard', 'x-clothing': 'none' }, data: vrm('Core skin only') };
+  await p.syncLive();
+  assert.ok(stdBytes(p).equals(vrm('Core standard v2')));
+  const entry = manifest(p).find(m => m.id === detailedModelId('vrm-aa-core'));
+  assert.equal(entry?.private, true);
+  assert.equal(p.agent.agentModel.activeVRMModel, 'store-vrm-aa-core');
+});
+
+const RED = { product: 'vrm-racer-red', title: 'Racer Red', anatomy: 'standard', clothing: 'default',
+  options: { bodies: ['standard', 'detailed'], outfits: [{ id: 'wardrobe:racer-red-cheerleader-v2rtscs-h165', title: 'Cheerleader' }, { id: 'racer-red-swim-x', title: 'Swimsuit' }] } };
+
+test('the owner\'s words for clothing become the store\'s value', () => {
+  assert.deepEqual(outfitChoices(RED).map(o => o.value), ['wardrobe:racer-red-cheerleader-v2rtscs-h165', 'wardrobe:racer-red-swim-x']);
+  assert.equal(clothingValue('none', RED), 'none');
+  assert.equal(clothingValue('skin only', RED), 'none');
+  assert.equal(clothingValue('her normal outfit', RED), 'default');
+  assert.equal(clothingValue('cheerleader', RED), 'wardrobe:racer-red-cheerleader-v2rtscs-h165');
+  assert.equal(clothingValue('the Swimsuit outfit', RED), 'wardrobe:racer-red-swim-x');
+  assert.equal(clothingValue('tuxedo', RED), null);
+  assert.equal(clothingValue('wardrobe:not-mine', RED), null, 'only an outfit the owner holds');
+});
+
+test('changing clothing: only the owner; one PUT with the store value, and refusals reach nobody', async () => {
+  const { p } = plugin({ anatomy: { adult_confirmed: false, avatars: [RED] } });
+  const puts = [];
+  const get = p.api;
+  p.api = async (m, route, o) => { if (m === 'put') { puts.push({ route, body: o.body }); return {}; } return get(m, route, o); };
+  p.syncLive = async () => [];
+  let r = await p.anatomyCommand({ clothing: 'cheerleader', model: 'vrm-racer-red', _context: { userId: 'trellis-peer:Orbit' } });
+  assert.equal(r.success, false);
+  assert.equal(puts.length, 0);
+  r = await p.anatomyCommand({ clothing: 'cheerleader', model: 'vrm-racer-red', _context: { userId: 'web-user' } });
+  assert.equal(r.success, true, r.error);
+  assert.deepEqual(puts, [{ route: '/api/account/anatomy/vrm-racer-red', body: { clothing: 'wardrobe:racer-red-cheerleader-v2rtscs-h165' } }]);
+  assert.match(r.result, /private/);
+  r = await p.anatomyCommand({ clothing: 'tuxedo', model: 'vrm-racer-red', _context: { userId: 'web-user' } });
+  assert.match(r.error, /Cheerleader, Swimsuit/);
+  assert.equal(puts.length, 1);
 });

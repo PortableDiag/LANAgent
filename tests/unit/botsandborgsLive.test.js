@@ -147,7 +147,7 @@ test('a pass saved with its key in the URL is cleaned on the next check, and the
   let url;
   p.fetchLive = async (u) => { url = u; return { status: 304, headers: {} }; };
   const r = await p.liveCommand({});
-  assert.equal(url, 'https://botsandborgs.com/api/live/vrm-aa-core/vrm?anatomy=standard', 'no key in the URL; the standard file asked for');
+  assert.equal(url, 'https://botsandborgs.com/api/live/vrm-aa-core/vrm?anatomy=standard&clothing=default', 'no key in the URL; the standard file asked for');
   assert.ok(!JSON.stringify(store.live).includes('bnbl_q'));
   assert.ok(!JSON.stringify(r).includes('bnbl_q'));
   assert.match(r.result, /until 2026-12-14/);

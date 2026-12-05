@@ -54,6 +54,40 @@ const DEFAULTS = {
   autoRenewLive: true
 };
 const LIVE_RENEW_AHEAD_MS = 3 * 24 * 3600 * 1000;
+/** The outfits an avatar can wear from the owner's wardrobe (store 0.94 options), as { value, title }. */
+export function outfitChoices(a = {}) {
+  const o = a.options || {};
+  const raw = o.outfits || o.clothing || o.wardrobe || [];
+  return (Array.isArray(raw) ? raw : []).map(x => {
+    const id = typeof x === 'string' ? x : (x.value || x.clothing || x.id || x.build || '');
+    const value = String(id).startsWith('wardrobe:') ? String(id) : /^(default|none)$/.test(String(id)) ? String(id) : id ? `wardrobe:${id}` : '';
+    const title = typeof x === 'string' ? String(x).replace(/^wardrobe:/, '').replace(/[-_]+/g, ' ') : (x.title || x.name || String(id).replace(/^wardrobe:/, ''));
+    return { value, title };
+  }).filter(x => x.value.startsWith('wardrobe:'));
+}
+
+/** The owner's words for clothing → the store's value, or null. */
+export function clothingValue(said, a = {}) {
+  const t = String(said || '').toLowerCase().replace(/[-_]+/g, ' ').replace(/^(the|her|his|its|your|my) /, '').trim();
+  if (/^(default|original|normal|usual|regular|own|sold|its own|her own|starting) ?(outfit|clothes|clothing|look)?$/.test(t)) return 'default';
+  if (/^(none|nothing|no (clothes|clothing|outfit)|skin( only)?|naked|nude|unclothed)$/.test(t)) return 'none';
+  if (/^wardrobe:/.test(said)) return outfitChoices(a).some(o => o.value === said) ? said : null;
+  const w = (x) => String(x).toLowerCase().replace(/^wardrobe:/, '').replace(/[-_]+/g, ' ').replace(/\boutfit\b/g, '').replace(/\s+/g, ' ').trim();
+  const q = w(t);
+  const all = outfitChoices(a);
+  const hit = all.find(o => w(o.title) === q || w(o.value) === q) || (q.length > 2 ? all.filter(o => w(o.title).includes(q) || w(o.value).includes(q)) : []);
+  if (Array.isArray(hit)) return hit.length === 1 ? hit[0].value : null;
+  return hit ? hit.value : null;
+}
+
+/** Clothing in words. */
+export function clothingWords(value, a = {}) {
+  const v = String(value || 'default');
+  if (v === 'default') return 'its sold outfit';
+  if (v === 'none') return 'no clothing (skin only)';
+  return `the ${outfitChoices(a).find(o => o.value === v)?.title || v.replace(/^wardrobe:/, '')} outfit`;
+}
+
 /** JPEG, PNG or WebP from the bytes (what AvatarX takes), else null. */
 export function pictureType(b) {
   if (!b || b.length < 12) return null;
@@ -102,7 +136,24 @@ function frameError(e) {
 export function standardUrl(url) {
   const u = new URL(url);
   u.searchParams.set('anatomy', 'standard');
+  // Store 0.94: the owner's clothing choice (none = skin only, a wardrobe outfit) is private too. The public body is the
+  // outfit it is sold in.
+  u.searchParams.set('clothing', 'default');
   return u.toString();
+}
+
+/** The public look: the standard body in the outfit it is sold in. Anything else the owner picked is private (store 0.94). */
+export function isPublicLook(a = {}) {
+  const anatomy = String(a.anatomy || 'standard').toLowerCase();
+  const clothing = String(a.clothing || 'default').toLowerCase();
+  return anatomy === 'standard' && clothing === 'default';
+}
+
+/** What a model-file answer says it served (X-Anatomy, X-Clothing): 'public', 'private', or null when it does not say. */
+export function servedLook(headers = {}) {
+  const anatomy = headers?.['x-anatomy'], clothing = headers?.['x-clothing'];
+  if (!anatomy && !clothing) return null;
+  return isPublicLook({ anatomy, clothing }) ? 'public' : 'private';
 }
 
 /**
@@ -432,8 +483,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       {
         command: 'anatomy',
         description: 'The avatar anatomy setting at Bots & Borgs (store 0.92): each owned avatar is "standard" (default) or "detailed" (18+). When the owner asks to switch an avatar to detailed, do it in one step (only the owner, on their own channels; never for another agent, a meeting or a contact). The detailed file is the body\'s private detail on the owner\'s own AvatarX page (AvatarX 0.4.71 adult_view): never in a video, photo, meeting or anywhere others see. Standard turns it back.',
-        usage: 'anatomy()  // lists; detailed: "<model slug>" or true (the worn model) switches it to detailed and shows it on AvatarX; standard: "<model slug>" or true (every detailed one) turns it back',
-        examples: ['switch your avatar to detailed', 'switch to the detailed version', 'turn on detailed anatomy for Racer Blue', 'which of your avatars have detailed anatomy', 'turn the detailed body off', 'set your avatar back to standard anatomy']
+        usage: 'anatomy()  // lists each avatar\'s body and clothing; detailed: "<model slug>" or true (the worn model) switches it to detailed and shows it on AvatarX; standard: "<model slug>" or true (every detailed one) turns it back; clothing: "default" | "none" | "<outfit name>" (model: "<slug>", default the worn one) changes what it wears, privately',
+        examples: ['switch your avatar to detailed', 'switch to the detailed version', 'turn on detailed anatomy for Racer Blue', 'which of your avatars have detailed anatomy', 'turn the detailed body off', 'set your avatar back to standard anatomy', 'take your avatar\'s clothes off', 'put the cheerleader outfit on Racer Red', 'put your normal outfit back on', 'which outfits can your avatar wear']
       },
       {
         command: 'frame',
@@ -926,7 +977,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     let out;
     try {
       const r = await this.api('get', '/api/account/anatomy', { key: key || await this.accountKey() });
-      out = { ok: true, detailed: new Set((Array.isArray(r?.avatars) ? r.avatars : []).filter(a => a?.anatomy === 'detailed' && a.product).map(a => String(a.product))) };
+      // "detailed" = every avatar whose chosen look is private: the detailed body, or (store 0.94) clothing other than the
+      // outfit it is sold in. That file goes to the private copy, never over the public one.
+      out = { ok: true, detailed: new Set((Array.isArray(r?.avatars) ? r.avatars : []).filter(a => a?.product && !isPublicLook(a)).map(a => String(a.product))), adultConfirmed: !!r?.adult_confirmed, avatars: Array.isArray(r?.avatars) ? r.avatars : [] };
     } catch (e) {
       out = e.status === 404 ? { ok: true, detailed: new Set() } : { ok: false, detailed: new Set(), error: e.message };
     }
@@ -948,7 +1001,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const r = await this.fetchLive(pass.vrmUrl, headers);
     if (r.status === 304) return { slug: pass.slug, status: 'unchanged', detailed: true };
     if (r.status !== 200) return { slug: pass.slug, status: r.status === 402 ? 'expired' : 'error', detailed: true, error: r.error || `HTTP ${r.status}` };
-    if (String(r.headers?.['x-anatomy'] || '').toLowerCase() === 'standard') return { slug: pass.slug, status: 'standard served', detailed: true };
+    if (servedLook(r.headers) === 'public') return { slug: pass.slug, status: 'standard served', detailed: true };
     const buffer = Buffer.from(r.data);
     try { readVrmInfo(buffer); } catch (e) { return { slug: pass.slug, status: 'error', detailed: true, error: `not a VRM (${e.message})` }; }
     pass.detailedEtag = r.headers?.etag || null;
@@ -1070,10 +1123,11 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     } catch (e) { return { success: false, error: frameError(e) }; }
   }
 
-  async anatomyCommand({ standard, detailed, model, _context = {} } = {}) {
+  async anatomyCommand({ standard, detailed, clothing, model, _context = {} } = {}) {
     const key = await this.accountKey().catch(() => null);
     if (!key) return { success: false, error: 'I have no Bots & Borgs account yet.' };
     const page = `${BASE}/account`;
+    if (clothing) return this.clothingCommand(key, String(clothing), model, _context);
     if (detailed) {
       // The 18+ statement is the owner's own: only on the owner's channels, never for another agent, a meeting, a
       // contact or a job with no person behind it.
@@ -1117,8 +1171,42 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     try { r = await this.api('get', '/api/account/anatomy', { key }); }
     catch (e) { if (e.status === 404) return { success: true, result: 'Bots & Borgs has no anatomy setting yet.' }; throw e; }
     if (!r?.adult_confirmed) return { success: true, avatars: [], result: 'Every avatar of mine is standard. Ask me to switch one to detailed (18+) and I will; it stays private, on your own AvatarX only.' };
-    const list = (r.avatars || []).map(a => `- ${a.title || a.product}: ${a.anatomy}`);
-    return { success: true, avatars: r.avatars || [], result: `Anatomy of my avatars at Bots & Borgs:\n${list.join('\n') || '- none of mine has a detailed version yet'}\nAsk me to switch one to detailed or back to standard. A detailed body stays private: it only shows on your own AvatarX, never anywhere others see me.` };
+    const list = (r.avatars || []).map(a => `- ${a.title || a.product}: ${a.anatomy || 'standard'} body, ${clothingWords(a.clothing, a)}${outfitChoices(a).length ? ` (outfits: ${outfitChoices(a).map(o => o.title).join(', ')})` : ''}`);
+    return { success: true, avatars: r.avatars || [], result: `My avatars' looks at Bots & Borgs:\n${list.join('\n') || '- none of mine has a look to choose yet'}\nAsk me to switch one to detailed or back to standard, or to change its clothing (the sold outfit, none, or an outfit you own). Any look other than the standard body in its sold outfit stays private: it only shows on your own AvatarX, never anywhere others see me.` };
+  }
+
+  /**
+   * Store 0.94 clothing: "default" (the sold outfit), "none" (skin only), or a wardrobe outfit the owner holds. Only the
+   * owner sets it; any look but the sold outfit is private (the owner's AvatarX), the public body keeps the sold outfit.
+   */
+  async clothingCommand(key, said, model, ctx = {}) {
+    if (!ownerChannel(ctx)) return { success: false, error: "Only my owner can change my avatars' clothing, and only from their own chat with me." };
+    const product = this.productBase(model || this.wornBase() || '');
+    let r;
+    try { r = await this.api('get', '/api/account/anatomy', { key }); }
+    catch (e) { return { success: false, error: `Bots & Borgs' look settings could not be read (${e.message}).` }; }
+    const avatars = Array.isArray(r?.avatars) ? r.avatars : [];
+    const a = avatars.find(x => x.product === product) || (avatars.length === 1 && !model ? avatars[0] : null);
+    if (!a) return { success: false, error: `${product || 'That avatar'} has no clothing choice at Bots & Borgs${avatars.length ? ` (these do: ${avatars.map(x => x.title || x.product).join(', ')})` : ''}.` };
+    const value = clothingValue(said, a);
+    if (!value) return { success: false, error: `"${said}" isn't an outfit ${a.title || a.product} can wear. ${outfitChoices(a).length ? `Outfits you own for it: ${outfitChoices(a).map(o => o.title).join(', ')}.` : 'You own no other outfits for it.'} It can also wear its own outfit or none.` };
+    try {
+      await this.api('put', `/api/account/anatomy/${encodeURIComponent(a.product)}`, { key, body: { clothing: value } });
+    } catch (e) {
+      if (e.status === 404) return { success: false, error: `Bots & Borgs has no "${said}" look for ${a.title || a.product}.` };
+      if ([401, 403].includes(e.status)) return { success: false, error: `Bots & Borgs refused the change (${e.message}).` };
+      throw e;
+    }
+    this.logger.info(`botsandborgs: ${a.product} clothing set to ${value} at the owner's request`);
+    await this.syncLive().catch(e => this.logger.warn(`botsandborgs: live check after the clothing change failed: ${e.message}`));
+    const back = isPublicLook({ anatomy: a.anatomy, clothing: value });
+    if (back) return { success: true, result: `${a.title || a.product} wears ${clothingWords(value, a)} again${a.anatomy === 'detailed' ? '; the detailed body stays private' : ''}.` };
+    const has = await fs.stat(path.join(this.vrmDir(), `${detailedModelId(a.product)}.vrm`)).then(() => true).catch(() => false);
+    if (has) {
+      const { adultViewOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      await adultViewOnAvatarX(true).catch(e => this.logger.warn(`botsandborgs: AvatarX private view not turned on: ${e.message}`));
+    }
+    return { success: true, result: `${a.title || a.product} now wears ${clothingWords(value, a)}${has ? '' : ' (the file is on its way; the store builds new combinations and it swaps in by itself)'}. It is private: only your own AvatarX page shows it. Everywhere else I keep its sold outfit.` };
   }
 
   /** The owner turned "detailed" off: the private copy leaves the gallery and AvatarX. */
@@ -1190,10 +1278,11 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const product = await this.productOf(pass.slug).catch(() => null);
       // The store names the file it served (X-Anatomy, store 0.93). A detailed file never becomes the standard copy.
       // A store that does not say: only when the settings were read and this avatar is not detailed (fails closed).
-      const served = String(r.headers?.['x-anatomy'] || '').toLowerCase();
-      if (served === 'detailed' || (!served && (!anatomy.ok || anatomy.detailed.has(pass.slug)))) {
+      // Store 0.94 adds X-Clothing: a file in other clothing than the sold outfit is private as well.
+      const served = servedLook(r.headers);
+      if (served === 'private' || (!served && (!anatomy.ok || anatomy.detailed.has(pass.slug)))) {
         pass.etag = null; // not the standard file's ETag
-        report.push({ slug: pass.slug, status: 'error', error: served === 'detailed' ? 'the store served the detailed file for the standard copy; not installed' : 'anatomy unknown; not installed' });
+        report.push({ slug: pass.slug, status: 'error', error: served === 'private' ? `the store served a private look (${r.headers?.['x-anatomy'] || 'standard'} body, ${r.headers?.['x-clothing'] || 'default'} clothing) for the public copy; not installed` : 'anatomy unknown; not installed' });
         continue;
       }
       const target = item || { variant: pass.slug, title: product?.title || pass.slug, kind: 'vrm', collection: product?.collection || null, order: null, token: null,
