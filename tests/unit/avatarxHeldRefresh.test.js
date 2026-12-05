@@ -25,7 +25,16 @@ test('a held body with a new file: uploaded into the picker, the body showing st
   assert.equal(await pushModelToAvatarX('store-vrm-racer-blue', opts), 'unchanged');
   assert.equal(calls.filter(c => c.method === 'POST').length, 1);
   assert.ok(!calls.some(c => c.method === 'PATCH' && /"active"/.test(c.body || '')), 'not switched to');
-  assert.ok(!calls.some(c => c.method === 'DELETE'), 'a bought body is never deleted by the agent');
+  assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.url.split('/').pop()), ['old1'], 'the older copy comes off (AvatarX 0.4.73), never the body showing');
+});
+
+test('a copy AvatarX refuses to delete (403: the owner\'s upload, a role) is kept and not asked again', async () => {
+  const { calls, opts } = rig([{ id: 'own1', name: 'Racer Blue', size: 700 }, { id: 'cur', name: 'Racer Blue', size: 1200 }]);
+  const base = opts.fetchFn;
+  opts.fetchFn = async (url, init) => init.method === 'DELETE' ? (calls.push({ method: 'DELETE', url }), { ok: false, status: 403, text: async () => '{"error":"owner upload"}' }) : base(url, init);
+  await pushModelToAvatarX('store-vrm-racer-blue', opts);
+  await pushModelToAvatarX('store-vrm-racer-blue', opts);
+  assert.equal(calls.filter(c => c.method === 'DELETE').length, 1);
 });
 
 test('a held body already current: nothing sent; a body AvatarX does not hold: never added', async () => {

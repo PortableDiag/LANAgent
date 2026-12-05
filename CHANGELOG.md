@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1000] - 2026-12-05
+
+### Changed
+- AvatarX 0.4.73: when a store fix replaces a bought body, the older copies the agent uploaded come out of the owner's body picker. The body showing is never removed, and a copy AvatarX keeps (one a role uses, or the owner's own upload) is left alone and not asked about again. Before, they piled up for the owner to clear in Settings.
+
 ## [2.25.999] - 2026-12-05
 
 ### Fixed

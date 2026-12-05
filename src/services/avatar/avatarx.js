@@ -312,6 +312,9 @@ export function sameLook(a, b) {
   return !!a && !!b && JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 }
 
+/** Copies AvatarX refused to delete this run (the owner's own upload, a role's body): not asked again. */
+const REFUSED_DELETE = new Set();
+
 export async function pushModelToAvatarX(modelId, {
   url = process.env.AVATARX_URL,
   keyFile = process.env.AVATARX_AGENT_KEY_FILE,
@@ -346,7 +349,16 @@ export async function pushModelToAvatarX(modelId, {
     const up = await call('POST', `/agent/v1/avatars?name=${encodeURIComponent(name)}${link ? `&link=${encodeURIComponent(link)}` : ''}`, bytes, 'application/octet-stream');
     id = up.avatar?.id;
     if (!id) throw new Error('AvatarX answered an upload with no id');
-    if (same.some(a => !(link && a.link === link))) logger.info(`AvatarX: ${name} changed (${size} bytes); older copies left to remove in AvatarX Settings: ${same.filter(a => !(link && a.link === link)).map(a => a.id).join(', ')}`);
+  }
+  // Older copies of a bought body (a store fix changed the bytes) come off too: AvatarX 0.4.73 lets the agent key delete
+  // a copy it uploaded once a newer one of the name is there, never the body showing, one a role uses, or the owner's
+  // own upload (403). A refusal is remembered, so a sync does not ask again for the same copy.
+  if (!link) {
+    for (const old of same.filter(a => a.id !== id && a.id !== state.active && !a.link && !REFUSED_DELETE.has(a.id))) {
+      await call('DELETE', `/agent/v1/avatars/${encodeURIComponent(old.id)}`)
+        .then(() => logger.info(`AvatarX: older copy of ${name} removed (${old.id})`))
+        .catch(e => { REFUSED_DELETE.add(old.id); logger.info(`AvatarX: older copy of ${name} kept (${old.id}): ${e.status === 403 ? 'AvatarX keeps it (showing, a role, or the owner\'s upload); remove it in Settings' : e.message}`); });
+    }
   }
   // The owner's saved look on a lent body (AvatarX 0.4.5+: lent bodies only), sent only when AvatarX holds another one:
   // every sync sent it again for a look that had not changed (8 times in 40 minutes, 2026-11-23).
