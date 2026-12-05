@@ -256,6 +256,13 @@ export function captureRequest(text) {
   // from the camera and tell me what you see: capture <id> (<name>)."
   const shown = String(text || '').match(/\b(?:look at|see) (?:this|that|the) (photo|video|picture|clip)\b.*?\bcapture ([A-Za-z0-9_-]{2,80})(?:\s*\(([^)]{0,120})\))?/i);
   if (shown) return { action: 'look', kind: /video|clip/i.test(shown[1]) ? 'clip' : 'photo', id: shown[2], name: shown[3] || null, count: 1 };
+  // What the owner wrote or drew with the marker in VR (AvatarX 0.4.65, 4784 #218): "what did I write", "can you read
+  // what I drew", "read my writing", "look at my drawing".
+  const t = String(text || '').toLowerCase();
+  if (!/\b(?:e-?mails?|messages?|texts?|notes?|posts?|docs?|documents?|letters?|essays?|code|songs?|yesterday|last (?:week|night|time)|earlier today)\b/.test(t)
+    && /\b(?:what (?:did|have) i (?:just )?(?:write|written|draw|drawn|wrote|drew|scribble|scribbled)|(?:read|see|look at|check)\s+(?:what i (?:just )?(?:wrote|drew|wrote down|scribbled|have written|have drawn)|my (?:writing|drawing|handwriting|doodle|sketch|scribbles?|marker))|what(?:'s| is) (?:written|drawn) (?:here|there|on (?:the|this) (?:board|wall|air))|(?:read|see) the (?:marker|board|whiteboard))\b/.test(t)) {
+    return { action: 'drawing', kind: 'photo', count: 1, write: /\b(?:writ|wrote|read|handwriting)/.test(t) };
+  }
   const said = flatWords(text);
   const NOUN = '(?:pictures?|photos?|photographs?|pics?|snapshots?|shots?|selfies?|videos?|clips?|recordings?|captures?|movies?)';
   const kindOf = (s) => (/(?:video|clip|recording|movie|film)/.test(s) ? 'clip' : /(?:capture)/.test(s) ? null : 'photo');

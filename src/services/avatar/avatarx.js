@@ -568,7 +568,8 @@ export async function deleteCaptureOnAvatarX(id, opts = {}) {
 export async function takeCaptureOnAvatarX(kind = 'photo', { seconds = null, ...opts } = {}) {
   const call = await connect(opts);
   if (!call) return null;
-  const body = kind === 'clip' ? { kind, seconds: Math.max(1, Math.min(30, Math.round(seconds || 10))) } : { kind: 'photo' };
+  // 'ink': a photo framed on what the owner wrote or drew with the marker (0.4.65).
+  const body = kind === 'clip' ? { kind, seconds: Math.max(1, Math.min(30, Math.round(seconds || 10))) } : { kind: kind === 'ink' ? 'ink' : 'photo' };
   try {
     const r = await call('POST', '/agent/v1/capture', JSON.stringify(body));
     logger.info(`AvatarX: capture taken (${kind})`);

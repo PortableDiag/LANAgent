@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runMeetingTurn, meetingTurn, seedFor, gatePlugin, answerMeetingConfirm, ownerConfirm, setMeetingAgent } from '../../src/services/avatar/meetingGuard.js';
-import { meetingMeta, meetingPrompt, meetingSessionConfig } from '../../src/interfaces/web/avatarxMeet.js';
+import { meetingMeta, meetingPrompt, meetingSessionConfig, meetModel, mintMeetingVoice } from '../../src/interfaces/web/avatarxMeet.js';
 
 const wallet = { encryptedSeed: 'cipher' };
 
@@ -48,7 +48,10 @@ test('a send from a meeting waits for the owner: yes sends, no and silence refus
     answerMeetingConfirm(idOf(), false);
     await assert.rejects(q, e => e.meetingRefusal);
   });
+  // The confirm's timer is unref'd (a pending ask never holds the process open), so the test holds the loop while it waits.
+  const hold = setTimeout(() => {}, 1000);
   assert.equal(await ownerConfirm('x', { agent, waitMs: 10 }), false);
+  clearTimeout(hold);
   assert.equal(answerMeetingConfirm('nope', true), 'That meeting request has expired.');
 });
 
@@ -101,4 +104,29 @@ test('meet invite asks AvatarX for the named host on the agent key', async () =>
   assert.deepEqual(JSON.parse(seen[1].body), {});
   assert.equal(none.host, 'nexus');
   assert.equal(await meetInviteFromAvatarX({ url: null, keyFile }), null);
+});
+
+test('meeting voice model: the page\'s pick of full or mini (AvatarX 0.4.66), nothing else', () => {
+  assert.equal(meetModel({ voice_model: 'gpt-realtime-2.1-mini' }, {}), 'gpt-realtime-2.1-mini');
+  assert.equal(meetModel({ model: 'gpt-realtime-2.1' }, {}), 'gpt-realtime-2.1');
+  assert.equal(meetModel({ voice_model: 'gpt-4o-expensive' }, {}), 'gpt-realtime-2.1');
+  assert.equal(meetModel({}, { AVATARX_MEET_MODEL: 'gpt-realtime-2.1-mini' }), 'gpt-realtime-2.1-mini');
+  assert.equal(meetingSessionConfig({ name: 'ALICE', owner: 'Pat', model: 'gpt-realtime-2.1-mini' }).session.model, 'gpt-realtime-2.1-mini');
+});
+
+test('a model that refuses reasoning is minted again without it', async () => {
+  const sent = [];
+  const f = async (url, o) => {
+    const b = JSON.parse(o.body); sent.push(b);
+    if (b.session.reasoning) return { ok: false, status: 400, json: async () => ({ error: { message: 'Unsupported option for this model' } }) };
+    return { ok: true, status: 200, json: async () => ({ value: 'ek_1' }) };
+  };
+  const body = meetingSessionConfig({ name: 'ALICE', owner: 'Pat', model: 'gpt-realtime-2.1-mini' });
+  assert.ok(body.session.reasoning);
+  const { r, out } = await mintMeetingVoice(f, body, 'sk-test');
+  assert.equal(r.status, 200); assert.equal(out.value, 'ek_1');
+  assert.equal(sent.length, 2); assert.equal(sent[1].session.reasoning, undefined);
+  // A model that takes it is minted once.
+  const once = []; await mintMeetingVoice(async (u, o) => { once.push(o); return { ok: true, status: 200, json: async () => ({ value: 'x' }) }; }, meetingSessionConfig({ name: 'A', owner: 'P' }), 'k');
+  assert.equal(once.length, 1);
 });

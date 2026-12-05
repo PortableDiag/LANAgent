@@ -2,6 +2,15 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.986] - 2026-12-04
+
+### Added
+- "What did I write?" / "what did I draw?" / "read the marker" on the avatar page: ALICE takes AvatarX's marker picture (0.4.65, capture kind `ink`) and reads it out, quoting any words. Only on the avatar page ("what did I write in my email" elsewhere is not the marker), never from a meeting guest.
+- A meeting voice uses the talking model the owner picked on the page (AvatarX 0.4.66 Settings > Voice: gpt-realtime-2.1 or the cheaper -mini) when the page names it; anything else is ignored. A model that refuses `reasoning` is minted again without it, so the voice still comes up.
+
+### Fixed
+- Five meeting-guard tests never ran: the one before them waited on a timer the code unrefs on purpose, so the test runner cancelled the rest.
+
 ## [2.25.985] - 2026-12-04
 
 ### Added

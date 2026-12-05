@@ -4458,6 +4458,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       return `${ask.kind === 'clip' ? 'Recorded a video' : 'Took a photo'}. It's in Captures; say "send me the last ${what(ask.kind)}" to get it on Telegram.`;
     }
     if (ask.action === 'look') return this.lookAtCapture(ask, av);
+    if (ask.action === 'drawing') {
+      if (inMeeting) return 'I only read your marker when you ask me yourself, outside a meeting.';
+      const r = await av.takeCaptureOnAvatarX('ink').catch(e => { if (e.status === 404 || e.status === 400) return { error: e.message }; throw e; });
+      if (r === null) return null;
+      if (r === 'no page') return "I read the marker from the AvatarX page, and no page is open right now. Open it and ask again.";
+      if (!r?.id) return /no (?:ink|stroke|drawing)|nothing/i.test(String(r?.error || '')) ? "I don't see anything written with the marker yet." : "I couldn't get a picture of the marker just now.";
+      return this.lookAtCapture({ action: 'look', kind: 'photo', id: r.id, drawing: true, write: ask.write }, av);
+    }
     const all = await av.capturesOnAvatarX();
     if (all === null) return null;
     const list = all.filter(c => !ask.kind || c.kind === ask.kind);
@@ -4511,7 +4519,11 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     let image = f.data, mimeType = f.type || 'image/jpeg';
     if (video) { image = await videoContactSheet(f.data); mimeType = 'image/jpeg'; }
     const name = this.agent?.config?.name || 'the assistant';
-    const prompt = (video ? 'These are four frames from a short video, in time order: top left, top right, bottom left, bottom right. ' : '') +
+    const prompt = ask.drawing
+      ? `This is what the owner just wrote or drew with a marker in the air in his 3D/VR space, photographed by ${name}. ` +
+        `Answer as ${name}, speaking to him, in English, in one to three short plain sentences: ${ask.write ? 'read out exactly what it says (quote it), then say anything else drawn' : 'say what it is, and quote any words exactly'}. ` +
+        'Strokes in the air can be rough: say your best reading, and if a part is unclear, say which. No markdown.'
+      : (video ? 'These are four frames from a short video, in time order: top left, top right, bottom left, bottom right. ' : '') +
       `The owner took this ${video ? 'video' : 'photo'} with the camera in his 3D/VR space${ask.name ? ` ("${ask.name}")` : ''} and asks ${name} what it sees. ` +
       `Answer as ${name}, speaking to him, in English, in two or three short plain sentences: what is in it${video ? ' and what happens' : ''}, ` +
       'the people or avatars and what they are doing, anything notable. No lists, no markdown, nothing you cannot see.';

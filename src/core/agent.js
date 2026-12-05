@@ -1145,7 +1145,8 @@ export class Agent extends EventEmitter {
       // The AvatarX camera's photos and clips (0.4.62): "send me the last photo", "take a picture of us", from any of the
       // owner's chats. Sends go to the owner's own Telegram only.
       const capture = captureRequest(input);
-      if (capture) {
+      // The marker is read only from the avatar page, where he is drawing; "what did I write" elsewhere is about something else.
+      if (capture && !(capture.action === 'drawing' && !(context.interface === 'avatar' || /avatarx/i.test(String(context.userId || ''))))) {
         try {
           const entry = this.apiManager?.apis?.get?.('botsandborgs');
           const store = entry?.enabled === false ? null : (entry?.instance || entry);

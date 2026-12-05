@@ -59,6 +59,7 @@ export function meetingPrompt(messages, meta, self = process.env.AGENT_NAME || '
 }
 
 const reasons = (model) => /^gpt-realtime-2/.test(model);
+const MEET_MODELS = ['gpt-realtime-2.1', 'gpt-realtime-2.1-mini'];
 
 /** The client_secrets body for ALICE's meeting voice. */
 export function meetingSessionConfig({ room = [], name, owner, voice = REALTIME_VOICE, model = REALTIME_MODEL }) {
@@ -84,6 +85,34 @@ export function meetingSessionConfig({ room = [], name, owner, voice = REALTIME_
   };
 }
 
+/** The talking model for a meeting voice: the page's pick (AvatarX 0.4.66, full or mini, for cost) when it names one. */
+export function meetModel(body = {}, env = process.env) {
+  const asked = String(body?.voice_model || body?.model || '').trim();
+  if (MEET_MODELS.includes(asked)) return asked;
+  return env.AVATARX_MEET_MODEL && MEET_MODELS.includes(env.AVATARX_MEET_MODEL) ? env.AVATARX_MEET_MODEL : REALTIME_MODEL;
+}
+
+/**
+ * Mint the voice session. A model that refuses `reasoning` (400 "Unsupported option") still gets its voice: once more
+ * without it. Returns { r, out }.
+ */
+export async function mintMeetingVoice(f, body, key, meeting = '') {
+  const mint = () => f(`${API}/client_secrets`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  let r = await mint();
+  let out = await r.json().catch(() => ({}));
+  if (r.status === 400 && body.session.reasoning) {
+    logger.warn(`AvatarX meeting ${meeting || '?'}: ${body.session.model} refused reasoning, minting without it`);
+    delete body.session.reasoning;
+    r = await mint();
+    out = await r.json().catch(() => ({}));
+  }
+  return { r, out };
+}
+
 export function createAvatarXMeetRouter(agent, { fetch: f = globalThis.fetch, env = process.env } = {}) {
   const router = express.Router();
   router.use(bearerApiKeyAdapter, authenticateToken);
@@ -95,14 +124,11 @@ export function createAvatarXMeetRouter(agent, { fetch: f = globalThis.fetch, en
     const meeting = String(req.body?.meeting || '').replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 80);
     const name = agent?.config?.name || env.AGENT_NAME || 'the assistant';
     const owner = env.OWNER_NAME || 'the owner';
-    const body = meetingSessionConfig({ room, name, owner, voice: env.AVATARX_MEET_VOICE || REALTIME_VOICE });
+    // The talking model the owner picked on the page (AvatarX 0.4.66 Settings > Voice: full or mini, for cost), when the
+    // page says it; only those two, else this agent's own choice.
+    const body = meetingSessionConfig({ room, name, owner, voice: env.AVATARX_MEET_VOICE || REALTIME_VOICE, model: meetModel(req.body, env) });
     try {
-      const r = await f(`${API}/client_secrets`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      const out = await r.json().catch(() => ({}));
+      const { r, out } = await mintMeetingVoice(f, body, env.OPENAI_API_KEY, meeting);
       const value = out?.value || out?.client_secret?.value;
       if (!r.ok || !value) {
         logger.warn(`AvatarX meeting ${meeting || '?'}: no voice session (${r.status}: ${out?.error?.message || 'no value'})`);

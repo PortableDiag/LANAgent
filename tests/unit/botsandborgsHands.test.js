@@ -104,3 +104,49 @@ test('a video becomes one 2x2 sheet of four frames (real ffmpeg), and the look a
   assert.match(seen[1].prompt, /four frames/); assert.ok(seen[1].img.subarray(0, 2).equals(Buffer.from([0xff, 0xd8])));
   assert.equal(await p.lookAtCapture({ action: 'look', kind: 'photo', id: 'gone' }, av), "That capture isn't there any more.");
 });
+
+test('captureRequest: "what did I write" is the marker (0.4.65), not an email or a song', async () => {
+  const { captureRequest } = await import('../../src/services/avatar/moveRequest.js');
+  for (const [said, write] of [['what did I write', true], ['can you read what I wrote?', true], ['what did I just draw', false], ['look at my drawing', false], ['read the marker', true]]) {
+    assert.deepEqual(captureRequest(said), { action: 'drawing', kind: 'photo', count: 1, write }, said);
+  }
+  for (const said of ['what did I write in my email yesterday', 'what did I write in the message to Jo', 'I wrote a song', 'draw me a cat']) assert.equal(captureRequest(said), null, said);
+});
+
+test('reading the marker takes an ink capture and reads it with a handwriting prompt; no page and a meeting guest are said', async () => {
+  let pageOpen = true; const posted = [];
+  const server = http.createServer((req, res) => {
+    let b = ''; req.on('data', c => { b += c; });
+    req.on('end', () => {
+      if (req.method === 'POST' && req.url === '/agent/v1/capture') {
+        posted.push(JSON.parse(b));
+        if (!pageOpen) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end('{"error":"no page open"}'); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"id":"ink1","kind":"photo"}'); return;
+      }
+      if (req.url === '/agent/v1/captures/ink1') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); res.end(Buffer.from([0xff, 0xd8, 0xff, 1])); return; }
+      res.writeHead(404); res.end('{}');
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avx-ink-'));
+  fs.writeFileSync(path.join(dir, 'key'), 'k\n');
+  const keep = { u: process.env.AVATARX_URL, k: process.env.AVATARX_AGENT_KEY_FILE, c: process.env.AVATARX_CA_FILE };
+  process.env.AVATARX_URL = `http://127.0.0.1:${server.address().port}`; process.env.AVATARX_AGENT_KEY_FILE = path.join(dir, 'key'); delete process.env.AVATARX_CA_FILE;
+  try {
+    const p = new BotsAndBorgsPlugin({});
+    p.logger = { info() {}, warn() {} };
+    const seen = [];
+    p.agent = { config: { name: 'ALICE' }, providerManager: { analyzeImage: async (img, prompt) => { seen.push({ img, prompt }); return { content: 'It says "hello world".' }; } } };
+    assert.equal(await p.captureByWords({ action: 'drawing', kind: 'photo', count: 1, write: true }), 'It says "hello world".');
+    assert.deepEqual(posted, [{ kind: 'ink' }]);
+    assert.match(seen[0].prompt, /wrote or drew with a marker/); assert.match(seen[0].prompt, /read out exactly what it says/);
+    assert.ok(seen[0].img.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])));
+    assert.match(await p.captureByWords({ action: 'drawing', write: false }, { inMeeting: true }), /outside a meeting/);
+    assert.equal(posted.length, 1, 'a meeting guest takes no capture');
+    pageOpen = false;
+    assert.match(await p.captureByWords({ action: 'drawing', write: false }), /no page is open/);
+  } finally {
+    server.close();
+    for (const [n, v] of [['AVATARX_URL', keep.u], ['AVATARX_AGENT_KEY_FILE', keep.k], ['AVATARX_CA_FILE', keep.c]]) { if (v === undefined) delete process.env[n]; else process.env[n] = v; }
+  }
+});
