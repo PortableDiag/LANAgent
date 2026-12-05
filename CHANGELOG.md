@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.973] - 2026-12-04
+
+### Fixed
+- When AvatarX refuses something, the log keeps its reason ("AvatarX POST /agent/v1/sets: 400 (set.json: 1 to 16 marks)"), not only the status code.
+
 ## [2.25.972] - 2026-12-04
 
 ### Fixed

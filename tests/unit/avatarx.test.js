@@ -57,6 +57,8 @@ test('an unknown model and a refusal are reported', async () => {
   const { opts } = rig({ avatars: [] });
   await assert.rejects(() => pushModelToAvatarX('nope', opts), /not in the gallery/);
   await assert.rejects(() => pushModelToAvatarX('store-x', { ...opts, fetchFn: async () => ({ ok: false, status: 403 }) }), /403/);
+  // AvatarX's reason is kept (the cinema's "1 to 16 marks" showed only as 400).
+  await assert.rejects(() => pushModelToAvatarX('store-x', { ...opts, fetchFn: async () => ({ ok: false, status: 400, text: async () => '{"error":"set.json: 1 to 16 marks"}' }) }), /400 \(set\.json: 1 to 16 marks\)/);
 });
 
 // AvatarX 0.4.14: the clips the store says a body must not play are refused by AvatarX's own buttons too.

@@ -30,7 +30,11 @@ async function connect({ url = process.env.AVATARX_URL, keyFile = process.env.AV
     const res = await send(`${base}${route}`, {
       method, body, headers: { Authorization: `Bearer ${key}`, ...(body ? { 'Content-Type': type } : {}) }
     });
-    if (!res.ok) throw new Error(`AvatarX ${method} ${route}: ${res.status}`);
+    if (!res.ok) {
+      // AvatarX says why ({"error": "set.json: 1 to 16 marks"}); keep it in the message, short.
+      const why = await res.text?.().then(t => { try { return JSON.parse(t).error || t; } catch { return t; } }).catch(() => '') || '';
+      throw new Error(`AvatarX ${method} ${route}: ${res.status}${why ? ` (${String(why).slice(0, 160)})` : ''}`);
+    }
     return res.json();
   };
 }
