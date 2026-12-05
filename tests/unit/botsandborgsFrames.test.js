@@ -111,6 +111,9 @@ test('take down, list, and AvatarX\'s own reason when a frame is unknown', async
   avatarx();
   r = await plugin().frameCommand({ list: true });
   assert.match(r.result, /Grand Dining Room:\n- painting over the piano\n- screen/);
+  avatarx({ frames: [{ node: 'P1', label: 'painting over the sideboard', picture: 'a.jpg' }, { node: 'P2', label: 'painting over the sideboard', picture: 'a.jpg' }, { node: 'P3', label: 'painting by the doors' }] });
+  r = await plugin().frameCommand({ list: true });
+  assert.match(r.result, /:\n- painting over the sideboard \(2 frames\) \(your picture\)\n- painting by the doors$/);
   avatarx({ frames: [] });
   r = await plugin().frameCommand({ list: true });
   assert.match(r.result, /no frames for pictures/);

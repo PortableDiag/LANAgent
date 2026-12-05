@@ -1014,7 +1014,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         const others = (r.rooms_with_frames || []).length ? ` Rooms with frames: ${r.rooms_with_frames.join(', ')}.` : '';
         return { success: true, result: `${r.title || r.room} has no frames for pictures.${others}` };
       }
-      const lines = r.frames.map(f => `- ${f.label || f.node}${f.picture ? ' (your picture)' : ''}`);
+      // Frames sharing a label are filled together (AvatarX picks by label): one line each, with the count.
+      const by = new Map();
+      for (const f of r.frames) {
+        const k = f.label || f.node;
+        const e = by.get(k) || { n: 0, mine: 0 };
+        e.n += 1; if (f.picture) e.mine += 1;
+        by.set(k, e);
+      }
+      const lines = [...by].map(([k, e]) => `- ${k}${e.n > 1 ? ` (${e.n} frames)` : ''}${e.mine ? ` (your picture${e.mine > 1 && e.mine < e.n ? ` in ${e.mine}` : ''})` : ''}`);
       return { success: true, result: `Frames in ${r.title || r.room}:\n${lines.join('\n')}` };
     }
     const said = String(frame || '').trim();

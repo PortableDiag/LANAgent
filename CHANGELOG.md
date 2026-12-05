@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.998] - 2026-12-05
+
+### Changed
+- The frame list shows frames that share a label once, with a count ("painting over the sideboard (2 frames)"), since a picture hung by that label fills both.
+
 ## [2.25.997] - 2026-12-05
 
 ### Fixed
