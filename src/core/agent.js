@@ -59,6 +59,8 @@ import { parseLightSchedule } from '../services/govee/lightSchedule.js';
 import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
 import { lullPairing, LULL_PAIR } from '../interfaces/web/stage.js';
 import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn } from '../services/avatar/avatarx.js';
+import { captureRequest } from '../services/avatar/moveRequest.js';
+import { meetingTurn } from '../services/avatar/meetingGuard.js';
 
 const execAsync = promisify(exec);
 const __filename = fileURLToPath(import.meta.url);
@@ -1124,6 +1126,21 @@ export class Agent extends EventEmitter {
         const content = await this._meetInvite(input, context);
         await this.memoryManager?.storeConversation(context.userId, input, content, context);
         return { type: 'text', content };
+      }
+
+      // The AvatarX camera's photos and clips (0.4.62): "send me the last photo", "take a picture of us", from any of the
+      // owner's chats. Sends go to the owner's own Telegram only.
+      const capture = captureRequest(input);
+      if (capture) {
+        try {
+          const entry = this.apiManager?.apis?.get?.('botsandborgs');
+          const store = entry?.enabled === false ? null : (entry?.instance || entry);
+          const content = await store?.captureByWords?.(capture, { inMeeting: !!meetingTurn() });
+          if (content) {
+            await this.memoryManager?.storeConversation(context.userId, input, content, context);
+            return { type: 'text', content };
+          }
+        } catch (err) { logger.warn(`AvatarX capture not read: ${err.message}`); }
       }
 
       // In front of the body (AvatarX, the live avatar page): a dance or a move asked for is done, before anything routes,

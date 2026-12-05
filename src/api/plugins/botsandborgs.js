@@ -223,8 +223,15 @@ const VAGUE_TAGS = new Set(['idle', 'loop', 'talk', 'talking', 'break', 'calm', 
 /** A tag matches a word of the request or its forms: "dance" matches dancing / danced / dances, "sit" sitting, "sip" sipping. */
 function tagNamed(tag, words, said) {
   if (tag.includes(' ')) return said.includes(` ${tag} `) || said.includes(` ${tag}`);
-  const stem = tag.length > 4 ? tag.replace(/e$/, '') : tag;
+  // "waving" names the tag "wave" (4 letters: Handshake was sent for it, 2026-12-04).
+  const stem = tag.length >= 4 ? tag.replace(/e$/, '') : tag;
   return words.some(w => w === tag || (w.startsWith(stem) && /^(?:e|es|s|ed|d|ing|er|ers|([a-z])(?:ing|ed|er|ers))?$/.test(w.slice(stem.length))));
+}
+/** Of the clips filed under a gesture, those whose own name or tags say it (a Wave, not the Handshake filed as a wave), else all. */
+export function byGestureWord(list, gesture) {
+  const g = String(gesture || '').toLowerCase();
+  const says = list.filter(p => [p.file?.label, ...(p.file?.tags || [])].some(t => tagNamed(g, String(t || '').toLowerCase().split(/[^a-z0-9]+/), ` ${String(t || '').toLowerCase()} `)));
+  return says.length ? says : list;
 }
 /** The clips whose tags the request names most (each tag as a word or a word's start), or [] when none is named. */
 export function clipsByTags(pool, words, usesOf = () => []) {
@@ -3605,7 +3612,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       return { error: `I have no move for that yet.${offer ? ` ${offer}` : ''}` };
     }
     const byMeaning = meant && meant !== 'none' ? [meant] : [];
-    const fits = named.length ? named : specific ? [] : byMeaning.length ? byMeaning : (meant !== 'none' && tagged.length) ? tagged : purpose ? pool.filter(p => p.file.gesture === purpose) : underSpeech;
+    const fits = named.length ? named : specific ? [] : byMeaning.length ? byMeaning : (meant !== 'none' && tagged.length) ? tagged : purpose ? byGestureWord(pool.filter(p => p.file.gesture === purpose), purpose) : underSpeech;
     let from = fits.length ? fits : pool;
     // "Another one": not the one just done.
     if (avoid && from.some(p => p.file.label !== avoid)) from = from.filter(p => p.file.label !== avoid);
@@ -4288,6 +4295,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const room = await roomUsesOnAvatarX();
     if (!room) return null;
     const spoken = (p) => String(p).replace(/[_-]+/g, ' ');
+    // "What are you holding?" (AvatarX 0.4.62 state.held, 4784 #172): the hands, and what is worn.
+    if (/\bwhat(?:'s| is| are| do)? (?:you |in your )?(?:holding|hands?|carrying|have in your hands?|wearing)\b/i.test(said)) {
+      const label = (t) => spoken((room.grabbables || []).find(g => g.node === t)?.label || t);
+      const hands = (room.held || []).map(h => `the ${label(h.thing)}${h.hand ? ` in my ${h.hand} hand` : ''}`);
+      const worn = (room.worn || []).map(w => `the ${spoken(w)}`);
+      if (!hands.length && !worn.length) return /wearing/i.test(said) ? "I'm not wearing any props." : 'My hands are empty.';
+      return [hands.length ? `I'm holding ${hands.join(' and ')}` : 'My hands are empty', worn.length ? `I'm wearing ${worn.join(' and ')}` : ''].filter(Boolean).join('; ') + '.';
+    }
     const wear = wearRequest(said, room.props || [], room.worn || []);
     if (wear?.missing) return (room.props || []).length ? `I don't have a ${wear.missing} to wear.` : null;
     if (wear?.prop === 'none') { await wearOnAvatarX('none'); return 'Took it all off.'; }
@@ -4304,12 +4319,71 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       }
     }
     const grab = grabRequest(said, room.grabbables || [], { pointed });
-    if (!grab) return null;
+    if (!grab) {
+      // "Pick up the newspaper" with nothing of that name here is an answer, not a job: it went to the reasoning loop
+      // in an empty room and spent 20 turns asking the store for new pick-up animations (2026-12-04).
+      const asked = String(said).toLowerCase().match(/\b(?:pick up|pick (?:it|that|this) up|grab|hold|hand me) (?:the|a|an|that|this|your|my) ([a-z][a-z ]{1,30}?)(?:[.!?,]| (?:for|from|off|on|please)\b|$)/);
+      if (!asked || /^(?:thought|line|phone call|door|moment|second|minute|pose)$/.test(asked[1].trim())) return null;
+      const here = (room.grabbables || []).map(g => String(g.label || g.node).replace(/^(?:the|an?) /i, ''));
+      if (!room.room) return `There's nothing to pick up where I am. Things to hold are in rooms like the Night Train or the Diner: say "go to the Night Train".`;
+      return here.length ? `There's no ${asked[1].trim()} here. In the ${room.room} I can pick up the ${here.join(', the ')}.` : `There's nothing to pick up in the ${room.room}.`;
+    }
     await grabOnAvatarX(grab.thing);
     if (grab.thing === 'none') return 'Put it back.';
     const t = room.grabbables.find(g => g.node === grab.thing);
     this.logger.info(`botsandborgs: holding the ${t?.label || grab.thing} in ${room.room} on AvatarX`);
     return `Holding the ${String(t?.label || grab.thing).replace(/^(?:the|an?) /i, '')}.`;
+  }
+
+  /**
+   * The camera's captures on AvatarX (0.4.62): the owner's photos and clips sent to his Telegram, deleted, counted, or a
+   * new one taken from the page's view. ask = captureRequest(...). Returns the words to answer with, or null.
+   */
+  async captureByWords(ask, { inMeeting = false } = {}) {
+    const av = await import('../../services/avatar/avatarx.js');
+    const what = (k, n = 1) => `${k === 'clip' ? 'video' : k === 'photo' ? 'photo' : 'capture'}${n === 1 ? '' : 's'}`;
+    if (ask.action === 'take') {
+      const r = await av.takeCaptureOnAvatarX(ask.kind, { seconds: ask.seconds });
+      if (r === null) return null;
+      if (r === 'no page') return `I take the ${what(ask.kind)} from what the AvatarX page shows, and no page is open right now. Open it and ask again.`;
+      return `${ask.kind === 'clip' ? 'Recorded a video' : 'Took a photo'}. It's in Captures; say "send me the last ${what(ask.kind)}" to get it on Telegram.`;
+    }
+    const all = await av.capturesOnAvatarX();
+    if (all === null) return null;
+    const list = all.filter(c => !ask.kind || c.kind === ask.kind);
+    if (!list.length) return `There are no ${what(ask.kind, 2)} from the camera yet.`;
+    const when = (c) => { const d = new Date(typeof c.taken_at === 'number' && c.taken_at < 1e12 ? c.taken_at * 1000 : c.taken_at); return isNaN(d) ? '' : ` at ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`; };
+    const where = (c) => (c.set ? ` in the ${String(c.set).replace(/[-_]+/g, ' ')}` : '');
+    if (ask.action === 'list') {
+      const photos = all.filter(c => c.kind === 'photo').length, clips = all.filter(c => c.kind === 'clip').length;
+      const n = list[0];
+      return `${photos} photo${photos === 1 ? '' : 's'} and ${clips} video${clips === 1 ? '' : 's'} from the camera. The newest is a ${what(n.kind)} ${n.by === 'agent' ? 'I' : 'you'} took${when(n)}${where(n)}.`;
+    }
+    const picked = list.slice(0, ask.count === 'all' ? 10 : Math.max(1, ask.count));
+    if (ask.action === 'delete') {
+      // A meeting guest's words never delete the owner's shots.
+      if (inMeeting) return 'I only delete your camera shots when you ask me yourself, outside a meeting.';
+      for (const c of picked) await av.deleteCaptureOnAvatarX(c.id);
+      return `Deleted ${picked.length === 1 ? `the newest ${what(picked[0].kind)}` : `${picked.length} ${what(ask.kind, 2)}`}.`;
+    }
+    // Send: to the owner's own Telegram, photo as a photo, a clip as a video, anything else as a file.
+    const tg = this.agent?.interfaces?.get?.('telegram');
+    if (!tg?.bot?.telegram || !tg.authorizedUserId) return "Telegram isn't connected, so I can't send them.";
+    let sent = 0;
+    for (const c of picked) {
+      const f = await av.captureFileFromAvatarX(c.id);
+      if (!f?.data?.length) continue;
+      const ext = /png/.test(f.type) ? 'png' : /jpe?g/.test(f.type) ? 'jpg' : /webm/.test(f.type) ? 'webm' : /mp4/.test(f.type) ? 'mp4' : c.kind === 'clip' ? 'webm' : 'jpg';
+      const source = { source: f.data, filename: `${c.kind}-${c.id}.${ext}` };
+      const caption = `${c.kind === 'clip' ? 'Video' : 'Photo'} ${c.by === 'agent' ? 'I' : 'you'} took${when(c)}${where(c)}`;
+      if (c.kind === 'photo' && /image\/(?:png|jpe?g)/.test(f.type || 'image/jpeg')) await tg.bot.telegram.sendPhoto(tg.authorizedUserId, source, { caption });
+      else if (c.kind === 'clip' && /mp4/.test(f.type)) await tg.bot.telegram.sendVideo(tg.authorizedUserId, source, { caption, supports_streaming: true });
+      else await tg.bot.telegram.sendDocument(tg.authorizedUserId, source, { caption });
+      sent++;
+    }
+    this.logger.info(`botsandborgs: sent ${sent} AvatarX capture(s) to the owner on Telegram`);
+    if (!sent) return `I couldn't fetch the ${what(ask.kind)} from AvatarX.`;
+    return `Sent ${sent === 1 ? `the newest ${what(picked[0].kind)}` : `${sent} ${what(ask.kind, 2)}`} to your Telegram.${ask.count === 'all' && list.length > 10 ? ' (The 10 newest; ask for more if you want them.)' : ''}`;
   }
 
   /**

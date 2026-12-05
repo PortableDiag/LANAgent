@@ -2,6 +2,21 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.980] - 2026-12-04
+
+### Fixed
+- "Pick up the newspaper" where there is no newspaper (or no room at all) is answered, saying what can be picked up here. It used to fall through to the reasoning loop, which spent its turns asking the store for new pick-up animations.
+- "Send me a video of you waving" sends a wave. "Waving" never named the 4-letter tag "wave", so any clip filed as a wave could be picked, the Handshake included. When a gesture is the only lead, clips that name it come first.
+
+## [2.25.979] - 2026-12-04
+
+### Added
+- The AvatarX camera (0.4.62), from any of the owner's chats: "send me the last photo", "send me those two pictures", "send me the video", "send me the pictures I took in VR" send them to the owner's Telegram (a photo as a photo, a clip as a video; at most 10 at once). "Delete that video" deletes it (never from a meeting guest's words). "How many photos did I take" counts them. "Take a picture of us" / "record a video for 10 seconds" shoot from what the page shows (it says so when no page is open). "Send me a video of you dancing" is still a new video, not a capture.
+- "What are you holding?" answers from AvatarX's hands (0.4.62 `held`) and what is worn.
+
+### Fixed
+- AvatarX's reason for a refusal now really reaches the log. 2.25.973 read it, but the HTTPS fetcher ALICE uses had no way to give it, so only the status code showed.
+
 ## [2.25.978] - 2026-12-04
 
 ### Added

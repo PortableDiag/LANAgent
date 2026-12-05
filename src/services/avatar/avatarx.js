@@ -14,9 +14,14 @@ import { logger } from '../../utils/logger.js';
 /** fetch's shape over axios, which can be told which certificate to trust. */
 function fetcherTrusting(ca) {
   const httpsAgent = ca ? new https.Agent({ ca }) : undefined;
-  return async (url, { method, body, headers }) => {
-    const res = await axios({ url, method, data: body, headers, httpsAgent, timeout: 120000, maxBodyLength: Infinity, validateStatus: () => true });
-    return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => res.data };
+  return async (url, { method, body, headers, raw = false }) => {
+    const res = await axios({ url, method, data: body, headers, httpsAgent, timeout: 120000, maxBodyLength: Infinity, validateStatus: () => true,
+      ...(raw ? { responseType: 'arraybuffer' } : {}) });
+    const text = () => Buffer.isBuffer(res.data) || res.data instanceof ArrayBuffer ? Buffer.from(res.data).toString('utf8')
+      : typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
+    // text(): AvatarX's refusal reason reaches the log (2.25.973 read it, but this fetcher had none until 2.25.979).
+    return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => res.data, text: async () => text(),
+      bytes: async () => Buffer.from(res.data), type: res.headers?.['content-type'] || '' };
   };
 }
 
@@ -26,15 +31,18 @@ async function connect({ url = process.env.AVATARX_URL, keyFile = process.env.AV
   const send = fetchFn || fetcherTrusting(caFile ? await fs.readFile(caFile) : null);
   const key = (await fs.readFile(keyFile, 'utf8')).trim();
   const base = String(url).replace(/\/+$/, '');
-  return async (method, route, body, type = 'application/json') => {
+  return async (method, route, body, type = 'application/json', { raw = false } = {}) => {
     const res = await send(`${base}${route}`, {
-      method, body, headers: { Authorization: `Bearer ${key}`, ...(body ? { 'Content-Type': type } : {}) }
+      method, body, raw, headers: { Authorization: `Bearer ${key}`, ...(body ? { 'Content-Type': type } : {}) }
     });
     if (!res.ok) {
       // AvatarX says why ({"error": "set.json: 1 to 16 marks"}); keep it in the message, short.
       const why = await res.text?.().then(t => { try { return JSON.parse(t).error || t; } catch { return t; } }).catch(() => '') || '';
-      throw new Error(`AvatarX ${method} ${route}: ${res.status}${why ? ` (${String(why).slice(0, 160)})` : ''}`);
+      const err = new Error(`AvatarX ${method} ${route}: ${res.status}${why ? ` (${String(why).slice(0, 160)})` : ''}`);
+      err.status = res.status;
+      throw err;
     }
+    if (raw) return { data: await res.bytes(), type: res.type || '' };
     return res.json();
   };
 }
@@ -431,7 +439,9 @@ export async function roomUsesOnAvatarX(opts = {}) {
   // 0.4.59: things a hand can take from the room (grabbables), the props AvatarX holds and the ones worn now.
   const grabbables = (doc.grabbables || []).filter(g => g?.node).map(g => ({ node: g.node, label: g.label || String(g.node).replace(/_/g, ' '), about: g.about || '' }));
   const props = (state.props || []).map(p => p?.name).filter(Boolean);
-  return { room: doc.title || doc.id, things, grabbables, props, worn: Array.isArray(state.worn) ? state.worn.map(w => w?.name || w).filter(Boolean) : [] };
+  // 0.4.62: what each hand holds, [{ hand, thing, from }].
+  const held = Array.isArray(state.held) ? state.held.filter(h => h?.thing).map(h => ({ hand: h.hand || '', thing: h.thing, from: h.from || '' })) : [];
+  return { room: doc.title || doc.id, things, grabbables, props, worn: Array.isArray(state.worn) ? state.worn.map(w => w?.name || w).filter(Boolean) : [], held };
 }
 
 /** Put a prop on and keep it on (AvatarX 0.4.59), take one off ({ off: true }), or all off (prop 'none'). */
@@ -497,3 +507,44 @@ export function meetHostIn(text) {
   return m ? m[1].toLowerCase() : null;
 }
 
+
+/**
+ * The camera's captures on AvatarX (0.4.62): photos and clips the owner or the agent took, newest first:
+ * [{ id, kind: 'photo'|'clip', taken_at, by: 'owner'|'agent', set, seconds }], or null when AvatarX is not set up.
+ */
+export async function capturesOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const r = await call('GET', '/agent/v1/captures');
+  return Array.isArray(r) ? r : Array.isArray(r?.captures) ? r.captures : [];
+}
+
+/** One capture's file: { data: Buffer, type }. */
+export async function captureFileFromAvatarX(id, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  return call('GET', `/agent/v1/captures/${encodeURIComponent(id)}`, undefined, undefined, { raw: true });
+}
+
+export async function deleteCaptureOnAvatarX(id, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const r = await call('DELETE', `/agent/v1/captures/${encodeURIComponent(id)}`);
+  logger.info(`AvatarX: capture ${id} deleted`);
+  return r;
+}
+
+/** Take a photo or a clip (1-30 s) from the view the page shows. 409 when no page is open: returns 'no page'. */
+export async function takeCaptureOnAvatarX(kind = 'photo', { seconds = null, ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const body = kind === 'clip' ? { kind, seconds: Math.max(1, Math.min(30, Math.round(seconds || 10))) } : { kind: 'photo' };
+  try {
+    const r = await call('POST', '/agent/v1/capture', JSON.stringify(body));
+    logger.info(`AvatarX: capture taken (${kind})`);
+    return r;
+  } catch (e) {
+    if (e.status === 409) return 'no page';
+    throw e;
+  }
+}

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
+import { captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -309,4 +309,24 @@ test('putOnRequest: put the held thing on a room thing; the body itself and unkn
   assert.deepEqual(putOnRequest('put it in the niche', tomb), { mark: 'use-jar' });
   assert.deepEqual(putOnRequest('put it there', tomb, { pointed: { label: 'sarcophagus' } }), { mark: 'use-sarcophagus' });
   for (const s of ['put me on the bench', 'put the scarab on the moon', 'put it down', 'put it there']) assert.equal(putOnRequest(s, tomb), null, s);
+});
+
+// AvatarX 0.4.62 camera captures (4784 #166/#169/#187): the owner asks for his shots on Telegram, or for a new one.
+test('captureRequest: take, send, delete, list; a new video of the agent is not a capture', () => {
+  const cases = [
+    ['take a picture of us', { action: 'take', kind: 'photo', count: 1 }],
+    ['record a video for 10 seconds', { action: 'take', kind: 'clip', count: 1, seconds: 10 }],
+    ['film us', { action: 'take', kind: 'clip', count: 1, seconds: null }],
+    ['send me the last photo', { action: 'send', kind: 'photo', count: 1 }],
+    ['send me that picture', { action: 'send', kind: 'photo', count: 1 }],
+    ['send me those two pictures', { action: 'send', kind: 'photo', count: 2 }],
+    ['send me the video', { action: 'send', kind: 'clip', count: 1 }],
+    ['send me the pictures I took in VR', { action: 'send', kind: 'photo', count: 'all' }],
+    ['send me the picture you took of us', { action: 'send', kind: 'photo', count: 1 }],
+    ['delete the last two photos', { action: 'delete', kind: 'photo', count: 2 }],
+    ['how many photos did I take', { action: 'list', kind: 'photo', count: 'all' }],
+    ['what videos do we have', { action: 'list', kind: 'clip', count: 'all' }]
+  ];
+  for (const [s, want] of cases) assert.deepEqual(captureRequest(s), want, s);
+  for (const s of ['send me a video of you dancing', 'send me a picture of you', 'take a seat', 'what is a photograph', 'I took a photo yesterday']) assert.equal(captureRequest(s), null, s);
 });

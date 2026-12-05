@@ -244,3 +244,42 @@ export function putOnRequest(text, things = [], { pointed = null } = {}) {
   const r = useRequest(`use the ${target}`, things);
   return r?.mark && r.mark !== 'none' ? r : null;
 }
+
+/**
+ * The camera's captures (AvatarX 0.4.62, 4784 #166/#169): "take a picture of us", "record a video", "send me the last
+ * photo", "send me those two pictures", "delete that video", "how many photos did I take". Returns
+ * { action: 'take'|'send'|'delete'|'list', kind: 'photo'|'clip'|null, count, seconds? }, or null.
+ * "Send me a video of you dancing" is a new video, not a capture: "of you" without "you took" is left alone.
+ */
+export function captureRequest(text) {
+  const said = flatWords(text);
+  const NOUN = '(?:pictures?|photos?|photographs?|pics?|snapshots?|shots?|selfies?|videos?|clips?|recordings?|captures?|movies?)';
+  const kindOf = (s) => (/(?:video|clip|recording|movie|film)/.test(s) ? 'clip' : /(?:capture)/.test(s) ? null : 'photo');
+  const WORD_N = { one: 1, two: 2, three: 3, four: 4, five: 5, both: 2, couple: 2 };
+  const countOf = (s) => {
+    if (/ (?:all|every|everything) /.test(s)) return 'all';
+    const m = s.match(/ (\d+|one|two|three|four|five|both|couple) /);
+    if (m) return WORD_N[m[1]] || Number(m[1]) || 1;
+    // "those pictures", "the photos I took": every one meant (the sender caps how many go at once).
+    return / (?:those|these|them) /.test(s) || new RegExp(` (?:pictures|photos|photographs|pics|snapshots|shots|selfies|videos|clips|recordings|captures|movies) `).test(s) ? 'all' : 1;
+  };
+  // Take: "take a picture (of us)", "snap a photo", "record a video", "film us".
+  const take = said.match(/ (?:take|snap|grab|shoot) (?:us |me )?(?:a |an |another |one more )?(?:quick )?(picture|photo|pic|photograph|snapshot|selfie|video|clip) /)
+    || said.match(/ (?:record|film|shoot) (?:a |an |another )?(video|clip|movie) | (film) (?:us|this|me) /);
+  if (take && !/ (?:send|delete|remove) /.test(said)) {
+    const kind = kindOf(take[1] || take[2]);
+    return { action: 'take', kind, count: 1, ...(kind === 'clip' ? { seconds: secondsAsked(text) || null } : {}) };
+  }
+  const noun = said.match(new RegExp(` (${NOUN}) `));
+  if (!noun) return null;
+  // A capture is meant: the one(s) taken, the last, those, from VR/the camera; never "a video of you dancing".
+  const meant = / (?:that|those|these|the (?:last|latest|newest|most recent|first)|last|latest|newest|my|our) /.test(said)
+    || / (?:i|we|you) (?:just )?(?:took|shot|recorded|made|snapped) | (?:did|have) (?:i|we|you) (?:take|taken|shoot|shot|record|recorded) | do (?:i|we|you) have | (?:from|in|with) (?:the )?(?:vr|camera|headset) /.test(said)
+    || new RegExp(` the (?:\\d+|two|three) ${NOUN} | the ${NOUN} $`).test(said);
+  if (!meant || (/ of (?:you|yourself) /.test(said) && !/ (?:you|i|we) (?:just )?took /.test(said))) return null;
+  const kind = kindOf(noun[1]);
+  if (/ (?:send|text|share|forward) (?:me|it|them|those|that)?/.test(said) && / send | text | share | forward /.test(said)) return { action: 'send', kind, count: countOf(said) };
+  if (/ (?:delete|remove|trash|discard|get rid of|erase) /.test(said)) return { action: 'delete', kind, count: countOf(said) };
+  if (/ (?:how many|what|which|list|show me|do (?:i|we|you) have) /.test(said)) return { action: 'list', kind, count: 'all' };
+  return null;
+}

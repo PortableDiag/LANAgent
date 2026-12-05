@@ -120,7 +120,7 @@ test('room things (AvatarX 0.4.48): read from the room showing, label from uses/
   const state = { background: 'shop', animations: ['sit-chair'], sets: [{ id: 'shop', title: 'Record Shop', labels: { deck: { label: 'record player' } },
     marks: [{ id: 'main' }, { id: 'chair', use: ['stand', 'sit'], uses: { node: 'chair', clip: 'sit-chair' } }, { id: 'turn', use: ['turntable'], uses: { node: 'deck', clip: 'dj-scratch' } }] }] };
   const { opts, calls } = rig(state);
-  assert.deepEqual(await roomUsesOnAvatarX(opts), { room: 'Record Shop', things: [
+  assert.deepEqual(await roomUsesOnAvatarX(opts), { room: 'Record Shop', held: [], things: [
     { mark: 'chair', label: 'sit', verbs: ['sit'], aka: ['chair'], clip: 'sit-chair', haveClip: true },
     { mark: 'turn', label: 'record player', verbs: ['turntable'], aka: ['record player', 'deck'], clip: 'dj-scratch', haveClip: false }],
     grabbables: [], props: [], worn: [] });
@@ -197,4 +197,48 @@ test('escape room steps name their marks: open-jar on the niche is an aka', asyn
     adventure: { steps: [{ id: 'open-jar', mark: 'use-jar' }, { id: 'take-scarab', mark: 'use-jar' }, { id: 'dial', mark: 'use-dial' }] } }] };
   const r = await roomUsesOnAvatarX(rig(state).opts);
   assert.deepEqual(r.things[0].aka, ['niche frame', 'open jar', 'take scarab']);
+});
+
+test('AvatarX 0.4.62 captures: list, fetch bytes, delete, take; no page open is said so', async () => {
+  const { capturesOnAvatarX, captureFileFromAvatarX, deleteCaptureOnAvatarX, takeCaptureOnAvatarX } = await import('../../src/services/avatar/avatarx.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avx-cap-'));
+  const keyFile = path.join(dir, 'key'); fs.writeFileSync(keyFile, 'k\n');
+  const calls = []; let pageOpen = true;
+  const fetchFn = async (url, o) => {
+    calls.push({ url: String(url), method: o.method, raw: !!o.raw, body: o.body });
+    if (o.method === 'POST' && !pageOpen) return { ok: false, status: 409, json: async () => ({}), text: async () => '{"error":"no page open"}' };
+    if (o.raw) return { ok: true, status: 200, json: async () => null, bytes: async () => Buffer.from('JPEGDATA'), type: 'image/jpeg' };
+    const json = o.method === 'GET' ? [{ id: 'c2', kind: 'photo', taken_at: '2026-12-04T19:05:00Z', by: 'owner', set: 'board-room' }] : { id: 'c3', kind: 'photo' };
+    return { ok: true, status: 200, json: async () => json };
+  };
+  const opts = { url: 'http://127.0.0.1:8795', keyFile, fetchFn };
+  assert.equal((await capturesOnAvatarX(opts))[0].id, 'c2');
+  const f = await captureFileFromAvatarX('c2', opts);
+  assert.equal(f.data.toString(), 'JPEGDATA'); assert.equal(f.type, 'image/jpeg');
+  await deleteCaptureOnAvatarX('c2', opts);
+  assert.deepEqual(await takeCaptureOnAvatarX('photo', opts), { id: 'c3', kind: 'photo' });
+  await takeCaptureOnAvatarX('clip', { seconds: 90, ...opts });
+  assert.deepEqual(JSON.parse(calls.at(-1).body), { kind: 'clip', seconds: 30 });
+  pageOpen = false;
+  assert.equal(await takeCaptureOnAvatarX('photo', opts), 'no page');
+  assert.deepEqual(calls.map(c => [c.method, c.url.replace('http://127.0.0.1:8795', ''), c.raw]).slice(0, 3),
+    [['GET', '/agent/v1/captures', false], ['GET', '/agent/v1/captures/c2', true], ['DELETE', '/agent/v1/captures/c2', false]]);
+});
+
+test('the real fetcher hands AvatarX refusal text to the error (2.25.973 promised it; 2.25.979 made it true)', async () => {
+  const http = await import('node:http');
+  const { capturesOnAvatarX, captureFileFromAvatarX } = await import('../../src/services/avatar/avatarx.js');
+  const server = http.createServer((req, res) => {
+    if (req.url === '/agent/v1/captures') { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end('{"error":"set.json: 1 to 16 marks"}'); return; }
+    res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avx-real-'));
+    const keyFile = path.join(dir, 'key'); fs.writeFileSync(keyFile, 'k\n');
+    const opts = { url: `http://127.0.0.1:${server.address().port}`, keyFile };
+    await assert.rejects(() => capturesOnAvatarX(opts), /400 \(set\.json: 1 to 16 marks\)/);
+    const f = await captureFileFromAvatarX('x', opts);
+    assert.deepEqual([...f.data], [0x89, 0x50, 0x4e, 0x47]); assert.equal(f.type, 'image/png');
+  } finally { server.close(); }
 });
