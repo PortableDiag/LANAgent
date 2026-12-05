@@ -3183,8 +3183,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const first = !Object.keys(etags).length;
     const report = [];
     const fixedClips = [];
-    for (const it of listed) {
+    // An item that could not be fetched keeps the cursor where it was, so the next check lists it again: a 429 on four
+    // set updates moved the cursor past them and they were never fetched (Aquarium, Poker Room, 2026-12-04).
+    const missed = [];
+    let retryAfterMs = 0;
+    // Rooms first: a day's downloads are limited, and a set is what the owner stands in (58 items waited, 2026-12-04).
+    const order = [...listed].sort((a, b) => (/^set-/.test(b?.variant || '') ? 1 : 0) - (/^set-/.test(a?.variant || '') ? 1 : 0));
+    for (const it of order) {
       if (!it?.variant || !it.etag || etags[it.variant] === it.etag) continue;
+      if (retryAfterMs) { missed.push(it.variant); continue; } // the store said wait: ask for nothing more now
       const kind = variantKind(it.variant, it.collection);
       const old = (await this.libraryItems()).find(i => i.variant === it.variant);
       // The first sync takes what is already here as current: no 300-download burst of packs that did not change.
@@ -3192,6 +3199,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       try {
         const r = await this.fetchLibraryItem(it.url, key, etags[it.variant]);
         if (r.status === 304) { etags[it.variant] = it.etag; continue; }
+        if (r.status === 429) {
+          const ra = Number(r.headers?.['retry-after']);
+          retryAfterMs = Math.min(6 * 3600e3, Math.max(60e3, Number.isFinite(ra) && ra > 0 ? ra * 1000 : 15 * 60e3));
+          let why = ''; try { const b = JSON.parse(Buffer.from(r.data || []).toString()); why = b.error || b.message || ''; } catch { /* no body */ }
+          if (why) this.logger.warn(`botsandborgs: the store's library limit: ${String(why).slice(0, 200)}`);
+          missed.push(it.variant);
+          continue;
+        }
         if (r.status !== 200) throw new Error(`the store answered ${r.status}`);
         const buffer = Buffer.from(r.data);
         if (it.sha256 && crypto.createHash('sha256').update(buffer).digest('hex') !== it.sha256) throw new Error('the download does not match its sha256');
@@ -3211,11 +3226,19 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         etags[it.variant] = it.etag;
         this.logger.info(`botsandborgs: library ${old ? 'updated' : 'added'} ${it.variant}: ${added.length} new, ${removed.length} gone, ${changed.length} changed${notes.length ? ` (${notes.join('; ')})` : ''}`);
       } catch (e) {
+        missed.push(it.variant);
         this.logger.warn(`botsandborgs: library item ${it.variant} not synced: ${e.message}`);
       }
     }
     await PluginSettings.setCached(this.name, 'libraryEtags', { etags });
-    if (d.next_since != null) await PluginSettings.setCached(this.name, 'libraryCursor', { since: d.next_since, at: new Date().toISOString() });
+    if (d.next_since != null && !missed.length) await PluginSettings.setCached(this.name, 'libraryCursor', { since: d.next_since, at: new Date().toISOString() });
+    if (missed.length) {
+      const wait = retryAfterMs || 15 * 60e3;
+      this.logger.warn(`botsandborgs: library: ${missed.length} not fetched (${missed.slice(0, 6).join(', ')}${missed.length > 6 ? ', …' : ''})${retryAfterMs ? ', the store asked to wait' : ''}; trying again in ${Math.round(wait / 60e3)} min`);
+      clearTimeout(this._libraryRetry);
+      this._libraryRetry = setTimeout(() => this.syncLibrary().catch(e => this.logger.warn(`botsandborgs: library retry failed: ${e.message}`)), wait);
+      this._libraryRetry.unref?.();
+    }
     if (fixedClips.length) await this.afterClipFixes(fixedClips);
     if (report.some(x => /^set-/.test(x.variant || ''))) await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
     this.logger.info(`botsandborgs: library sync: ${listed.length} listed${q ? ' since the last check' : ''}, ${report.length} changed${first ? ' (first sync: what is here was taken as current)' : ''}`);

@@ -2,6 +2,16 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.988] - 2026-12-04
+
+### Fixed
+- Store library updates fetch rooms first: a day's downloads are limited, and the full check found 58 items waiting. The store's own reason for a 429 is logged.
+
+## [2.25.987] - 2026-12-04
+
+### Fixed
+- A store library item that could not be fetched (a 429, an error, a bad sha256) is fetched again: the library cursor no longer moves past it, and a retry is scheduled (the store's Retry-After, else 15 minutes; nothing more is asked for once it says wait). A 429 on four room updates had left ALICE with the old Aquarium, Poker Room and Bookshop for good.
+
 ## [2.25.986] - 2026-12-04
 
 ### Added
