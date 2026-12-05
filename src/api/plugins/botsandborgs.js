@@ -3187,9 +3187,31 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * that are not in the library yet (an All-Access take, a live pass's starter packs) come in too. Models stay with their
    * live pass (the VRM and its fits). Returns [{ variant, added, removed, changed, notes }] for the items that changed.
    */
+  /**
+   * Sets whose spec names an ambience loop that is not on disk: kept before 2.25.991 dropped the sound file, and the
+   * item's etag will not move to bring it. Each set once per run, so a zip that truly lacks it is not fetched forever.
+   */
+  async setsMissingSound() {
+    this._soundRefetched ||= new Set();
+    const out = [];
+    for (const item of await this.libraryItems()) {
+      if (!/^set-/.test(item.variant || '') || this._soundRefetched.has(item.variant)) continue;
+      const dir = path.join(this.libraryDir(), safeName(item.variant));
+      for (const f of (item.files || []).filter(x => x.kind === 'set-spec')) {
+        const spec = await fs.readFile(path.join(dir, f.name), 'utf8').then(JSON.parse).catch(() => null);
+        const want = spec?.ambience?.file && path.basename(String(spec.ambience.file));
+        if (want && !(await fs.stat(path.join(dir, want)).then(() => true).catch(() => false))) { out.push(item.variant); break; }
+      }
+    }
+    return out;
+  }
+
   async syncLibrary({ full = false } = {}) {
     const key = await this.accountKey().catch(() => null);
     if (!key) return [];
+    // A room missing its sound loop is fetched again: the full listing names it, and its etag is forgotten.
+    const noSound = await this.setsMissingSound().catch(() => []);
+    if (noSound.length) full = true;
     const cursor = full ? null : await PluginSettings.getCached(this.name, 'libraryCursor').catch(() => null);
     const q = cursor?.since ? `?since=${encodeURIComponent(cursor.since)}` : '';
     let d;
@@ -3199,6 +3221,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const listed = Array.isArray(d) ? d : d.items || d.library || [];
     const etags = (await PluginSettings.getCached(this.name, 'libraryEtags').catch(() => null))?.etags || {};
     const first = !Object.keys(etags).length;
+    for (const v of noSound) { delete etags[v]; this._soundRefetched.add(v); }
+    if (noSound.length) this.logger.info(`botsandborgs: ${noSound.length} room(s) missing their sound loop, fetched again: ${noSound.join(', ')}`);
     const report = [];
     const fixedClips = [];
     // An item that could not be fetched keeps the cursor where it was, so the next check lists it again: a 429 on four

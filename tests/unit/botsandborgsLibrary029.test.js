@@ -103,3 +103,28 @@ test('rooms are fetched before other changed items', async () => {
   clearTimeout(p._libraryRetry);
   assert.deepEqual(calls.fetch.map(c => c.url), ['u2'], 'the room was asked for first');
 });
+
+// 2026-12-05: store 0.91 rooms carry an ambience loop (set.json ambience.file); 2.25.990 dropped the .ogg as an unknown
+// kind, and the room's etag would never move to bring it.
+test('a room whose spec names a sound loop not on disk is listed in full and fetched again, once per run', async () => {
+  const items = [{ variant: 'set-candy-shop', collection: 'sets', etag: 's1', url: 'u-candy' }, { variant: 'set-plain', collection: 'sets', etag: 'p1', url: 'u-plain' }];
+  const { p, store, calls } = plugin({ listing: (route) => ({ items: route.includes('since') ? [] : items, next_since: 9 }),
+    library: [{ variant: 'set-candy-shop', files: [{ name: 'set.json', kind: 'set-spec' }] }, { variant: 'set-plain', files: [{ name: 'set.json', kind: 'set-spec' }] }] });
+  for (const [v, spec] of [['set-candy-shop', { id: 'candy', file: 'c.glb', ambience: { file: 'candy-shop.ogg', volume: 0.4 } }], ['set-plain', { id: 'plain', file: 'p.glb' }]]) {
+    fs.mkdirSync(path.join(p.libraryRoot, v), { recursive: true });
+    fs.writeFileSync(path.join(p.libraryRoot, v, 'set.json'), JSON.stringify(spec));
+  }
+  store.libraryEtags = { etags: { 'set-candy-shop': 's1', 'set-plain': 'p1' } };
+  store.libraryCursor = { since: 5 };
+  p.fetchLibraryItem = async (url, key, etag) => { calls.fetch.push({ url, etag }); return { status: 304, headers: {}, data: Buffer.alloc(0) }; };
+  await p.syncLibrary();
+  clearTimeout(p._libraryRetry);
+  assert.ok(calls.api.some(r => r === '/api/library'), 'the full listing, not since=');
+  assert.deepEqual(calls.fetch, [{ url: 'u-candy', etag: undefined }], 'only the room missing its sound, without If-None-Match');
+  // Same run, still missing (a zip without it): not again.
+  calls.fetch.length = 0; calls.api.length = 0;
+  await p.syncLibrary();
+  clearTimeout(p._libraryRetry);
+  assert.deepEqual(calls.fetch, []);
+  assert.ok(calls.api.some(r => r.includes('since')));
+});

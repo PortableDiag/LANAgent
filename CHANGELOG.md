@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.991] - 2026-12-05
+
+### Fixed
+- A Bots & Borgs room's ambience loop (set.json `ambience.file`, an .ogg beside the model) was dropped as an unknown file kind, so the room went up to AvatarX without its sound. It is kept now, and goes to AvatarX with the room. Rooms already synced without it are fetched again once.
+
 ## [2.25.990] - 2026-12-04
 
 ### Fixed

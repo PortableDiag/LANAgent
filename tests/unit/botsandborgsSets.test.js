@@ -16,7 +16,7 @@ const SETS = [spec('dance-stage', 'Dance Stage', 'stage.glb'), spec('talking-stu
 
 test('kinds: the product, its specs and its media', () => {
   assert.equal(variantKind('set-sunset-beach-360', 'sets'), 'set'); assert.equal(variantKind('set-dance-stage'), 'set'); assert.equal(variantKind('vrm-racer-blue', '3d-avatars'), 'vrm');
-  for (const [n, k] of [['set.json', 'set-spec'], ['cosy/day.set.json', 'set-spec'], ['cosy.glb', 'set-media'], ['beach-4096.jpg', 'set-media'], ['preview-1.jpg', 'preview'], ['README.txt', 'document'], ['other.json', null]]) assert.equal(fileKind(n, 'set'), k, n);
+  for (const [n, k] of [['set.json', 'set-spec'], ['cosy/day.set.json', 'set-spec'], ['cosy.glb', 'set-media'], ['beach-4096.jpg', 'set-media'], ['preview-1.jpg', 'preview'], ['README.txt', 'document'], ['other.json', null], ['candy-shop.ogg', 'set-media']]) assert.equal(fileKind(n, 'set'), k, n);
   assert.equal(fileKind('thing.glb', 'portrait'), null, 'elsewhere a .glb is still nothing');
   assert.equal(readSetSpec('{'), null); assert.equal(readSetSpec({ format: 'bnb-set/2', kind: 'mesh', file: 'a.glb' }), null); assert.equal(readSetSpec({ format: 'bnb-set/1', kind: 'mesh', file: 'a.jpg' }), null); assert.ok(readSetSpec(SETS[0].spec));
 });
