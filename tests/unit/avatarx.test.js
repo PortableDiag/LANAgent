@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo, roomUsesOnAvatarX, useOnAvatarX, avatarxBusy } from '../../src/services/avatar/avatarx.js';
+import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo, roomUsesOnAvatarX, useOnAvatarX, avatarxBusy, wearOnAvatarX, grabOnAvatarX } from '../../src/services/avatar/avatarx.js';
 
 function rig(state) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avatarx-'));
@@ -122,7 +122,8 @@ test('room things (AvatarX 0.4.48): read from the room showing, label from uses/
   const { opts, calls } = rig(state);
   assert.deepEqual(await roomUsesOnAvatarX(opts), { room: 'Record Shop', things: [
     { mark: 'chair', label: 'sit', verbs: ['sit'], aka: ['chair'], clip: 'sit-chair', haveClip: true },
-    { mark: 'turn', label: 'record player', verbs: ['turntable'], aka: ['record player', 'deck'], clip: 'dj-scratch', haveClip: false }] });
+    { mark: 'turn', label: 'record player', verbs: ['turntable'], aka: ['record player', 'deck'], clip: 'dj-scratch', haveClip: false }],
+    grabbables: [], props: [], worn: [] });
   await useOnAvatarX('chair', opts);
   const post = calls.find(c => /\/agent\/v1\/use$/.test(c.url));
   assert.deepEqual(JSON.parse(post.body), { mark: 'chair' });
@@ -171,4 +172,21 @@ test('clip-info carries a clip posture (standing|seated|floor|perch), nothing el
   assert.deepEqual(avatarxClipInfo({ loop: true }, { posture: 'seated', posture_role: 'talk' }), { dance: false, loop: true, posture: 'seated', posture_role: 'talk' });
   assert.equal(avatarxClipInfo({}, { role: 'in' }).role, undefined);
   assert.equal(avatarxClipInfo({}, { role: 'talk' }).posture_role, undefined);
+});
+
+test('AvatarX 0.4.59: room grabbables, props and worn are read; wear and grab post their bodies', async () => {
+  const state = { background: 'night-train', worn: ['king_crown'], props: [{ name: 'king_crown' }, { name: 'mug' }],
+    sets: [{ id: 'night-train', title: 'Night Train', marks: [{ id: 'main' }],
+      grabbables: [{ node: 'mug', label: 'cup of coffee', about: 'warm', grip: {} }, { node: 'book' }] }] };
+  const { opts, calls } = rig(state);
+  const r = await roomUsesOnAvatarX(opts);
+  assert.deepEqual(r.grabbables, [{ node: 'mug', label: 'cup of coffee', about: 'warm' }, { node: 'book', label: 'book', about: '' }]);
+  assert.deepEqual(r.props, ['king_crown', 'mug']);
+  assert.deepEqual(r.worn, ['king_crown']);
+  await wearOnAvatarX('king_crown', { off: true, ...opts });
+  await wearOnAvatarX('queen_crown', opts);
+  await grabOnAvatarX('mug', opts);
+  const bodies = (re) => calls.filter(c => re.test(c.url)).map(c => JSON.parse(c.body));
+  assert.deepEqual(bodies(/\/agent\/v1\/wear$/), [{ prop: 'king_crown', off: true }, { prop: 'queen_crown' }]);
+  assert.deepEqual(bodies(/\/agent\/v1\/grab$/), [{ thing: 'mug' }]);
 });

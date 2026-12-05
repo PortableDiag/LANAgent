@@ -163,3 +163,60 @@ export function moveRequest(text, { labels = [], recent = null } = {}) {
     || / (?:can|could|will|would) (?:you|i|she|it) .*danc/.test(said) || / (?:wants?|asked|asks|asking|like) (?:me|you|her|it|for) .*danc/.test(said))) return out({ kind: 'dance' });
   return null;
 }
+
+/**
+ * "Put the crown on", "wear the crown", "take the crown off", "take it off", "take everything off" (AvatarX 0.4.59 worn
+ * props, POST /agent/v1/wear). props: the prop names AvatarX holds ("king_crown"); worn: the ones on now. Returns
+ * { prop }, { prop, off: true }, { prop: 'none' } (all off), { missing: word } for a wear of nothing held, or null.
+ */
+export function wearRequest(text, props = [], worn = []) {
+  const said = flatWords(text);
+  const off = /\b(?:take|get|pull) (?:\S+ ){0,3}off\b|\btake off\b|\bremove\b/.test(said);
+  // "put the crown on" ends on "on"; "put the book on the table" is a place, not a wear.
+  const on = (/\b(?:wear|wearing|try on|put on)\b/.test(said) || /\bput (?:\S+ ){1,3}on (?:(?:please|now|again|for me) )*$/.test(said)) && !off;
+  if (!on && !off) return null;
+  const named = (list) => {
+    const all = list.map(p => ({ p, w: flatWords(String(p).replace(/[_-]+/g, ' ')) }));
+    const whole = all.filter(x => said.includes(x.w));
+    if (whole.length) return whole.sort((a, b) => b.w.length - a.w.length)[0].p;
+    // "the crown" names king_crown or queen_crown: one already worn first, else the first held.
+    const part = all.filter(x => x.w.trim().split(' ').some(w => w.length > 2 && said.includes(` ${w} `)));
+    return (part.find(x => worn.includes(x.p)) || part[0])?.p || null;
+  };
+  if (off) {
+    if (/\b(?:everything|all|it all|all of it|them all)\b/.test(said)) return worn.length ? { prop: 'none' } : null;
+    const p = named(worn.length ? worn : props);
+    if (p) return { prop: p, off: true };
+    return / (?:it|that|this) /.test(said) && worn.length === 1 ? { prop: worn[0], off: true } : null;
+  }
+  // "put on some music" / "put a dance on" name no prop: not a wear.
+  const p = named(props);
+  if (p) return { prop: p };
+  const m = said.match(/\b(?:wear|try on|put on) (?:the|your|a|my|this|that) (\w+) /);
+  return m && !['music', 'song', 'dance', 'show', 'movie', 'film', 'video'].includes(m[1]) ? { missing: m[1] } : null;
+}
+
+/**
+ * "Pick up the newspaper", "grab the book", "drink your coffee", "put it down" (AvatarX 0.4.59 grabbables, POST
+ * /agent/v1/grab). things: the room's grabbables [{ node, label, about }]. Returns { thing: node }, { thing: 'none' }, or null.
+ */
+export function grabRequest(text, things = [], { pointed = null } = {}) {
+  if (!things.length) return null;
+  const said = flatWords(text);
+  if (/\b(?:put|set|leave|drop) (?:it|that|this|them|everything|(?:the|your) \w+(?: \w+)?) (?:down|back)\b|\b(?:put|set) (?:down|back) /.test(said)) return { thing: 'none' };
+  if (!/\b(?:pick up|pick (?:it|that|this|them) up|grab|hold|holding|take|read|reading|drink|drinking|sip|sipping|flip through|look at)\b/.test(said)) return null;
+  const words = (t) => flatWords(t).trim().split(' ').filter(w => w.length > 2 && !['the', 'and', 'with', 'from', 'that', 'this', 'your', 'its'].includes(w));
+  const score = (t) => Math.max(...[t.label, t.node].map(l => words(l).filter(w => said.includes(` ${w} `)).length),
+    // "drink your coffee" → the mug labelled "cup of coffee"; "read the paper" → the newspaper.
+    /\b(?:drink|drinking|sip|sipping)\b/.test(said) && /\b(?:coffee|tea|drink|mug|cup)\b/.test(`${t.label} ${t.node}`) ? 1 : 0,
+    / (?:the|your|a|that|this) paper /.test(said) && /newspaper/.test(`${t.label} ${t.node}`) ? 1 : 0);
+  let best = null, top = 0;
+  for (const t of things) { const s = score(t); if (s > top) { top = s; best = t; } }
+  if (best) return { thing: best.node };
+  if (pointed && / (?:it|that|this|them) /.test(said)) {
+    const p = flatWords(pointed.label);
+    const hit = things.find(t => flatWords(t.label) === p || flatWords(t.node) === p || p.includes(flatWords(t.label)));
+    if (hit) return { thing: hit.node };
+  }
+  return null;
+}

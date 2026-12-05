@@ -5,7 +5,7 @@ import path from 'path';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, moveRequest, placeRequest, pointedAt, secondsAsked, spokenLabel, useRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, grabRequest, moveRequest, placeRequest, pointedAt, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed } from '../../services/store/assetLibrary.js';
@@ -3759,6 +3759,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const labels = [...new Set(files.map(f => f.label).filter(Boolean))];
     if (!labels.length) return null;
     const recent = this._move && Date.now() - this._move.at < 5 * 60 * 1000 ? this._move : null;
+    const hands = await this.handsByWords(text, { pointed }).catch(e => { this.logger.warn(`botsandborgs: wear/grab not read: ${e.message}`); return null; });
+    if (hands) return hands;
     const used = await this.useByWords(text, { pointed }).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
     if (used) return used;
     const place = await this.placeByWords(text).catch(e => { this.logger.warn(`botsandborgs: place not read: ${e.message}`); return null; });
@@ -4254,6 +4256,30 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     await useOnAvatarX(thing.mark);
     this.logger.info(`botsandborgs: using ${the(thing.label)} in ${room.room} on AvatarX`);
     return `On ${the(thing.label)} now.`;
+  }
+
+  /**
+   * AvatarX 0.4.59, said where the body is seen: "put the crown on" / "take it off" keep a prop worn (POST /agent/v1/wear);
+   * "pick up the newspaper" / "drink your coffee" / "put it down" take a room thing in the hand (POST /agent/v1/grab).
+   * Returns the words to answer with, or null (then room uses, places and moves are read as before).
+   */
+  async handsByWords(said, { pointed = null } = {}) {
+    const { roomUsesOnAvatarX, wearOnAvatarX, grabOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    const room = await roomUsesOnAvatarX();
+    if (!room) return null;
+    const spoken = (p) => String(p).replace(/[_-]+/g, ' ');
+    const wear = wearRequest(said, room.props || [], room.worn || []);
+    if (wear?.missing) return (room.props || []).length ? `I don't have a ${wear.missing} to wear.` : null;
+    if (wear?.prop === 'none') { await wearOnAvatarX('none'); return 'Took it all off.'; }
+    if (wear?.off) { await wearOnAvatarX(wear.prop, { off: true }); return `Took off the ${spoken(wear.prop)}.`; }
+    if (wear) { await wearOnAvatarX(wear.prop); return `Wearing the ${spoken(wear.prop)}.`; }
+    const grab = grabRequest(said, room.grabbables || [], { pointed });
+    if (!grab) return null;
+    await grabOnAvatarX(grab.thing);
+    if (grab.thing === 'none') return 'Put it back.';
+    const t = room.grabbables.find(g => g.node === grab.thing);
+    this.logger.info(`botsandborgs: holding the ${t?.label || grab.thing} in ${room.room} on AvatarX`);
+    return `Holding the ${String(t?.label || grab.thing).replace(/^(?:the|an?) /i, '')}.`;
   }
 
   /**

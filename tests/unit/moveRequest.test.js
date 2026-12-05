@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { moveRequest, placeRequest, pointedAt, secondsAsked, useRequest } from '../../src/services/avatar/moveRequest.js';
+import { moveRequest, placeRequest, pointedAt, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -256,4 +256,31 @@ test('requiredProps: an idle-role loop inherits its companions\' need', async ()
   assert.deepEqual(need.get('mug-sip-idle.vrma'), ['mug']);
   assert.equal(need.get('seated-talk-loop.vrma'), undefined);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// AvatarX 0.4.59 worn props (4784 #96/#135): a prop put on stays on until it is taken off.
+test('wearRequest: put on, take off, all off; a placement or music is not a wear', () => {
+  const props = ['king_crown', 'queen_crown', 'balloon', 'book', 'mug'];
+  assert.deepEqual(wearRequest('put the crown on', props), { prop: 'king_crown' });
+  assert.deepEqual(wearRequest('put your crown on please', props), { prop: 'king_crown' });
+  assert.deepEqual(wearRequest('wear the queen crown', props), { prop: 'queen_crown' });
+  assert.deepEqual(wearRequest('take the crown off', props, ['queen_crown']), { prop: 'queen_crown', off: true });
+  assert.deepEqual(wearRequest('take it off', props, ['king_crown']), { prop: 'king_crown', off: true });
+  assert.deepEqual(wearRequest('take everything off', props, ['king_crown', 'balloon']), { prop: 'none' });
+  assert.deepEqual(wearRequest('wear the tiara', props), { missing: 'tiara' });
+  for (const s of ['put the book on the table', 'put me on the stage', 'put on some music', 'put a dance on', 'take off your jacket', 'take a seat']) assert.equal(wearRequest(s, props), null, s);
+});
+
+// AvatarX 0.4.59 grabbables (4784 #110/#135): a room thing taken in the hand, and put back.
+test('grabRequest: the room thing named, a drink or the paper, pointing; ordinary requests stay ordinary', () => {
+  const train = [{ node: 'newspaper', label: 'newspaper' }, { node: 'mug', label: 'cup of coffee' }, { node: 'book', label: 'book' }];
+  assert.deepEqual(grabRequest('pick up the newspaper', train), { thing: 'newspaper' });
+  assert.deepEqual(grabRequest('read the paper', train), { thing: 'newspaper' });
+  assert.deepEqual(grabRequest('drink your coffee', train), { thing: 'mug' });
+  assert.deepEqual(grabRequest('pick up the cup', train), { thing: 'mug' });
+  assert.deepEqual(grabRequest('grab the book', train), { thing: 'book' });
+  assert.deepEqual(grabRequest('put it down', train), { thing: 'none' });
+  assert.deepEqual(grabRequest('pick that up', train, { pointed: { label: 'newspaper' } }), { thing: 'newspaper' });
+  for (const s of ['read me the news', 'take a seat', 'tell me about the book club']) assert.equal(grabRequest(s, train), null, s);
+  assert.equal(grabRequest('pick up the newspaper', []), null);
 });

@@ -403,7 +403,28 @@ export async function roomUsesOnAvatarX(opts = {}) {
     if (i === 0 || m.id === 'main' || m.uses?.clip || !(m.use || []).includes('stand')) return;
     things.push({ mark: m.id, label: doc.labels?.[m.id]?.label || String(m.id).replace(/-/g, ' '), verbs: ['stand'], clip: null, haveClip: true });
   });
-  return { room: doc.title || doc.id, things };
+  // 0.4.59: things a hand can take from the room (grabbables), the props AvatarX holds and the ones worn now.
+  const grabbables = (doc.grabbables || []).filter(g => g?.node).map(g => ({ node: g.node, label: g.label || String(g.node).replace(/_/g, ' '), about: g.about || '' }));
+  const props = (state.props || []).map(p => p?.name).filter(Boolean);
+  return { room: doc.title || doc.id, things, grabbables, props, worn: Array.isArray(state.worn) ? state.worn.map(w => w?.name || w).filter(Boolean) : [] };
+}
+
+/** Put a prop on and keep it on (AvatarX 0.4.59), take one off ({ off: true }), or all off (prop 'none'). */
+export async function wearOnAvatarX(prop, { off = false, ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const r = await call('POST', '/agent/v1/wear', JSON.stringify(off ? { prop, off: true } : { prop }));
+  logger.info(`AvatarX: wear ${prop}${off ? ' off' : ''}`);
+  return r;
+}
+
+/** Take a room thing in the hand (AvatarX 0.4.59 grabbables: node or label), or put everything back ('none'). */
+export async function grabOnAvatarX(thing, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const r = await call('POST', '/agent/v1/grab', JSON.stringify({ thing }));
+  logger.info(`AvatarX: grab ${thing}`);
+  return r;
 }
 
 /** Go to a room thing and use it in place (its mark id), or 'none' to stand up. Returns AvatarX's answer, or null. */

@@ -2,6 +2,12 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.974] - 2026-12-04
+
+### Added
+- Props that stay on (AvatarX 0.4.59): "put the crown on", "wear the queen crown", "take it off", "take everything off" keep a prop on the body through every move, room and reply until it is taken off. A prop ALICE doesn't have is said so ("I don't have a tiara to wear"). "Put the book on the table" or "put on some music" is not a wear.
+- Room things in the hand (AvatarX 0.4.59 grabbables): "pick up the newspaper", "read the paper", "drink your coffee", "grab the book", "pick that up" while pointing, and "put it down" take the room's thing in the hand or put it back.
+
 ## [2.25.973] - 2026-12-04
 
 ### Fixed
