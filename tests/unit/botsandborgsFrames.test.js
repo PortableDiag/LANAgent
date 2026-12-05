@@ -1,0 +1,114 @@
+// AvatarX 0.4.72: pictures in a room's frames, owner-only, from an attached photo or a painted one.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import BotsAndBorgsPlugin, { pictureType } from '../../src/api/plugins/botsandborgs.js';
+import { PluginSettings } from '../../src/models/PluginSettings.js';
+
+PluginSettings.getCached = async () => null;
+PluginSettings.setCached = async () => {};
+
+const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(32, 7)]);
+const owner = { userId: 'web-user' };
+
+// A fake AvatarX behind the client's own fetchFn hook: nothing leaves the box.
+let opts;
+function avatarx({ frames = [{ node: 'Painting_Piano', label: 'painting over the piano' }, { node: 'Screen_1', label: 'screen' }], status = 200, why = '', captures = [] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ax-frames-'));
+  fs.writeFileSync(path.join(dir, 'key'), 'k');
+  const calls = [];
+  const fetchFn = async (url, { method, body, headers }) => {
+    calls.push({ method, url: String(url), type: headers?.['Content-Type'], size: body?.length });
+    if (/\/captures$/.test(url)) return { ok: true, status: 200, json: async () => ({ captures }) };
+    const shot = String(url).match(/\/captures\/(.+)$/);
+    if (shot) return { ok: true, status: 200, bytes: async () => Buffer.concat([jpg, Buffer.from(shot[1])]), type: 'image/jpeg' };
+    const data = status !== 200 ? { error: why } : method === 'GET'
+      ? { room: 'dining', title: 'Grand Dining Room', frames, rooms_with_frames: ['dining'] }
+      : { ok: true, room: 'dining', frames: [frames[0]?.node], picture: method === 'POST' ? 'abc.jpg' : null };
+    return { ok: status < 300, status, json: async () => data, text: async () => JSON.stringify(data) };
+  };
+  opts = { url: 'https://avatarx.test', keyFile: path.join(dir, 'key'), fetchFn };
+  return calls;
+}
+
+const plugin = () => Object.assign(new BotsAndBorgsPlugin({ agentModel: {} }), { avatarxOpts: opts });
+
+test('pictureType reads JPEG, PNG and WebP from the bytes, nothing else', () => {
+  assert.equal(pictureType(jpg), 'image/jpeg');
+  assert.equal(pictureType(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(16)])), 'image/png');
+  assert.equal(pictureType(Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(8)])), 'image/webp');
+  assert.equal(pictureType(Buffer.from('GIF89a' + 'x'.repeat(20))), null);
+});
+
+test('the attached photo goes up in the frame he named, as its own image type', async () => {
+  const calls = avatarx();
+  const r = await plugin().frameCommand({ frame: 'painting over the piano', _context: { ...owner, attachedFile: { filename: 'selfie.jpg', mimeType: 'image/jpeg', base64: jpg.toString('base64') } } });
+  assert.equal(r.success, true, r.error);
+  const post = calls.find(c => c.method === 'POST');
+  assert.match(post.url, /\/agent\/v1\/pictures\?frame=painting\+over\+the\+piano$/);
+  assert.equal(post.type, 'image/jpeg');
+  assert.equal(post.size, jpg.length);
+  assert.match(r.result, /Only your own AvatarX page/);
+});
+
+test('only the owner changes his room: a contact, another agent or a meeting guest is refused before AvatarX is asked', async () => {
+  for (const userId of ['person:pat', 'trellis-peer:Orbit', 'openai:avatarx-meet:x', undefined]) {
+    const calls = avatarx();
+    const r = await plugin().frameCommand({ frame: 'all', _context: { userId, attachedFile: { mimeType: 'image/jpeg', base64: jpg.toString('base64') } } });
+    assert.equal(r.success, false, String(userId));
+    assert.equal(calls.length, 0, String(userId));
+  }
+});
+
+test('nothing attached, nothing to paint, no camera photo: asks for the picture; a non-image file is not taken as one', async () => {
+  const calls = avatarx({ captures: [{ id: 'c1', kind: 'clip' }] });
+  let r = await plugin().frameCommand({ _context: owner });
+  assert.match(r.error, /Send me the picture/);
+  r = await plugin().frameCommand({ _context: { ...owner, attachedFile: { filename: 'notes.pdf', mimeType: 'application/pdf', base64: 'JVBERi0=' } } });
+  assert.match(r.error, /Send me the picture/);
+  r = await plugin().frameCommand({ _context: { ...owner, attachedFile: { filename: 'x.jpg', mimeType: 'image/jpeg' } } });
+  assert.match(r.error, /Send me the picture/, 'a file record without its bytes');
+  assert.ok(!calls.some(c => c.method === 'POST'), 'nothing hung');
+});
+
+test('"put my selfie in the painting" with nothing attached: the newest photo from the AvatarX camera', async () => {
+  const calls = avatarx({ captures: [{ id: 'v9', kind: 'clip' }, { id: 'p8', kind: 'photo' }, { id: 'p2', kind: 'photo' }] });
+  const r = await plugin().frameCommand({ frame: 'painting over the piano', _context: owner });
+  assert.equal(r.success, true, r.error);
+  assert.ok(calls.some(c => /\/captures\/p8$/.test(c.url)), 'the newest photo, not the clip');
+  assert.equal(calls.find(c => c.method === 'POST').size, jpg.length + 2);
+});
+
+test('a painted picture when he describes one', async () => {
+  const calls = avatarx();
+  const gen = (await import('../../src/services/media/imageGenerationService.js')).default;
+  const was = { initialized: gen.initialized, generate: gen.generate };
+  gen.initialized = true;
+  let asked;
+  gen.generate = async (p) => { asked = p; return { images: [{ buffer: jpg }] }; };
+  try {
+    const r = await plugin().frameCommand({ prompt: 'a sunset over the sea', frame: 'all', _context: owner });
+    assert.equal(r.success, true, r.error);
+    assert.equal(asked, 'a sunset over the sea');
+    assert.match(calls.find(c => c.method === 'POST').url, /frame=all/);
+  } finally { Object.assign(gen, was); }
+});
+
+test('take down, list, and AvatarX\'s own reason when a frame is unknown', async () => {
+  let calls = avatarx();
+  let r = await plugin().frameCommand({ take_down: true, frame: 'screen', set: 'dining', _context: owner });
+  assert.equal(r.success, true);
+  assert.match(calls[0].url, /\?set=dining&frame=screen$/);
+  assert.equal(calls[0].method, 'DELETE');
+  avatarx();
+  r = await plugin().frameCommand({ list: true });
+  assert.match(r.result, /Grand Dining Room:\n- painting over the piano\n- screen/);
+  avatarx({ frames: [] });
+  r = await plugin().frameCommand({ list: true });
+  assert.match(r.result, /no frames for pictures/);
+  avatarx({ status: 400, why: 'no frame called "mirror" (frames: painting over the piano, screen)' });
+  r = await plugin().frameCommand({ frame: 'mirror', _context: { ...owner, attachedFile: { mimeType: 'image/jpeg', base64: jpg.toString('base64') } } });
+  assert.match(r.error, /AvatarX said: no frame called "mirror"/);
+});

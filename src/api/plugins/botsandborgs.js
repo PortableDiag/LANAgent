@@ -54,6 +54,22 @@ const DEFAULTS = {
   autoRenewLive: true
 };
 const LIVE_RENEW_AHEAD_MS = 3 * 24 * 3600 * 1000;
+/** JPEG, PNG or WebP from the bytes (what AvatarX takes), else null. */
+export function pictureType(b) {
+  if (!b || b.length < 12) return null;
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+/** AvatarX's own reason for a refused frame (no such frame, no frames in this room, too big), said plainly. */
+function frameError(e) {
+  const why = String(e?.message || '').match(/\((.*)\)\s*$/)?.[1];
+  if (e?.status === 404) return `No such room on AvatarX${why ? `: ${why}` : ''}.`;
+  return why ? `AvatarX said: ${why}` : `The picture could not go up (${e?.message || 'unknown error'}).`;
+}
+
 /** The standard file of a live model even while the owner's setting is detailed (store 0.93, ?anatomy=standard). */
 export function standardUrl(url) {
   const u = new URL(url);
@@ -392,6 +408,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         examples: ['switch your avatar to detailed', 'switch to the detailed version', 'turn on detailed anatomy for Racer Blue', 'which of your avatars have detailed anatomy', 'turn the detailed body off', 'set your avatar back to standard anatomy']
       },
       {
+        command: 'frame',
+        description: 'Pictures in the frames of the room on the owner\'s AvatarX page (AvatarX 0.4.72): a photo the owner sends, or a picture painted from a description, goes up in a painting or screen of the room. Only the owner\'s own page shows it; videos and photos made for others keep the room\'s own paintings. Only the owner can change them.',
+        usage: 'frame({ frame: "painting over the piano" })  // with the photo attached; prompt: "<what to paint>" paints one instead; frame: "all" fills every frame; take_down: true puts the room\'s own painting back; list: true names the frames; set: "<room>" (default: the room showing)',
+        examples: ['put my selfie in the painting over the piano', 'hang this photo in the frame', 'put this picture on the wall in the dining room', 'paint a sunset over the sea and hang it in the big frame', 'which frames are in this room', 'take the picture down', 'put the original painting back']
+      },
+      {
         command: 'live',
         description: 'Live avatar passes from Bots & Borgs: models the store hosts and keeps at their newest version. Lists each pass (model, state, expiry) and checks the store for a newer version now; a new version replaces the installed model, and the worn one everywhere it shows. Buy one with buy({ variant: "<model>-live30" }) (30, 90 or 365 days)',
         usage: 'live({ check: true })  // renew: true (the worn model) or a model slug renews its pass now; fit: true = how the store\'s props fit my body and why one is left off; versions: true lists the kept model versions; pin: "previous" or a version holds the model there; unpin: true follows the newest again',
@@ -470,6 +492,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         case 'use': return await this.useOwned(data);
         case 'findclip': return await this.findClipCommand(data);
         case 'anatomy': return await this.anatomyCommand(data);
+        case 'frame': return await this.frameCommand(data);
         case 'live': return await this.liveCommand(data);
         case 'plan': return await this.planCommand(data);
         case 'orders': return await this.orders();
@@ -941,6 +964,71 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * The anatomy setting, in words: which avatars are detailed, the account-page link to turn one on (the owner does
    * that in a browser; no key can), and turning one back to standard (any account credential can).
    */
+  /**
+   * AvatarX 0.4.72 picture frames. The picture: the file attached to this message (a photo from Telegram, TextX, the
+   * dashboard), else one painted from `prompt`. GIF, HEIC and the rest are converted to JPEG; AvatarX takes JPEG, PNG, WebP.
+   */
+  async frameCommand({ frame = '', set = null, take_down, list, prompt, _context = {} } = {}) {
+    const ax = await import('../../services/avatar/avatarx.js');
+    const room = set ? String(set) : null;
+    const words = (r) => (r.frames || []).map(f => f.label || f.node).filter(Boolean);
+    if (list === true || list === 'true') {
+      const r = await ax.framesOnAvatarX({ set: room, ...this.avatarxOpts });
+      if (r === 'not connected') return { success: false, error: 'AvatarX is not set up here.' };
+      if (!r.frames?.length) {
+        const others = (r.rooms_with_frames || []).length ? ` Rooms with frames: ${r.rooms_with_frames.join(', ')}.` : '';
+        return { success: true, result: `${r.title || r.room} has no frames for pictures.${others}` };
+      }
+      const lines = r.frames.map(f => `- ${f.label || f.node}${f.picture ? ' (your picture)' : ''}`);
+      return { success: true, result: `Frames in ${r.title || r.room}:\n${lines.join('\n')}` };
+    }
+    // His own room, on his own page: only he changes it (never a contact, another agent or a meeting guest).
+    if (!ownerChannel(_context)) return { success: false, error: 'Only my owner can change the pictures in the room.' };
+    const said = String(frame || '').trim();
+    if (take_down === true || take_down === 'true') {
+      try {
+        const r = await ax.takePictureDownOnAvatarX(said, { set: room, ...this.avatarxOpts });
+        if (r === 'not connected') return { success: false, error: 'AvatarX is not set up here.' };
+        return { success: true, result: `Taken down: the room's own ${r.frames?.length > 1 ? 'paintings are' : 'painting is'} back.` };
+      } catch (e) { return { success: false, error: frameError(e) }; }
+    }
+    let picture = null;
+    const f = _context.attachedFile;
+    if (f?.base64 && (/^image\//i.test(f.mimeType || '') || /\.(jpe?g|png|webp|gif|heic|bmp|tiff?)$/i.test(f.filename || ''))) {
+      picture = Buffer.from(f.base64, 'base64');
+    } else if (prompt) {
+      const gen = (await import('../../services/media/imageGenerationService.js')).default;
+      if (!gen.initialized) {
+        if (!this.agent?.providerManager) return { success: false, error: 'I cannot paint pictures here.' };
+        await gen.initialize(this.agent.providerManager);
+      }
+      const out = await gen.generate(String(prompt), { size: '1024x1024' }).catch(e => ({ error: e.message }));
+      picture = out?.images?.[0]?.buffer || null;
+      if (!picture) return { success: false, error: `The picture could not be painted${out?.error ? ` (${out.error})` : ''}.` };
+    } else {
+      // "Put my selfie in the painting": the newest photo from the AvatarX camera (the list is newest first).
+      const shots = await ax.capturesOnAvatarX(this.avatarxOpts).catch(() => null);
+      const photo = (shots || []).find(c => c.kind === 'photo');
+      const file = photo ? await ax.captureFileFromAvatarX(photo.id, this.avatarxOpts).catch(() => null) : null;
+      if (!file?.data?.length) return { success: false, error: 'Send me the picture with your message, take one with the AvatarX camera, or tell me what to paint.' };
+      picture = Buffer.from(file.data);
+    }
+    let type = pictureType(picture);
+    if (!type) {
+      try {
+        const sharp = (await import('sharp')).default;
+        picture = await sharp(picture).rotate().jpeg({ quality: 90 }).toBuffer();
+        type = 'image/jpeg';
+      } catch { return { success: false, error: 'That file is not a picture I can hang.' }; }
+    }
+    try {
+      const r = await ax.putPictureOnAvatarX(said, picture, type, { set: room, ...this.avatarxOpts });
+      if (r === 'not connected') return { success: false, error: 'AvatarX is not set up here.' };
+      const n = r.frames?.length || 1;
+      return { success: true, result: `Hung in ${n > 1 ? `${n} frames` : 'the frame'} of ${r.room}. Only your own AvatarX page shows it; videos and photos for others keep the room's painting.` };
+    } catch (e) { return { success: false, error: frameError(e) }; }
+  }
+
   async anatomyCommand({ standard, detailed, model, _context = {} } = {}) {
     const key = await this.accountKey().catch(() => null);
     if (!key) return { success: false, error: 'I have no Bots & Borgs account yet.' };

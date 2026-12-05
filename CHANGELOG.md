@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.996] - 2026-12-05
+
+### Added
+- AvatarX 0.4.72 picture frames. "Put my selfie in the painting over the piano": the photo attached to the message, a picture painted from a description, or else the newest photo from the AvatarX camera goes up in the named frame (a label, a node, or "all") of the room showing or a named one. Other image formats are converted to JPEG. "Take the picture down" puts the room's own painting back, and "which frames are in this room" lists them. Only the owner can change the frames; a contact, another agent or a meeting guest is refused before AvatarX is asked. The picture shows on the owner's own page only; videos and photos for others keep the room's paintings.
+
 ## [2.25.995] - 2026-12-05
 
 ### Changed

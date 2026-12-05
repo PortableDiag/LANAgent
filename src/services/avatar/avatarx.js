@@ -372,6 +372,41 @@ export async function pushModelToAvatarX(modelId, {
 }
 
 /**
+ * AvatarX 0.4.72: pictures in a room's frames, on the owner's own page only (renders keep the room's paintings).
+ * GET /agent/v1/pictures?set= -> { room, title, frames: [{ node, label, aspect, picture }], rooms_with_frames }.
+ * The room is the one showing unless named. 'not connected' without AvatarX.
+ */
+export async function framesOnAvatarX({ set = null, ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  return call('GET', `/agent/v1/pictures${set ? `?set=${encodeURIComponent(set)}` : ''}`);
+}
+
+/**
+ * Put a picture (JPEG, PNG or WebP bytes, at most 15 MB) in a frame: `frame` is a node, a label or the owner's words
+ * ("painting over the piano"), "all", or empty for the room's first. Returns { room, frames, picture }. A 400 carries
+ * AvatarX's reason (no such frame, no frames in this room).
+ */
+export async function putPictureOnAvatarX(frame, bytes, type, { set = null, ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const q = new URLSearchParams();
+  if (set) q.set('set', set);
+  if (frame) q.set('frame', frame);
+  return call('POST', `/agent/v1/pictures${q.size ? `?${q}` : ''}`, bytes, type);
+}
+
+/** Take the picture out of a frame (or "all"): the room's own painting shows again. */
+export async function takePictureDownOnAvatarX(frame, { set = null, ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const q = new URLSearchParams();
+  if (set) q.set('set', set);
+  if (frame) q.set('frame', frame);
+  return call('DELETE', `/agent/v1/pictures${q.size ? `?${q}` : ''}`);
+}
+
+/**
  * AvatarX 0.4.71: a body's private adult detail file (POST/DELETE /agent/v1/avatars/{id}/detail). AvatarX serves it only
  * to the owner's own signed-in page while adult_view is on; never to a video, the stage, a meeting or any camera.
  * The standard model (gallery id) goes up first if AvatarX lacks it (not shown); the detail is sent only when its
