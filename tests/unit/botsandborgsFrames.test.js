@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import BotsAndBorgsPlugin, { pictureType, roomForFrame } from '../../src/api/plugins/botsandborgs.js';
+import BotsAndBorgsPlugin, { pictureType, roomForFrame, roomNamed } from '../../src/api/plugins/botsandborgs.js';
 import { PluginSettings } from '../../src/models/PluginSettings.js';
 
 PluginSettings.getCached = async () => null;
@@ -26,6 +26,7 @@ function avatarx({ frames = [{ node: 'Painting_Piano', label: 'painting over the
   const calls = [];
   const fetchFn = async (url, { method, body, headers }) => {
     calls.push({ method, url: String(url), type: headers?.['Content-Type'], size: body?.length });
+    if (/\/video$/.test(url)) return selfieAnswer(JSON.parse(body));
     if (/\/state$/.test(url)) return { ok: true, status: 200, json: async () => ({ background, sets: SETS }) };
     if (/\/captures$/.test(url)) return { ok: true, status: 200, json: async () => ({ captures }) };
     const shot = String(url).match(/\/captures\/(.+)$/);
@@ -39,6 +40,7 @@ function avatarx({ frames = [{ node: 'Painting_Piano', label: 'painting over the
   return calls;
 }
 
+let selfieAnswer = () => ({ ok: true, status: 200, bytes: async () => Buffer.from('PNGDATA'), type: 'image/png' });
 const plugin = () => Object.assign(new BotsAndBorgsPlugin({ agentModel: {} }), { avatarxOpts: opts });
 
 test('pictureType reads JPEG, PNG and WebP from the bytes, nothing else', () => {
@@ -151,4 +153,47 @@ test('in nebula, "put my selfie in the painting over the piano" goes to the Gran
   const r = await plugin().frameCommand({ frame: 'painting over the piano', _context: owner });
   assert.equal(r.success, true, r.error);
   assert.match(calls.find(c => c.method === 'POST').url, /\?set=grand-dining&frame=painting\+over\+the\+piano$/);
+});
+
+// AvatarX 0.4.74: a selfie at any time (a server-side still), sent to the owner's own Telegram.
+import { captureRequest } from '../../src/services/avatar/moveRequest.js';
+
+function withTelegram(p) {
+  const sent = [];
+  p.agent.interfaces = new Map([['telegram', { authorizedUserId: 42, bot: { telegram: { sendPhoto: async (to, src, o) => { sent.push({ to, size: src.source.length, caption: o.caption }); } } } }]]);
+  return sent;
+}
+
+test('a selfie: the personal body, portrait by default, in the room he named, sent to his Telegram', async () => {
+  const calls = avatarx();
+  let asked;
+  selfieAnswer = (b) => { asked = b; return { ok: true, status: 200, bytes: async () => Buffer.from('PNGDATA'), type: 'image/png' }; };
+  const p = plugin();
+  const sent = withTelegram(p);
+  const r = await p.captureByWords(captureRequest('take a selfie in the dining room'));
+  assert.equal(r, 'Sent you a selfie in the Grand Dining Room on Telegram.');
+  assert.deepEqual(asked, { name: 'nod', still: true, framing: 'portrait', role: 'personal', background: 'grand-dining' });
+  assert.deepEqual(sent, [{ to: 42, size: 7, caption: 'Me in the Grand Dining Room' }]);
+  assert.ok(calls.some(c => /\/video$/.test(c.url)));
+});
+
+test('a selfie: unknown room, a render already running, and a meeting guest asking', async () => {
+  avatarx();
+  const p = plugin();
+  const sent = withTelegram(p);
+  assert.match(await p.captureByWords(captureRequest('send me a selfie in the kitchen')), /don't have a room called "kitchen"/);
+  selfieAnswer = () => ({ ok: false, status: 409, text: async () => '{"error":"already making a video"}' });
+  assert.match(await p.captureByWords(captureRequest('send me a selfie')), /middle of making a video/);
+  assert.equal(await p.captureByWords(captureRequest('send me a selfie'), { inMeeting: true }), null);
+  assert.equal(sent.length, 0);
+});
+
+test('selfie words: his own selfie or one the camera took are not the agent\'s selfie', () => {
+  assert.equal(captureRequest('send me a selfie').action, 'selfie');
+  assert.equal(captureRequest('a full body photo of you in the arcade').framing, 'full');
+  assert.equal(captureRequest('a full body photo of you in the arcade').room, 'arcade');
+  assert.equal(captureRequest('put my selfie in the painting over the piano'), null);
+  assert.equal(captureRequest('send me the selfie you took').action, 'send');
+  assert.equal(captureRequest('send me a video of you dancing'), null);
+  assert.equal(roomNamed('dining', [{ id: 'grand-dining', title: 'Grand Dining Room' }]).id, 'grand-dining');
 });

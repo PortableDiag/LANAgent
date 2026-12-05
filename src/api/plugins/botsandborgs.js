@@ -102,15 +102,22 @@ export function pictureType(b) {
  * "grand-dining"). Without one: the room showing, unless it has no such frame (or no frames, e.g. a built-in
  * background like nebula) and exactly one room has the frame he named. → { set } (null = the room showing) or { error }.
  */
+/** An AvatarX room from the owner's words ("the dining room", "Grand Dining Room", "grand-dining"), or null. */
+export function roomNamed(room, sets = []) {
+  const w = (x) => String(x || '').toLowerCase().replace(/[-_]+/g, ' ').replace(/^the /, '').replace(/\s+room$/, '').replace(/\s+/g, ' ').trim();
+  const r = w(room);
+  if (!r) return null;
+  return sets.find(x => w(x.id) === r || w(x.title) === r)
+    || sets.find(x => w(x.title).includes(r) || w(x.id).includes(r) || (r.length > 3 && r.includes(w(x.title)))) || null;
+}
+
 export function roomForFrame({ room = null, frame = '' } = {}, sets = [], background = null) {
   const w = (x) => String(x || '').toLowerCase().replace(/[-_]+/g, ' ').replace(/^the /, '').replace(/\s+room$/, '').replace(/\s+/g, ' ').trim();
   const framesOf = (x) => [...(x.pictures || []), ...(x.screens || [])].filter(f => f?.node);
   const withFrames = sets.filter(x => framesOf(x).length);
   const named = withFrames.map(x => x.title || x.id).join(', ');
   if (room) {
-    const r = w(room);
-    const hit = sets.find(x => w(x.id) === r || w(x.title) === r)
-      || sets.find(x => w(x.title).includes(r) || w(x.id).includes(r) || (r.length > 3 && r.includes(w(x.title))));
+    const hit = roomNamed(room, sets);
     if (!hit) return { error: `I can't find a room called "${room}". Rooms with frames: ${named || 'none'}.` };
     if (!framesOf(hit).length) return { error: `${hit.title || hit.id} has no frames for pictures. Rooms with frames: ${named || 'none'}.` };
     return { set: hit.id };
@@ -4958,6 +4965,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   async captureByWords(ask, { inMeeting = false } = {}) {
     const av = await import('../../services/avatar/avatarx.js');
     const what = (k, n = 1) => `${k === 'clip' ? 'video' : k === 'photo' ? 'photo' : 'capture'}${n === 1 ? '' : 's'}`;
+    // A guest's words in a meeting never send the owner a picture.
+    if (ask.action === 'selfie') return inMeeting ? null : this.selfie(ask, av);
     if (ask.action === 'take') {
       const r = await av.takeCaptureOnAvatarX(ask.kind, { seconds: ask.seconds });
       if (r === null) return null;
@@ -5009,6 +5018,36 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     this.logger.info(`botsandborgs: sent ${sent} AvatarX capture(s) to the owner on Telegram`);
     if (!sent) return `I couldn't fetch the ${what(ask.kind)} from AvatarX.`;
     return `Sent ${sent === 1 ? `the newest ${what(picked[0].kind)}` : `${sent} ${what(ask.kind, 2)}`} to your Telegram.${ask.count === 'all' && list.length > 10 ? ' (The 10 newest; ask for more if you want them.)' : ''}`;
+  }
+
+  /**
+   * A selfie (AvatarX 0.4.74 still): the body in a room, rendered by AvatarX with no page open, sent to the owner's own
+   * Telegram. The personal body: only the owner sees it there. The room: the one named (the owner's words, matched to
+   * AvatarX's rooms), else the one showing.
+   */
+  async selfie(ask, av) {
+    const tg = this.agent?.interfaces?.get?.('telegram');
+    if (!tg?.bot?.telegram || !tg.authorizedUserId) return "Telegram isn't connected, so I can't send you a selfie.";
+    let room = null;
+    if (ask.room) {
+      const rooms = await av.roomsOnAvatarX(this.avatarxOpts).catch(() => null);
+      if (rooms === 'not connected') return null;
+      room = roomNamed(ask.room, rooms?.sets || []);
+      if (!room) return `I don't have a room called "${ask.room}" on AvatarX.`;
+    }
+    let shot;
+    try { shot = await av.selfieOnAvatarX({ room: room?.id || null, framing: ask.framing || 'portrait', role: 'personal', ...this.avatarxOpts }); }
+    catch (e) {
+      if (e.status === 409) return "I'm in the middle of making a video. Ask again in a minute.";
+      this.logger.warn(`botsandborgs: selfie not made: ${e.message}`);
+      return "I couldn't take a selfie just now.";
+    }
+    if (shot === 'not connected') return null;
+    if (!shot?.data?.length) return "I couldn't take a selfie just now.";
+    const where = room ? ` in the ${room.title || room.id}` : '';
+    await tg.bot.telegram.sendPhoto(tg.authorizedUserId, { source: Buffer.from(shot.data), filename: 'selfie.png' }, { caption: `Me${where}` });
+    this.logger.info(`botsandborgs: sent a selfie${where} (${ask.framing || 'portrait'}) to the owner on Telegram`);
+    return `Sent you a selfie${where} on Telegram.`;
   }
 
   /**

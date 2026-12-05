@@ -698,6 +698,18 @@ export async function deleteCaptureOnAvatarX(id, opts = {}) {
 }
 
 /** Take a photo or a clip (1-30 s) from the view the page shows. 409 when no page is open: returns 'no page'. */
+/**
+ * A selfie of the agent (AvatarX 0.4.74): one square PNG of the role's body in a room, rendered on the server (no page
+ * needed). POST /agent/v1/video { name: a move, still: true, framing, background, role } → { data: Buffer, type } or
+ * 'not connected'. 409 while another render runs.
+ */
+export async function selfieOnAvatarX({ room = null, framing = 'portrait', role = 'personal', move = 'nod', ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const body = { name: move, still: true, framing, role, ...(room ? { background: room } : {}) };
+  return call('POST', '/agent/v1/video', JSON.stringify(body), 'application/json', { raw: true });
+}
+
 export async function takeCaptureOnAvatarX(kind = 'photo', { seconds = null, ...opts } = {}) {
   const call = await connect(opts);
   if (!call) return null;

@@ -264,6 +264,15 @@ export function captureRequest(text) {
     return { action: 'drawing', kind: 'photo', count: 1, write: /\b(?:writ|wrote|read|handwriting)/.test(t) };
   }
   const said = flatWords(text);
+  // A selfie of the agent (AvatarX 0.4.74 still render, no page needed): "send me a selfie", "take a selfie in the
+  // dining room", "a picture of yourself". Not the owner's ("my selfie", "put ... in the frame") and not one taken
+  // with the camera ("the selfie you took").
+  const self = said.match(/ (?:selfie|(?:picture|photo|pic|photograph|snapshot|portrait|headshot) of (?:you|yourself)) /);
+  if (self && !/ (?:my|our|his|her) selfie | (?:put|hang|frame) | (?:you|i|we) (?:just )?took | video | clip /.test(said)) {
+    const framing = / full (?:body|length) | head to toe | whole body /.test(said) ? 'full' : / waist up | half body /.test(said) ? 'waist' : / (?:headshot|close up|face) /.test(said) ? 'head' : 'portrait';
+    const room = String(text || '').match(/\b(?:in|at|from) (?:the |your |my )?([a-z][a-z0-9' -]{2,40}?)(?:\s+(?:room|set))?\s*[.!?]?$/i)?.[1] || null;
+    return { action: 'selfie', kind: 'photo', count: 1, framing, room: room && !/^(?:it|there|here|now|vr|telegram|chat)$/i.test(room) ? room.trim() : null };
+  }
   const NOUN = '(?:pictures?|photos?|photographs?|pics?|snapshots?|shots?|selfies?|videos?|clips?|recordings?|captures?|movies?)';
   const kindOf = (s) => (/(?:video|clip|recording|movie|film)/.test(s) ? 'clip' : /(?:capture)/.test(s) ? null : 'photo');
   const WORD_N = { one: 1, two: 2, three: 3, four: 4, five: 5, both: 2, couple: 2 };

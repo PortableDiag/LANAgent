@@ -328,5 +328,7 @@ test('captureRequest: take, send, delete, list; a new video of the agent is not 
     ['what videos do we have', { action: 'list', kind: 'clip', count: 'all' }]
   ];
   for (const [s, want] of cases) assert.deepEqual(captureRequest(s), want, s);
-  for (const s of ['send me a video of you dancing', 'send me a picture of you', 'take a seat', 'what is a photograph', 'I took a photo yesterday']) assert.equal(captureRequest(s), null, s);
+  for (const s of ['send me a video of you dancing', 'take a seat', 'what is a photograph', 'I took a photo yesterday']) assert.equal(captureRequest(s), null, s);
+  // A new picture of the agent is a selfie (AvatarX 0.4.74 still), not a camera capture.
+  assert.equal(captureRequest('send me a picture of you').action, 'selfie');
 });

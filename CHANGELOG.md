@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1003] - 2026-12-05
+
+### Added
+- Selfies with AvatarX 0.4.74. "Send me a selfie", "take a selfie in the dining room", "a full body photo of you in the arcade": AvatarX renders a still of the personal body in the room named (or the one showing), with no page open, and it goes to the owner's own Telegram. Portrait framing by default; full body, waist up and headshot when asked. "My selfie" (the owner's own), "the selfie you took" (a camera capture) and videos keep their old meaning, and a meeting guest's words never send one.
+
 ## [2.25.1002] - 2026-12-05
 
 ### Fixed
