@@ -2,6 +2,16 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.990] - 2026-12-04
+
+### Fixed
+- A prop build the store retired from a pack is removed from the served props folder on the next sync; it was no longer used but its file stayed. Only files the pack no longer holds at all go (keep_on builds read from the same folder stay), and a pack that lists no props never empties its folder.
+
+## [2.25.989] - 2026-12-04
+
+### Changed
+- Every owned Bots & Borgs avatar stays on its live version, not only the ones a role uses: a pass no role uses is renewed when due while All-Access covers it, and that purchase refuses any price above $0. Role passes renew as before, under the budget rules.
+
 ## [2.25.988] - 2026-12-04
 
 ### Fixed

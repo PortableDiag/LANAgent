@@ -234,3 +234,28 @@ test('the live clip library: first listing is remembered, an ETag change fetches
   assert.equal(updated, 1);
   assert.equal(await p.syncLiveClips([{ slug: 'x', key: encrypt('k'), state: 'expired' }]), null);
 });
+
+// 2119 #744: the owner wants every agent on the live versions. A pass no role uses is renewed only while All-Access
+// covers it, and the purchase itself refuses any price.
+test('a pass no role uses is renewed free-only under All-Access, never without it; role passes as before', async () => {
+  const { p, store } = plugin();
+  const soon = new Date(Date.now() + 24 * 3600e3).toISOString();
+  store.live = { passes: [{ slug: 'vrm-aa-core', key: encrypt('bnbl_x'), expires: soon }, { slug: 'vrm-racer-blue', key: encrypt('bnbl_y'), expires: soon }] };
+  p.syncLive = async () => [];
+  p.planTick = async () => {};
+  p.settings = async () => ({ autoRenewLive: true });
+  p.rolePasses = async (all) => all.filter(x => x.slug === 'vrm-racer-blue');
+  p.accountKey = async () => 'bnba_k';
+  const bought = [];
+  p.buy = async (d) => { bought.push(d); return { success: true, result: 'ok' }; };
+  p.refreshLivePasses = async () => store.live.passes;
+  let plan = { status: 'active' };
+  p.plan = async () => plan;
+  await p.liveTick();
+  assert.deepEqual(bought.map(b => [b.variant, !!b.autoTake]), [['vrm-racer-blue-live30', false], ['vrm-aa-core-live30', true]]);
+  // Without a plan the role pass still renews (budget rules), the other one does not.
+  bought.length = 0; plan = null;
+  for (const x of store.live.passes) delete x.renewTriedAt;
+  await p.liveTick();
+  assert.deepEqual(bought.map(b => b.variant), ['vrm-racer-blue-live30']);
+});

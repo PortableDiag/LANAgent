@@ -252,6 +252,11 @@ export async function videoContactSheet(bytes, { tmp = os.tmpdir() } = {}) {
   }
 }
 
+/** An All-Access plan that is on now (its own or a seat): what it covers costs $0. */
+export function coveredByPlan(plan) {
+  return !!plan && ['active', 'trialing', 'past_due_grace'].includes(String(plan.status || '').toLowerCase());
+}
+
 /** Of the clips filed under a gesture, those whose own name or tags say it (a Wave, not the Handshake filed as a wave), else all. */
 export function byGestureWord(list, gesture) {
   const g = String(gesture || '').toLowerCase();
@@ -779,10 +784,22 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     await this.syncLive();
     if (!(await this.settings()).autoRenewLive) return;
     // Every model a role uses keeps its pass (role-based avatars), not only the worn one. Budget rules apply to each.
-    for (const pass of await this.rolePasses(await this.livePasses())) {
+    const all = await this.livePasses();
+    const roles = await this.rolePasses(all);
+    for (const pass of roles) {
       if (!this.renewDue(pass)) continue;
       const r = await this.renewLive(pass.slug).catch(e => ({ success: false, error: e.message }));
       this.logger[r.success ? 'info' : 'warn'](`botsandborgs: live pass for ${pass.slug} ${r.success ? 'renewed' : `not renewed: ${r.error}`}`);
+    }
+    // Every other owned model stays live too (the owner wants every agent on the live versions, 2119 #744), but only
+    // while All-Access covers the renewal at $0: never paid for a body no role uses.
+    const others = all.filter(p => !roles.some(r => r.slug === p.slug) && this.renewDue(p));
+    if (!others.length) return;
+    const plan = await this.plan(await this.accountKey()).catch(() => null);
+    if (!coveredByPlan(plan)) return;
+    for (const pass of others) {
+      const r = await this.renewLive(pass.slug, { freeOnly: true }).catch(e => ({ success: false, error: e.message }));
+      this.logger[r.success ? 'info' : 'warn'](`botsandborgs: live pass for ${pass.slug} (no role; All-Access) ${r.success ? 'renewed' : `not renewed: ${r.error}`}`);
     }
   }
 
@@ -797,7 +814,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * Buy the same length of pass again for a model (the store extends the same key), under the usual purchase rules.
    * Returns the purchase's answer, with `expires` before and after.
    */
-  async renewLive(slug) {
+  async renewLive(slug, { freeOnly = false } = {}) {
     const passes = await this.livePasses();
     const pass = passes.find(p => p.slug === slug);
     if (!pass) return { success: false, error: `I have no live pass for ${slug}.` };
@@ -805,7 +822,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     await this.saveLivePasses(passes);
     const days = livePass(pass.variant)?.days || 30;
     const before = pass.expires;
-    const r = await this.buy({ variant: `${slug}-live${days}`, use: 'install', _context: { originalInput: `renew the ${days}-day live pass for ${slug}` } });
+    // freeOnly: the purchase itself refuses any price above $0 (autoTake), whatever the plan check thought.
+    const r = await this.buy({ variant: `${slug}-live${days}`, use: 'install', ...(freeOnly ? { autoTake: true } : {}), _context: { originalInput: `renew the ${days}-day live pass for ${slug}` } });
     if (!r.success) return r;
     const after = (await this.refreshLivePasses()).find(p => p.slug === slug)?.expires;
     return { ...r, expiresBefore: before, expires: after, result: `${r.result} The pass now runs until ${String(after || '?').slice(0, 10)} (was ${String(before || '?').slice(0, 10)}).` };

@@ -249,3 +249,21 @@ test("a prop's own movement plays at its times, again on each loop, and `at` rea
     x: { standard: { bone: 'rightHand', position: [0, 0, 0], rotation: [0, 0, 0], prop_anim: { name: 'unroll', at: ['a'] } } } } }] });
   assert.deepEqual(at.get('party-horn-toot')[0].prop_anim, { name: 'unroll', at: [1, 2] }); assert.deepEqual(at.get('x')[0].prop_anim, { name: 'unroll' });
 });
+
+test('a build the pack no longer holds leaves the props folder; one still in the pack stays even unused by a clip', async () => {
+  const { lib, vrm, items } = await library({ withProps: true });
+  await writeStoreAnimations(items, lib, vrm);
+  const dest = path.join(vrm, 'props', 'vrm-props-pack-1');
+  fs.writeFileSync(path.join(dest, 'old_crown.glb'), Buffer.from('glTFold'));
+  // chair.glb is in the pack; say no clip uses it: still kept (keep_on builds are read from this folder).
+  const warned = [];
+  await writeStoreAnimations(items, lib, vrm, { warn: (m) => warned.push(m) });
+  assert.equal(fs.existsSync(path.join(dest, 'old_crown.glb')), false);
+  assert.equal(fs.existsSync(path.join(dest, 'phone.glb')), true);
+  assert.ok(warned.some(m => /retired build old_crown\.glb removed/.test(m)));
+  // A pack whose listing names no props never empties the folder.
+  fs.writeFileSync(path.join(dest, 'keep.glb'), Buffer.from('glTFk'));
+  const bare = items.map(i => i.variant === 'vrm-props-pack-1' ? { ...i, files: i.files.filter(f => f.kind !== 'prop') } : i);
+  await writeStoreAnimations(bare, lib, vrm);
+  assert.equal(fs.existsSync(path.join(dest, 'keep.glb')), true);
+});

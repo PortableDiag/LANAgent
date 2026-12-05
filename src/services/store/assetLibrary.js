@@ -465,6 +465,14 @@ async function storeProps(items, libraryDir, vrmDir, warn = () => {}) {
         all.get(key).push({ ...kept, ...(families.length ? { families } : {}), file: `props/${variant}/${name}`, variant: item.variant });
       }
     }
+    // A build the pack no longer holds at all (a retired wardrobe build, the store's audit 4784 #246) leaves the served
+    // folder. Anything still in the pack stays, used by a clip or not (keep_on builds are read from here too). Only when
+    // the pack lists its props: an unreadable or empty listing never empties the folder.
+    if (have.size) {
+      for (const f of await fs.readdir(dest).catch(() => [])) {
+        if (/\.glb$/i.test(f) && !have.has(f.toLowerCase())) await fs.unlink(path.join(dest, f)).then(() => warn(`${item.variant}: retired build ${f} removed`)).catch(() => {});
+      }
+    }
   }
   return all;
 }
