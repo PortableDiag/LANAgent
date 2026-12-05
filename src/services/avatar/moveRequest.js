@@ -221,3 +221,26 @@ export function grabRequest(text, things = [], { pointed = null } = {}) {
   }
   return null;
 }
+
+/**
+ * "Put the scarab on the sarcophagus", "place it in the niche", "put it there" (pointing): a held thing set down at a room
+ * thing. AvatarX 0.4.61 plays an escape room's place step when the agent uses the target's mark while holding the thing
+ * (4784 #151). Returns { mark } of the target, or null. "Put me on the stage" moves the body, not a held thing: not this.
+ */
+export function putOnRequest(text, things = [], { pointed = null } = {}) {
+  const said = flatWords(text);
+  // "put it there" while pointing: the thing pointed at is the target.
+  if (/ (?:put|place|set|drop) (?:it|that|this|them) (?:over )?(?:there|here) /.test(said)) {
+    const r = pointed ? useRequest('use that', things, { pointed }) : null;
+    return r?.mark && r.mark !== 'none' ? r : null;
+  }
+  const m = said.match(/ (?:put|place|set|lay|rest|drop) (?!me |yourself |us |myself |ourselves )(?:\S+ ){1,4}?(?:on top of|onto|on|into|inside|in) (.+?) $/);
+  if (!m) return null;
+  const target = m[1].replace(/^(?:the|a|an|your|my|that|this) /, '');
+  if (/^(?:there|here|that|this|it)$/.test(target)) {
+    const r = pointed ? useRequest('use that', things, { pointed }) : null;
+    return r?.mark && r.mark !== 'none' ? r : null;
+  }
+  const r = useRequest(`use the ${target}`, things);
+  return r?.mark && r.mark !== 'none' ? r : null;
+}

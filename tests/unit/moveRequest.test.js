@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { moveRequest, placeRequest, pointedAt, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
+import { moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -297,4 +297,16 @@ test('escape room: turn the dial, open the jar, turn the mirror; ordinary turns 
   assert.deepEqual(useRequest('turn the mirror', tomb), { mark: 'use-mirror' });
   assert.deepEqual(useRequest('push the sarcophagus lid', tomb), { mark: 'use-sarcophagus' });
   for (const s of ['turn around', 'turn on the lights', 'pull up a chair', 'press play']) assert.equal(useRequest(s, tomb), null, s);
+});
+
+// AvatarX 0.4.61 (4784 #151): a place step fires when the agent uses the target's mark while holding the thing.
+test('putOnRequest: put the held thing on a room thing; the body itself and unknown targets are not this', () => {
+  const tomb = [{ mark: 'use-jar', label: 'stone niche', aka: ['niche frame', 'open jar'], verbs: ['play'] },
+    { mark: 'use-sarcophagus', label: 'sarcophagus lid', aka: ['sarcophagus', 'place scarab'], verbs: ['play'] },
+    { mark: 'seat-bench', label: 'stone bench', verbs: ['sit'] }];
+  assert.deepEqual(putOnRequest('put the scarab on the sarcophagus', tomb), { mark: 'use-sarcophagus' });
+  assert.deepEqual(putOnRequest('place the golden scarab onto the sarcophagus lid', tomb), { mark: 'use-sarcophagus' });
+  assert.deepEqual(putOnRequest('put it in the niche', tomb), { mark: 'use-jar' });
+  assert.deepEqual(putOnRequest('put it there', tomb, { pointed: { label: 'sarcophagus' } }), { mark: 'use-sarcophagus' });
+  for (const s of ['put me on the bench', 'put the scarab on the moon', 'put it down', 'put it there']) assert.equal(putOnRequest(s, tomb), null, s);
 });

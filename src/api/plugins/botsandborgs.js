@@ -5,7 +5,7 @@ import path from 'path';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, grabRequest, moveRequest, placeRequest, pointedAt, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed } from '../../services/store/assetLibrary.js';
@@ -4273,6 +4273,16 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (wear?.prop === 'none') { await wearOnAvatarX('none'); return 'Took it all off.'; }
     if (wear?.off) { await wearOnAvatarX(wear.prop, { off: true }); return `Took off the ${spoken(wear.prop)}.`; }
     if (wear) { await wearOnAvatarX(wear.prop); return `Wearing the ${spoken(wear.prop)}.`; }
+    // "Put the scarab on the sarcophagus": with a thing in hand, using the target's mark sets it there (0.4.61).
+    if ((room.grabbables || []).length) {
+      const put = putOnRequest(said, room.things || [], { pointed });
+      if (put) {
+        const { useOnAvatarX } = await import('../../services/avatar/avatarx.js');
+        await useOnAvatarX(put.mark);
+        const t = room.things.find(x => x.mark === put.mark);
+        return `Put it on the ${String(t?.label || put.mark).replace(/^(?:the|an?) /i, '')}.`;
+      }
+    }
     const grab = grabRequest(said, room.grabbables || [], { pointed });
     if (!grab) return null;
     await grabOnAvatarX(grab.thing);

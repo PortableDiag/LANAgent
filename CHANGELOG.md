@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.977] - 2026-12-04
+
+### Added
+- "Put the scarab on the sarcophagus", "put it in the niche", "put it there" (pointing): a thing held is set at a room thing. In an escape room (AvatarX 0.4.61) that plays the place step. "Put me on the bench" still moves the body.
+
 ## [2.25.976] - 2026-12-04
 
 ### Added
