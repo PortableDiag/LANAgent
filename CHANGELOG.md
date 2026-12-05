@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.995] - 2026-12-05
+
+### Changed
+- Store 0.93 anatomy, both parts adopted. The standard copy of a live model is always fetched with `?anatomy=standard`, so it keeps updating while the owner's setting is detailed. The store's `X-Anatomy: detailed|standard` header names the file it served: a file marked detailed never becomes the standard copy, and one marked standard is never kept as the private detail. A store without the header is trusted only when the settings list was read and the avatar is not detailed. Without the header, the list re-check before install is no longer needed.
+
 ## [2.25.994] - 2026-12-05
 
 ### Changed

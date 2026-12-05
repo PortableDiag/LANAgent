@@ -52,6 +52,17 @@ async function ownStandard(p, store) {
   await p.replaceModel({ variant: 'vrm-aa-core', title: 'Core', kind: 'vrm', files: [], livePass: 'vrm-aa-core-live30' }, vrm('Core standard'));
   store.live = { passes: [{ slug: 'vrm-aa-core', variant: 'vrm-aa-core-live30', key: encrypt('bnbl_x'), vrmUrl: 'https://botsandborgs.com/api/live/vrm-aa-core/vrm', etag: '"std1"' }] };
 }
+// The store 0.93: ?anatomy=standard serves the standard file; the plain URL serves what the owner's setting says.
+// Each answer names its file (X-Anatomy).
+function store093(p, { on = () => true, std = vrm('Core standard'), det = vrm('Core detailed'), stdEtag = '"std1"', seen = [] } = {}) {
+  p.fetchLive = async (url, h) => {
+    const standard = /[?&]anatomy=standard/.test(url);
+    seen.push({ standard, inm: h['If-None-Match'] || null });
+    if (standard) return h['If-None-Match'] === stdEtag ? { status: 304, headers: { 'x-anatomy': 'standard' } } : { status: 200, headers: { etag: stdEtag, 'x-anatomy': 'standard' }, data: std };
+    return on() ? { status: 200, headers: { etag: '"det1"', 'x-anatomy': 'detailed' }, data: det } : { status: 200, headers: { etag: stdEtag, 'x-anatomy': 'standard' }, data: std };
+  };
+  return seen;
+}
 const stdBytes = (p) => fs.readFileSync(path.join(p.libraryRoot, 'vrm-aa-core', 'vrm-aa-core.vrm'));
 
 test('the store list: detailed products; a store without the route has none; any other failure is unknown', async () => {
@@ -61,52 +72,54 @@ test('the store list: detailed products; a store without the route has none; any
   assert.equal((await plugin({ anatomy: err(500) }).p.anatomyDetailed()).ok, false);
 });
 
-test('a detailed live file becomes the private copy; the standard model and the worn one are untouched', async () => {
+test('a detailed live file becomes the private copy; the standard copy keeps updating via ?anatomy=standard', async () => {
   const { p, store } = plugin({ anatomy: { avatars: [{ product: 'vrm-aa-core', anatomy: 'detailed' }] } });
   await ownStandard(p, store);
-  const before = stdBytes(p);
-  const got = [];
-  p.fetchLive = async (url, h) => { got.push(h['If-None-Match'] || null); return { status: 200, headers: { etag: '"det1"' }, data: vrm('Core detailed') }; };
-  const r = await p.syncLive();
-  assert.equal(r[0].status, 'updated'); assert.equal(r[0].detailed, true);
+  const seen = store093(p, { std: vrm('Core standard v2'), stdEtag: '"std2"' });
+  await p.syncLive();
   const id = detailedModelId('vrm-aa-core');
   const entry = manifest(p).find(m => m.id === id);
-  assert.equal(entry.private, true);
+  assert.equal(entry?.private, true);
   assert.match(entry.name, /\(detailed\)$/);
-  assert.ok(stdBytes(p).equals(before), 'the standard library file is not overwritten');
-  assert.ok(manifest(p).find(m => m.id === 'store-vrm-aa-core' && !m.private), 'the standard gallery model stays, not private');
-  assert.equal(p.agent.agentModel.activeVRMModel, 'store-vrm-aa-core', 'still wearing the standard one');
+  assert.ok(stdBytes(p).equals(vrm('Core standard v2')), 'the standard copy took the new STANDARD file');
+  assert.ok(manifest(p).find(m => m.id === 'store-vrm-aa-core' && !m.private));
+  assert.equal(p.agent.agentModel.activeVRMModel, 'store-vrm-aa-core');
   const pass = (await p.livePasses())[0];
-  assert.equal(pass.etag, '"std1"', 'the standard ETag is kept for when detailed is turned off');
-  assert.equal(pass.detailedEtag, '"det1"');
-  // Next check: the detailed copy asks with its own ETag.
-  p._anatomy = null;
-  p.fetchLive = async (url, h) => { got.push(h['If-None-Match'] || null); return { status: 304, headers: {} }; };
-  assert.equal((await p.syncLive())[0].status, 'unchanged');
-  assert.equal(got.at(-1), '"det1"');
+  assert.equal(pass.etag, '"std2"'); assert.equal(pass.detailedEtag, '"det1"');
+  assert.deepEqual(seen.map(x => x.standard).sort(), [false, true]);
+  // Next check: each asks with its own ETag.
+  seen.length = 0;
+  p.fetchLive = async (url, h) => { seen.push({ standard: /anatomy=standard/.test(url), inm: h['If-None-Match'] }); return { status: 304, headers: {} }; };
+  await p.syncLive();
+  assert.deepEqual(seen.map(x => x.inm).sort(), ['"det1"', '"std2"']);
 });
 
-test('anatomy unknown: no live model is fetched or installed (fails closed)', async () => {
-  const { p, store } = plugin({ anatomy: err(503) });
+test('a standard fetch the store marks detailed is never installed; with no header and unknown settings, neither', async () => {
+  const { p, store } = plugin({ anatomy: { avatars: [] } });
   await ownStandard(p, store);
-  let fetched = 0;
-  p.fetchLive = async () => { fetched++; return { status: 200, headers: { etag: '"x"' }, data: vrm('maybe detailed') }; };
-  const r = await p.syncLive();
-  assert.equal(fetched, 0);
+  const before = stdBytes(p);
+  p.fetchLive = async () => ({ status: 200, headers: { etag: '"x"', 'x-anatomy': 'detailed' }, data: vrm('Core detailed') });
+  let r = await p.syncLive();
   assert.equal(r[0].status, 'error');
+  assert.ok(stdBytes(p).equals(before));
+  const q = plugin({ anatomy: err(503) });
+  await ownStandard(q.p, q.store);
+  q.p.fetchLive = async () => ({ status: 200, headers: { etag: '"x"' }, data: vrm('who knows') });
+  r = await q.p.syncLive();
+  assert.equal(r[0].status, 'error');
+  assert.ok(stdBytes(q.p).equals(before));
+  assert.ok(!manifest(q.p).some(m => m.private), 'nothing private installed either');
 });
 
 test('turned back to standard: the private copy leaves the gallery, the standard file updates as before', async () => {
   const { p, store } = plugin({ anatomy: { avatars: [{ product: 'vrm-aa-core', anatomy: 'detailed' }] } });
   await ownStandard(p, store);
-  p.fetchLive = async () => ({ status: 200, headers: { etag: '"det1"' }, data: vrm('Core detailed') });
+  store093(p);
   await p.syncLive();
   assert.ok(manifest(p).some(m => m.id === detailedModelId('vrm-aa-core')));
-  p._anatomy = null;
   p.api = async (m, route) => route === '/api/account/anatomy' ? { avatars: [{ product: 'vrm-aa-core', anatomy: 'standard' }] } : {};
-  p.fetchLive = async () => ({ status: 200, headers: { etag: '"std2"' }, data: vrm('Core standard v2') });
-  const r = await p.syncLive();
-  assert.equal(r[0].status, 'updated');
+  store093(p, { on: () => false, std: vrm('Core standard v2'), stdEtag: '"std2"' });
+  await p.syncLive();
   assert.ok(!manifest(p).some(m => m.id === detailedModelId('vrm-aa-core')), 'private copy removed');
   assert.ok(!fs.existsSync(path.join(p.vrmRoot, `${detailedModelId('vrm-aa-core')}.vrm`)));
   assert.ok(stdBytes(p).equals(vrm('Core standard v2')));
@@ -130,7 +143,7 @@ test('a purchase or renewal download of a detailed avatar never lands in the sta
 test('a private body is never worn, never given a role, never offered on the live avatar page', async () => {
   const { p, store } = plugin({ anatomy: { avatars: [{ product: 'vrm-aa-core', anatomy: 'detailed' }] } });
   await ownStandard(p, store);
-  p.fetchLive = async () => ({ status: 200, headers: { etag: '"det1"' }, data: vrm('Core detailed') });
+  store093(p);
   await p.syncLive();
   const id = detailedModelId('vrm-aa-core');
   assert.equal(await isPrivateModel(id, p.vrmRoot), true);
@@ -163,31 +176,21 @@ test('a meeting: a private body showing on AvatarX is swapped for the worn stand
   assert.equal(patches.filter(x => x.active).length, 1);
 });
 
-test('turned on between the first look and the download: the re-check sends the file to the private copy', async () => {
-  const { p, store } = plugin();
-  await ownStandard(p, store);
-  const before = stdBytes(p);
-  let asks = 0;
-  p.api = async (m, route) => {
-    if (route !== '/api/account/anatomy') return {};
-    asks++;
-    return { avatars: [{ product: 'vrm-aa-core', anatomy: asks === 1 ? 'standard' : 'detailed' }] };
-  };
-  p.fetchLive = async () => ({ status: 200, headers: { etag: '"det1"' }, data: vrm('Core detailed') });
-  const r = await p.syncLive();
-  assert.equal(r[0].detailed, true);
-  assert.ok(stdBytes(p).equals(before), 'the standard copy is untouched');
-  assert.equal(manifest(p).find(m => m.id === detailedModelId('vrm-aa-core'))?.private, true);
-});
-
-test('a file the store marks X-Anatomy: detailed is private even when the list says standard', async () => {
+test('the list says standard but the plain URL now serves detailed: only the header decides, standard copy safe', async () => {
   const { p, store } = plugin({ anatomy: { avatars: [{ product: 'vrm-aa-core', anatomy: 'standard' }] } });
   await ownStandard(p, store);
   const before = stdBytes(p);
-  p.fetchLive = async () => ({ status: 200, headers: { etag: '"d"', 'x-anatomy': 'detailed' }, data: vrm('Core detailed') });
+  store093(p, { stdEtag: '"std1"' });
   await p.syncLive();
-  assert.ok(stdBytes(p).equals(before));
-  assert.ok(manifest(p).some(m => m.id === detailedModelId('vrm-aa-core') && m.private));
+  assert.ok(stdBytes(p).equals(before), 'the standard copy took only the ?anatomy=standard file');
+});
+
+test('detailed in the list but the store serves standard on the plain URL (just turned off): nothing private installed', async () => {
+  const { p, store } = plugin({ anatomy: { avatars: [{ product: 'vrm-aa-core', anatomy: 'detailed' }] } });
+  await ownStandard(p, store);
+  store093(p, { on: () => false });
+  await p.syncLive();
+  assert.ok(!manifest(p).some(m => m.private));
 });
 
 test('the anatomy command: lists; back to standard removes the private copy', async () => {
@@ -196,7 +199,7 @@ test('the anatomy command: lists; back to standard removes the private copy', as
   assert.match(r.result, /Every avatar of mine is standard/);
   const q = plugin({ anatomy: { adult_confirmed: true, avatars: [{ product: 'vrm-aa-core', title: 'Core', anatomy: 'detailed' }] } });
   await ownStandard(q.p, q.store);
-  q.p.fetchLive = async () => ({ status: 200, headers: { etag: '"det1"' }, data: vrm('Core detailed') });
+  store093(q.p);
   await q.p.syncLive();
   const puts = [];
   const base = q.p.api;
@@ -219,7 +222,7 @@ test('switch to detailed: one call with the 18+ words, only from the owner; then
     if (route === '/api/account/anatomy') return { adult_confirmed: true, avatars: [{ product: 'vrm-aa-core', anatomy: on ? 'detailed' : 'standard' }] };
     return {};
   };
-  p.fetchLive = async () => ({ status: 200, headers: { etag: '"det1"' }, data: vrm('Core detailed') });
+  store093(p, { on: () => on });
   // Another agent, a meeting, a person's thread, an MCP client, no one: refused, and nothing is sent to the store.
   for (const ctx of [{ userId: 'trellis-peer:Orbit' }, { userId: 'openai:avatarx-meet:m1' }, { userId: 'person:abc' }, { userId: 'mcp:tool' }, {}, { userId: '999' }]) {
     const r = await p.anatomyCommand({ detailed: true, _context: ctx });

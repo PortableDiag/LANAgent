@@ -54,6 +54,13 @@ const DEFAULTS = {
   autoRenewLive: true
 };
 const LIVE_RENEW_AHEAD_MS = 3 * 24 * 3600 * 1000;
+/** The standard file of a live model even while the owner's setting is detailed (store 0.93, ?anatomy=standard). */
+export function standardUrl(url) {
+  const u = new URL(url);
+  u.searchParams.set('anatomy', 'standard');
+  return u.toString();
+}
+
 /**
  * A request from the owner's own channel: Telegram (the dashboard refuses anyone else), the web dashboard, the owner's
  * API key or AvatarX page (openai:, not a meeting), the owner's TextX devices, DialX's owner line. Not another agent
@@ -875,8 +882,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     return out;
   }
 
-  /** The store marks a detailed file itself (X-Anatomy: detailed), when it does: trusted over the list. */
-  static servedDetailed(headers) { return String(headers?.['x-anatomy'] || '').toLowerCase() === 'detailed'; }
+
 
   /**
    * A detailed live model: installed as its own private gallery model (never over the standard one, which keeps its
@@ -891,6 +897,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const r = await this.fetchLive(pass.vrmUrl, headers);
     if (r.status === 304) return { slug: pass.slug, status: 'unchanged', detailed: true };
     if (r.status !== 200) return { slug: pass.slug, status: r.status === 402 ? 'expired' : 'error', detailed: true, error: r.error || `HTTP ${r.status}` };
+    if (String(r.headers?.['x-anatomy'] || '').toLowerCase() === 'standard') return { slug: pass.slug, status: 'standard served', detailed: true };
     const buffer = Buffer.from(r.data);
     try { readVrmInfo(buffer); } catch (e) { return { slug: pass.slug, status: 'error', detailed: true, error: `not a VRM (${e.message})` }; }
     pass.detailedEtag = r.headers?.etag || null;
@@ -1015,12 +1022,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       pass.expires = liveExpiry(pass.expires);
       let key;
       try { key = decrypt(pass.key); } catch { report.push({ slug: pass.slug, status: 'error', error: 'its key could not be read' }); continue; }
-      if (!anatomy.ok) { report.push({ slug: pass.slug, status: 'error', error: 'anatomy settings unknown' }); continue; }
-      if (anatomy.detailed.has(pass.slug)) {
-        report.push(await this.syncDetailedLive(pass, key, await this.productOf(pass.slug).catch(() => null)).catch(e => ({ slug: pass.slug, status: 'error', detailed: true, error: e.message })));
-        continue;
-      }
-      await this.dropDetailed(pass.slug).catch(e => this.logger.warn(`botsandborgs: detailed ${pass.slug} not removed: ${e.message}`));
+      // Store 0.93: the detailed file (the owner's setting, its own ETag) is kept apart; the standard copy is always
+      // fetched with ?anatomy=standard, so it keeps updating while detailed is on.
+      if (anatomy.ok && anatomy.detailed.has(pass.slug)) {
+        const d = await this.syncDetailedLive(pass, key, await this.productOf(pass.slug).catch(() => null)).catch(e => ({ slug: pass.slug, status: 'error', detailed: true, error: e.message }));
+        if (d.status !== 'unchanged') this.logger.info(`botsandborgs: live ${pass.slug} detailed: ${d.status}${d.error ? ` (${d.error})` : ''}`);
+      } else if (anatomy.ok) await this.dropDetailed(pass.slug).catch(e => this.logger.warn(`botsandborgs: detailed ${pass.slug} not removed: ${e.message}`));
       // Every owned copy of this model takes the new version: the plain model AND a bundle that carries it (ALICE
       // wears the bundle's copy; on 2026-11-19 the update went to the plain one only and the worn model stayed old).
       const items = (await this.libraryItems()).filter(i => i.files.some(f => f.kind === 'vrm')
@@ -1036,7 +1043,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         return fs.readFile(path.join(this.libraryDir(), safeName(i.variant), f.name)).then(sha).catch(() => null);
       }));
       if (pass.etag && items.length && pass.sha && shas.every(x => x === pass.sha)) headers['If-None-Match'] = pass.etag;
-      const r = await this.fetchLive(pass.vrmUrl, headers);
+      const r = await this.fetchLive(standardUrl(pass.vrmUrl), headers);
       pass.checkedAt = new Date().toISOString();
       const state = r.headers?.['x-live-state'];
       if (state) pass.state = state;
@@ -1052,16 +1059,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       try { readVrmInfo(buffer); } catch (e) { report.push({ slug: pass.slug, status: 'error', error: `not a VRM (${e.message})` }); continue; }
       pass.etag = r.headers?.etag || null;
       const product = await this.productOf(pass.slug).catch(() => null);
-      // Asked again now the file is here: the owner may have turned detailed on between the first look and this
-      // download. A detailed file goes to the private copy, never over the standard one.
-      const recheck = await this.anatomyDetailed();
-      if (BotsAndBorgsPlugin.servedDetailed(r.headers) || !recheck.ok || recheck.detailed.has(pass.slug)) {
-        if (!recheck.ok && !BotsAndBorgsPlugin.servedDetailed(r.headers)) { report.push({ slug: pass.slug, status: 'error', error: 'anatomy settings unknown' }); pass.etag = null; continue; }
-        pass.etag = null; // the standard ETag is not this file's
-        await this.installDetailed(pass.slug, buffer, product?.title);
-        pass.detailedEtag = r.headers?.etag || null;
-        pass.detailedSha = sha(buffer);
-        report.push({ slug: pass.slug, status: 'updated', detailed: true });
+      // The store names the file it served (X-Anatomy, store 0.93). A detailed file never becomes the standard copy.
+      // A store that does not say: only when the settings were read and this avatar is not detailed (fails closed).
+      const served = String(r.headers?.['x-anatomy'] || '').toLowerCase();
+      if (served === 'detailed' || (!served && (!anatomy.ok || anatomy.detailed.has(pass.slug)))) {
+        pass.etag = null; // not the standard file's ETag
+        report.push({ slug: pass.slug, status: 'error', error: served === 'detailed' ? 'the store served the detailed file for the standard copy; not installed' : 'anatomy unknown; not installed' });
         continue;
       }
       const target = item || { variant: pass.slug, title: product?.title || pass.slug, kind: 'vrm', collection: product?.collection || null, order: null, token: null,
