@@ -154,7 +154,8 @@ test('an ended link deletes every copy, clears its roles and wears the old model
 
 test('a request takes only the email given; a pending link waits', async () => {
   const t = rig({ routes: { 'post /api/account/links/request': { ok: true } } });
-  assert.match((await t.p.linkCommand({ request: 'not an email' })).error, /Which email/);
+  assert.match((await t.p.linkCommand({ request: 'pat@example' })).error, /Which email/);
+  assert.match((await t.p.linkCommand({ request: 'pat at example dot com' })).error, /Which email/);
   assert.equal(t.calls.length, 0);
   const r = await t.p.linkCommand({ request: 'pat@example.com' });
   assert.equal(r.success, true);
@@ -468,7 +469,7 @@ test('a new pick is downloaded first and worn before the other outfits (2026-11-
   assert.deepEqual((await t.p.linkState()).links[0].outfits.map(o => o.model), ['a', 'b', 'maid'], "kept in the store's order");
 });
 
-// 2026-11-24: a new file of the worn body reached AvatarX only because a look was worn on it.
+// 2026-11-24: a new Tsukushi file reached AvatarX only because a look was worn on it.
 test('the worn outfit without a look: an updated file, or a look taken off, is worn again; nothing changed is not', async () => {
   const one = vrm('Rose'), two = vrm('Rose two');
   const look = { colors: {}, morphs: { Smile: 1 }, pieces: null };

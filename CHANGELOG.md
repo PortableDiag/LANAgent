@@ -2,6 +2,12 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.983] - 2026-12-04
+
+### Added
+- Linking to the owner's Bots & Borgs avatars needs no email typed (store 0.90): "link my Bots & Borgs avatars" (and AvatarX's "Link my Bots & Borgs avatars" button) sends him a one-time link and its QR code on Telegram. He taps it, signs in, picks the models and approves. Telegram only, never a Trellis channel. Store's rate limit (five an hour) said plainly. An email still works, and a near-email is asked about, never guessed.
+- Every outfit the link allows is in the owner's AvatarX body picker, not only the one worn: put there in the background after each link sync, without changing what is showing. Outfits he hides (store 0.90 `hidden`) stay out; ones he no longer allows come off.
+
 ## [2.25.982] - 2026-12-04
 
 ### Fixed

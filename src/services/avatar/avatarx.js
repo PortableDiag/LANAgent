@@ -319,7 +319,8 @@ export async function pushModelToAvatarX(modelId, {
   fetchFn,
   link = null,
   look = null,
-  clearLook = false // the owner picked the plain outfit: a look left on this lent body comes off (AvatarX takes null, 2119 #612)
+  clearLook = false, // the owner picked the plain outfit: a look left on this lent body comes off (AvatarX takes null, 2119 #612)
+  activate = true // false: put it in the owner's body picker without showing it (every lent body, store 0.90)
 } = {}) {
   const call = await connect({ url, keyFile, caFile, fetchFn });
   if (!call) return 'not connected';
@@ -351,7 +352,7 @@ export async function pushModelToAvatarX(modelId, {
   else if (!look && clearLook && link && holds) await call('PATCH', '/agent/v1/state', JSON.stringify({ looks: { [id]: null } })).catch(e => logger.warn(`AvatarX: look not taken off ${name}: ${e.message}`));
   await sendBodyName(call, id, modelId, state);
   await sendBlocked(call, id, modelId, state); // before it shows
-  const changed = state.active !== id;
+  const changed = activate && state.active !== id;
   if (changed) {
     await call('PATCH', '/agent/v1/state', JSON.stringify({ active: id }));
     logger.info(`AvatarX: now showing ${name} (${id})`);
@@ -367,6 +368,23 @@ export async function pushModelToAvatarX(modelId, {
     }
   }
   return changed ? 'updated' : 'unchanged';
+}
+
+/**
+ * The lent bodies of one link that the owner no longer allows come off AvatarX: every body with that link whose name is
+ * not in `names`, never the one showing. Returns the ids removed, or 'not connected'.
+ */
+export async function pruneLentAvatars(linkId, names, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const state = await call('GET', '/agent/v1/state');
+  const keep = new Set(names);
+  const done = [];
+  for (const a of (state.avatars || []).filter(x => x.link === linkId && !keep.has(x.name) && x.id !== state.active)) {
+    try { await call('DELETE', `/agent/v1/avatars/${encodeURIComponent(a.id)}`); done.push(a.id); logger.info(`AvatarX: lent body ${a.name} removed (no longer allowed)`); }
+    catch (e) { logger.warn(`AvatarX: lent body ${a.id} not removed: ${e.message}`); }
+  }
+  return done;
 }
 
 /**

@@ -378,9 +378,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       },
       {
         command: 'link',
-        description: 'Linked agents: use avatars someone else owns at Bots & Borgs (the owner\'s own models, outfits and looks), read-only, kept current by the store. request: an email asks that person to link this agent (only the email the owner gives); accept: a one-time code they gave; with no arguments lists the links and what they allow; sync: true fetches them now; leave: a link id ends one. contact + look: show that look to one person ("for Jo use the winter look"), with propose: true to suggest it for the owner to approve',
-        usage: 'link({})  // link({ request: "owner@example.com" }), link({ accept: "xxxxxxxx-xxxxxxxx-xxxxxxxx" }), link({ sync: true }), link({ contact: "Jo", look: "winter" }), link({ leave: "lnk_…" })',
-        examples: ['request a bots and borgs link to my account at pat@example.com', 'link yourself to my bots and borgs models', 'accept this bots and borgs link code 1a2b3c4d-5e6f7a8b-9c0d1e2f', 'which of my models can you use', 'what avatars have I linked to you', 'for Jo use my winter look', 'show Jo the pilot outfit when you send her videos', 'unlink from my bots and borgs account']
+        description: 'Linked agents: use avatars someone else owns at Bots & Borgs (the owner\'s own models, outfits and looks), read-only, kept current by the store. request: true sends the owner a tap-to-approve link + QR on Telegram (no email needed), or an email asks that person to link this agent (only the email the owner gives); accept: a one-time code they gave; with no arguments lists the links and what they allow; sync: true fetches them now; leave: a link id ends one. contact + look: show that look to one person ("for Jo use the winter look"), with propose: true to suggest it for the owner to approve',
+        usage: 'link({})  // link({ request: true }), link({ request: "owner@example.com" }), link({ accept: "xxxxxxxx-xxxxxxxx-xxxxxxxx" }), link({ sync: true }), link({ contact: "Jo", look: "winter" }), link({ leave: "lnk_…" })',
+        examples: ['link my bots and borgs avatars', 'send me the link to approve my avatars', 'request a bots and borgs link to my account at pat@example.com', 'link yourself to my bots and borgs models', 'accept this bots and borgs link code 1a2b3c4d-5e6f7a8b-9c0d1e2f', 'which of my models can you use', 'what avatars have I linked to you', 'for Jo use my winter look', 'show Jo the pilot outfit when you send her videos', 'unlink from my bots and borgs account']
       },
       {
         command: 'orders',
@@ -1518,8 +1518,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const key = await this.accountKey();
     if (request) {
       const email = String(request).trim();
+      // No address: the tap-to-approve link (store 0.90, 4784 #210), sent to the owner's Telegram with a QR code. He signs
+      // in to his account, sees who asks, picks what this agent may use, and approves. Nothing typed.
+      const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+      // An address that is not quite one ("pat@example", "pat at example dot com") is asked about, never guessed.
+      if (!isEmail && /@|\bat\b.+\bdot\b/i.test(email)) return { success: false, error: 'Which email is the Bots & Borgs account under? Give me the address and I will ask it to link me, or say "link my avatars" and I will send you a link to tap.' };
+      if (!isEmail) return this.requestLinkByTap({ key, context: _context });
       // Only the address the owner gave: never guessed, never taken from a contact (the store, 2119 #566).
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { success: false, error: 'Which email is the Bots & Borgs account under? Give me the address and I will ask it to link me.' };
       const name = this.agent?.config?.name || process.env.AGENT_NAME || 'LANAgent';
       await this.api('post', '/api/account/links/request', { key, body: { owner_email: email, name, note: `${name} asks to use your avatars, read-only (LANAgent).` } });
       this.logger.info('botsandborgs: link requested (owner email given by the owner)');
@@ -1544,6 +1549,39 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // List (and sync, which is the same read): what each link allows now.
     const done = await this.syncLinks();
     return { success: true, links: done.links, result: done.summary };
+  }
+
+  /**
+   * "Link my Bots & Borgs avatars": a one-time approve link (10 minutes) for the owner, by Telegram only (it opens his
+   * account's approval page). The feed's link_approved syncs the link and every body it allows reaches AvatarX.
+   */
+  async requestLinkByTap({ key = null, context = {} } = {}) {
+    key = key || await this.accountKey();
+    if (context?.trellis || context?.interface === 'trellis') return { success: false, error: 'The link opens your Bots & Borgs account, so I only send it to your Telegram. Ask me there or on the avatar page.' };
+    const tg = this.agent?.interfaces?.get?.('telegram');
+    if (!tg?.bot?.telegram?.sendPhoto || !tg.authorizedUserId) return { success: false, error: 'Telegram is not connected, and that is where I send the link. Give me the email your Bots & Borgs account is under instead.' };
+    const name = this.agent?.config?.name || process.env.AGENT_NAME || 'LANAgent';
+    let d;
+    try { d = await this.api('post', '/api/account/links/request', { key, body: { name, note: `${name} asks to use your avatars, read-only (LANAgent).` } }); }
+    catch (e) {
+      if (e.status === 429) return { success: false, error: 'The store allows five link requests an hour and that is used up. Ask me again in a while.' };
+      if (e.status === 400 || e.status === 422) return { success: false, error: 'This store still wants an email for a link. Give me the address your Bots & Borgs account is under.' };
+      throw e;
+    }
+    const url = d?.approve_url;
+    if (!url || !/^https:\/\//.test(url)) throw new Error('the store answered with no approve link');
+    const mins = Math.max(1, Math.round(Number(d.expires_in || 600) / 60));
+    const QRCode = (await import('qrcode')).default;
+    const png = await QRCode.toBuffer(url, { margin: 4, width: 480 });
+    const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    await tg.bot.telegram.sendPhoto(tg.authorizedUserId, { source: png, filename: 'link-avatars.png' }, {
+      caption: `Let ${esc(name)} use your Bots &amp; Borgs avatars: tap <a href="${esc(url)}">Approve</a>, sign in, pick the models and outfits, and approve. ` +
+        `From another screen, scan the code.\n\nWorks once, for ${mins} minutes.`,
+      parse_mode: 'HTML'
+    });
+    this.logger.info(`botsandborgs: tap-to-approve link sent to the owner on Telegram (${mins} min)`);
+    const where = context?.interface === 'telegram' ? 'Here is' : 'I sent';
+    return { success: true, result: `${where} the link${context?.interface === 'telegram' ? '' : ' to your Telegram'}: tap Approve, sign in, and pick the avatars I may use. Once you approve, they show up in the AvatarX body picker by themselves.` };
   }
 
   /** { link, model, outfit } when a gallery id is one of a link's outfits, else null. */
@@ -1717,7 +1755,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
           try { sha = await this.fetchLinkedOutfit(l.id, o, key, was?.sha256); }
           catch (e) { if (linkEnded(e)) { await this.endLink(l.id, 'ended'); detail = null; break; } this.logger.warn(`botsandborgs: linked ${o.model}/${o.outfit} not fetched: ${e.message}`); continue; }
         }
-        outfits.push({ model: o.model, outfit: o.outfit, name: o.name, sha256: sha, modelId, personalLicense: o.personalLicense,
+        outfits.push({ model: o.model, outfit: o.outfit, name: o.name, sha256: sha, modelId, personalLicense: o.personalLicense, hidden: !!o.hidden,
           looks: o.looks.map(x => ({ id: x.id || x.look, name: x.name || x.id, colors: x.colors || {}, morphs: x.morphs || {}, pieces: Array.isArray(x.pieces) ? x.pieces : null })) });
         const pick = picks.find(c => c.role === 'personal');
         if (pick && pick.model === o.model && pick.outfit === o.outfit) {
@@ -1740,10 +1778,44 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const now = await this.linkState();
     await this.saveLinkState({ ...now, links: keep });
     const active = keep.filter(l => l.status === 'active');
+    // Every body the owner allows goes in his AvatarX body picker, not only the one worn (store 0.90, 4784 #193/#210).
+    // In the background: 29 outfits are gigabytes, and the reply waits for none of them.
+    for (const l of active) this.lendLinkBodies(l).catch(e => this.logger.warn(`botsandborgs: lent bodies not put on AvatarX: ${e.message}`));
     const lines = keep.map(l => l.status !== 'active' ? `- ${l.owner || l.id}: ${l.status}, waiting for them to approve`
       : `- ${l.owner || l.id}: ${l.outfits.map(o => `${o.name}${o.personalLicense ? ' (personal licence)' : ''}`).join(', ') || 'no models allowed yet'}${Object.keys(l.roles || {}).length ? `; roles ${Object.entries(l.roles).map(([r, id]) => `${r} = ${l.outfits.find(o => o.modelId === id)?.name || id}`).join(', ')}` : ''}`);
     this.logger.info(`botsandborgs: linked agents: ${keep.length} link(s), ${active.reduce((n, l) => n + l.outfits.length, 0)} outfit(s)`);
     return { links: keep, summary: keep.length ? `My links to other people's Bots & Borgs avatars:\n${lines.join('\n')}` : "I'm not linked to anyone's Bots & Borgs avatars." };
+  }
+
+  /**
+   * Put every non-hidden outfit of a link on AvatarX as a lent body the owner can pick (not shown: what is worn stays),
+   * and take off the ones he no longer allows. One run at a time; each body is uploaded only when AvatarX lacks it.
+   */
+  async lendLinkBodies(link) {
+    if (this._lending) { this._lendAgain = link; return this._lending; }
+    this._lending = (async () => {
+      const { pushModelToAvatarX, pruneLentAvatars } = await import('../../services/avatar/avatarx.js');
+      const shown = (link.outfits || []).filter(o => !o.hidden && o.modelId);
+      const manifest = await fs.readFile(path.join(this.vrmDir(), 'manifest.json'), 'utf8').then(JSON.parse).catch(() => []);
+      const names = [];
+      let added = 0;
+      for (const o of shown) {
+        const m = manifest.find(x => x.id === o.modelId);
+        if (!m?.file) continue;
+        names.push(m.name || o.modelId);
+        const r = await pushModelToAvatarX(o.modelId, { link: link.id, activate: false, vrmDir: this.vrmDir() }).catch(e => { this.logger.warn(`botsandborgs: ${o.name} not lent to AvatarX: ${e.message}`); return 'failed'; });
+        if (r === 'not connected') return;
+        if (r !== 'failed') added++;
+      }
+      // Never prune from an empty list: a manifest that could not be read is not "he allows nothing".
+      const removed = names.length ? await pruneLentAvatars(link.id, names) : [];
+      this.logger.info(`botsandborgs: AvatarX body picker: ${added} of ${shown.length} lent bod${shown.length === 1 ? 'y' : 'ies'} from ${link.owner || link.id}${Array.isArray(removed) && removed.length ? `, ${removed.length} no longer allowed removed` : ''}`);
+    })().finally(() => {
+      this._lending = null;
+      const again = this._lendAgain; this._lendAgain = null;
+      if (again) this.lendLinkBodies(again).catch(() => {});
+    });
+    return this._lending;
   }
 
   /** What the owner picked for this agent on a link, personal first: [{ role, model, outfit, look, settings }]. [] when unreadable. */

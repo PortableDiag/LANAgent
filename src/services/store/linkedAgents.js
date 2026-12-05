@@ -61,6 +61,7 @@ export function linkOutfits(detail) {
         name: [m.name || modelId, (o.label || o.name) && (o.label || o.name) !== m.name ? (o.label || o.name) : null].filter(Boolean).join(' — '),
         sha256: o.sha256 ? String(o.sha256).toLowerCase() : null, file: o.file || null,
         looks: Array.isArray(o.looks) ? o.looks : [],
+        hidden: o.hidden === true, // the owner hid it from the agent's picker (store 0.90): not put on the page
         personalLicense: m.personal_license === true || o.personal_license === true || L?.personal_license === true
       });
     }

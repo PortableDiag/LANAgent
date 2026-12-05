@@ -283,3 +283,14 @@ export function captureRequest(text) {
   if (/ (?:how many|what|which|list|show me|do (?:i|we|you) have) /.test(said)) return { action: 'list', kind, count: 'all' };
   return null;
 }
+
+/**
+ * "Link my Bots & Borgs avatars" (AvatarX's button says it too), "connect yourself to my avatars", "send me the link to
+ * approve my avatars": the tap-to-approve store link. Not "unlink", not a question about links, not an email given.
+ */
+export function linkAvatarsRequest(text) {
+  const t = String(text || '').toLowerCase().replace(/&amp;/g, '&');
+  if (/\bunlink|\bdisconnect|@|\b(?:which|what|how many|do you|are you|is it)\b/.test(t)) return false;
+  return /\b(?:link|connect)\s+(?:me\s+(?:up\s+)?to\s+|(?:up\s+)?(?:to\s+)?)?(?:my|your(?:self)?(?:\s+to\s+my)?|you(?:\s+to\s+my)?)\s+(?:(?:bots?\s*(?:and|&|n)\s*borgs?|b\s*&\s*b|store)\s+)?(?:avatars?|models?|bodies|account)\b/.test(t)
+    || /\b(?:send|give)\s+me\s+(?:the|a)\s+(?:link|qr(?:\s+code)?)\s+to\s+(?:approve|link)\s+(?:my|the)\s+(?:avatars?|models?|bodies)\b/.test(t);
+}

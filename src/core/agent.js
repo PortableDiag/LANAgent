@@ -59,7 +59,7 @@ import { parseLightSchedule } from '../services/govee/lightSchedule.js';
 import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
 import { lullPairing, LULL_PAIR } from '../interfaces/web/stage.js';
 import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn } from '../services/avatar/avatarx.js';
-import { captureRequest } from '../services/avatar/moveRequest.js';
+import { captureRequest, linkAvatarsRequest } from '../services/avatar/moveRequest.js';
 import { meetingTurn } from '../services/avatar/meetingGuard.js';
 
 const execAsync = promisify(exec);
@@ -1126,6 +1126,20 @@ export class Agent extends EventEmitter {
         const content = await this._meetInvite(input, context);
         await this.memoryManager?.storeConversation(context.userId, input, content, context);
         return { type: 'text', content };
+      }
+
+      // "Link my Bots & Borgs avatars" (store 0.90): the tap-to-approve link goes to the owner's Telegram, never a model guess.
+      if (linkAvatarsRequest(input) && !meetingTurn()) {
+        try {
+          const entry = this.apiManager?.apis?.get?.('botsandborgs');
+          const store = entry?.enabled === false ? null : (entry?.instance || entry);
+          const r = await store?.requestLinkByTap?.({ context });
+          const content = r ? (r.result || r.error) : null;
+          if (content) {
+            await this.memoryManager?.storeConversation(context.userId, input, content, context);
+            return { type: 'text', content };
+          }
+        } catch (err) { logger.warn(`Avatar link not requested: ${err.message}`); }
       }
 
       // The AvatarX camera's photos and clips (0.4.62): "send me the last photo", "take a picture of us", from any of the
