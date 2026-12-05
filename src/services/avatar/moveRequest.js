@@ -252,6 +252,10 @@ export function putOnRequest(text, things = [], { pointed = null } = {}) {
  * "Send me a video of you dancing" is a new video, not a capture: "of you" without "you took" is left alone.
  */
 export function captureRequest(text) {
+  // "Show the agent" on a photo or video (AvatarX 0.4.64, 4784 #214) sends exactly: "Have a look at this photo|video
+  // from the camera and tell me what you see: capture <id> (<name>)."
+  const shown = String(text || '').match(/\b(?:look at|see) (?:this|that|the) (photo|video|picture|clip)\b.*?\bcapture ([A-Za-z0-9_-]{2,80})(?:\s*\(([^)]{0,120})\))?/i);
+  if (shown) return { action: 'look', kind: /video|clip/i.test(shown[1]) ? 'clip' : 'photo', id: shown[2], name: shown[3] || null, count: 1 };
   const said = flatWords(text);
   const NOUN = '(?:pictures?|photos?|photographs?|pics?|snapshots?|shots?|selfies?|videos?|clips?|recordings?|captures?|movies?)';
   const kindOf = (s) => (/(?:video|clip|recording|movie|film)/.test(s) ? 'clip' : /(?:capture)/.test(s) ? null : 'photo');

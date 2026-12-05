@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.985] - 2026-12-04
+
+### Added
+- "Show the agent" on an AvatarX photo or video (0.4.64): ALICE looks at it and says what it sees, in a few spoken sentences. A video is read as four frames across its length, tiled in time order into one picture (ffmpeg). A capture that was deleted is said so.
+
 ## [2.25.984] - 2026-12-04
 
 ### Fixed

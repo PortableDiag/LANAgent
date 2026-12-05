@@ -2,6 +2,8 @@ import { BasePlugin } from '../core/basePlugin.js';
 import axios from 'axios';
 import crypto from 'node:crypto';
 import path from 'path';
+import os from 'os';
+import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
@@ -227,6 +229,29 @@ function tagNamed(tag, words, said) {
   const stem = tag.length >= 4 ? tag.replace(/e$/, '') : tag;
   return words.some(w => w === tag || (w.startsWith(stem) && /^(?:e|es|s|ed|d|ing|er|ers|([a-z])(?:ing|ed|er|ers))?$/.test(w.slice(stem.length))));
 }
+/** Four frames across a video, tiled 2x2 into one JPEG (ffmpeg), for a vision model that reads still pictures. */
+export async function videoContactSheet(bytes, { tmp = os.tmpdir() } = {}) {
+  const dir = await fs.mkdtemp(path.join(tmp, 'capture-'));
+  const input = path.join(dir, 'in'), output = path.join(dir, 'sheet.jpg');
+  try {
+    await fs.writeFile(input, bytes);
+    const run = (args) => new Promise((resolve, reject) => {
+      const p = spawn(args[0], args.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '', err = '';
+      p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
+      p.on('error', reject);
+      p.on('close', code => (code === 0 ? resolve(out) : reject(new Error(`${args[0]}: ${err.trim().split('\n').pop() || code}`))));
+    });
+    const seconds = Number(await run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', input]).catch(() => '')) || 0;
+    // A webm from a browser recorder often carries no duration: then one frame a second, the first four.
+    const rate = seconds > 0.5 ? `4/${seconds.toFixed(3)}` : '1';
+    await run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-vf', `fps=${rate},scale=640:-2,tile=2x2`, '-frames:v', '1', '-q:v', '4', output]);
+    return await fs.readFile(output);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /** Of the clips filed under a gesture, those whose own name or tags say it (a Wave, not the Handshake filed as a wave), else all. */
 export function byGestureWord(list, gesture) {
   const g = String(gesture || '').toLowerCase();
@@ -4432,6 +4457,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       if (r === 'no page') return `I take the ${what(ask.kind)} from what the AvatarX page shows, and no page is open right now. Open it and ask again.`;
       return `${ask.kind === 'clip' ? 'Recorded a video' : 'Took a photo'}. It's in Captures; say "send me the last ${what(ask.kind)}" to get it on Telegram.`;
     }
+    if (ask.action === 'look') return this.lookAtCapture(ask, av);
     const all = await av.capturesOnAvatarX();
     if (all === null) return null;
     const list = all.filter(c => !ask.kind || c.kind === ask.kind);
@@ -4468,6 +4494,31 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     this.logger.info(`botsandborgs: sent ${sent} AvatarX capture(s) to the owner on Telegram`);
     if (!sent) return `I couldn't fetch the ${what(ask.kind)} from AvatarX.`;
     return `Sent ${sent === 1 ? `the newest ${what(picked[0].kind)}` : `${sent} ${what(ask.kind, 2)}`} to your Telegram.${ask.count === 'all' && list.length > 10 ? ' (The 10 newest; ask for more if you want them.)' : ''}`;
+  }
+
+  /**
+   * "Show the agent" a capture (AvatarX 0.4.64): the photo, or four frames across a video tiled in time order, read by
+   * the vision model; the answer is spoken in the room, so a few plain sentences.
+   */
+  async lookAtCapture(ask, av) {
+    const pm = this.agent?.providerManager;
+    if (!pm?.analyzeImage) return "I can't look at pictures right now: no vision model is set up.";
+    let f;
+    try { f = await av.captureFileFromAvatarX(ask.id); }
+    catch (e) { if (e.status === 404) return "That capture isn't there any more."; throw e; }
+    if (!f?.data?.length) return null;
+    const video = ask.kind === 'clip' || /^video\//.test(f.type || '');
+    let image = f.data, mimeType = f.type || 'image/jpeg';
+    if (video) { image = await videoContactSheet(f.data); mimeType = 'image/jpeg'; }
+    const name = this.agent?.config?.name || 'the assistant';
+    const prompt = (video ? 'These are four frames from a short video, in time order: top left, top right, bottom left, bottom right. ' : '') +
+      `The owner took this ${video ? 'video' : 'photo'} with the camera in his 3D/VR space${ask.name ? ` ("${ask.name}")` : ''} and asks ${name} what it sees. ` +
+      `Answer as ${name}, speaking to him, in English, in two or three short plain sentences: what is in it${video ? ' and what happens' : ''}, ` +
+      'the people or avatars and what they are doing, anything notable. No lists, no markdown, nothing you cannot see.';
+    const out = await pm.analyzeImage(image, prompt, { mimeType });
+    const said = String(out?.content || out?.text || out || '').trim();
+    this.logger.info(`botsandborgs: looked at AvatarX capture ${ask.id} (${video ? 'video' : 'photo'})`);
+    return said || "I looked, but I couldn't make anything of it.";
   }
 
   /**
