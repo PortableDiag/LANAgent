@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.981] - 2026-12-04
+
+### Fixed
+- A grab on AvatarX with no page open no longer claims to hold the thing: with the page closed there is no body to hold it, and AvatarX's grab answer says so (`page_open: false`, its next build). ALICE asks for the page to be opened instead.
+
 ## [2.25.980] - 2026-12-04
 
 ### Fixed

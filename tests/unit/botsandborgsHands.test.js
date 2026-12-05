@@ -28,7 +28,7 @@ async function withAvatarX(state, fn) {
   const server = http.createServer((req, res) => {
     calls.push(`${req.method} ${req.url}`);
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(req.method === 'GET' ? state : { ok: true }));
+    res.end(JSON.stringify(req.method === 'GET' ? state : { ok: true, ...(state.page_open === false ? { page_open: false } : {}) }));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avx-hands-'));
@@ -57,5 +57,17 @@ test('"pick up the newspaper" with nothing to pick up is answered, never sent on
   await withAvatarX(train, async () => {
     assert.equal(await p.handsByWords('pick up the umbrella'), "There's no umbrella here. In the Night Train Carriage I can pick up the newspaper, the cup of coffee.");
     assert.equal(await p.handsByWords('what are you holding?'), "I'm holding the newspaper in my right hand.");
+  });
+});
+
+test('a grab with no page open says so instead of claiming to hold it (page_open, AvatarX 4784 #191)', async () => {
+  const p = new BotsAndBorgsPlugin({});
+  p.logger = { info() {}, warn() {} };
+  const room = (extra) => ({ background: 'night-train', ...extra, sets: [{ id: 'night-train', title: 'Night Train Carriage', marks: [], grabbables: [{ node: 'newspaper', label: 'newspaper' }] }] });
+  await withAvatarX(room({ page_open: false }), async () => {
+    assert.match(await p.handsByWords('pick up the newspaper'), /page isn't open.*hold the newspaper/);
+  });
+  await withAvatarX(room({}), async () => {
+    assert.equal(await p.handsByWords('pick up the newspaper'), 'Holding the newspaper.');
   });
 });

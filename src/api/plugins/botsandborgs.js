@@ -4328,9 +4328,11 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       if (!room.room) return `There's nothing to pick up where I am. Things to hold are in rooms like the Night Train or the Diner: say "go to the Night Train".`;
       return here.length ? `There's no ${asked[1].trim()} here. In the ${room.room} I can pick up the ${here.join(', the ')}.` : `There's nothing to pick up in the ${room.room}.`;
     }
-    await grabOnAvatarX(grab.thing);
+    const got = await grabOnAvatarX(grab.thing);
     if (grab.thing === 'none') return 'Put it back.';
     const t = room.grabbables.find(g => g.node === grab.thing);
+    // No page open, no body to hold it (AvatarX 4784 #191: the grab answer says page_open from the next build).
+    if (got?.page_open === false) return `The AvatarX page isn't open, so I have no hands to hold the ${String(t?.label || grab.thing).replace(/^(?:the|an?) /i, '')} with. Open it and I'll pick it up.`;
     this.logger.info(`botsandborgs: holding the ${t?.label || grab.thing} in ${room.room} on AvatarX`);
     return `Holding the ${String(t?.label || grab.thing).replace(/^(?:the|an?) /i, '')}.`;
   }
