@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import BotsAndBorgsPlugin, { pictureType } from '../../src/api/plugins/botsandborgs.js';
+import BotsAndBorgsPlugin, { pictureType, roomForFrame } from '../../src/api/plugins/botsandborgs.js';
 import { PluginSettings } from '../../src/models/PluginSettings.js';
 
 PluginSettings.getCached = async () => null;
@@ -15,12 +15,18 @@ const owner = { userId: 'web-user' };
 
 // A fake AvatarX behind the client's own fetchFn hook: nothing leaves the box.
 let opts;
-function avatarx({ frames = [{ node: 'Painting_Piano', label: 'painting over the piano' }, { node: 'Screen_1', label: 'screen' }], status = 200, why = '', captures = [] } = {}) {
+const SETS = [
+  { id: 'grand-dining', title: 'Grand Dining Room', pictures: [{ node: 'Painting_Piano', label: 'painting over the piano' }], screens: [{ node: 'Screen_1', label: 'screen' }] },
+  { id: 'board-room', title: 'Board Room at Night', screens: [{ node: 'Wall_TV', label: 'wall screen' }] },
+  { id: 'arcade', title: 'Retro Arcade', screens: [{ node: 'A1', label: 'arcade screen 1' }, { node: 'A2', label: 'screen' }] },
+  { id: 'bakery', title: 'Bakery' }];
+function avatarx({ frames = [{ node: 'Painting_Piano', label: 'painting over the piano' }, { node: 'Screen_1', label: 'screen' }], status = 200, why = '', captures = [], background = 'grand-dining' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ax-frames-'));
   fs.writeFileSync(path.join(dir, 'key'), 'k');
   const calls = [];
   const fetchFn = async (url, { method, body, headers }) => {
     calls.push({ method, url: String(url), type: headers?.['Content-Type'], size: body?.length });
+    if (/\/state$/.test(url)) return { ok: true, status: 200, json: async () => ({ background, sets: SETS }) };
     if (/\/captures$/.test(url)) return { ok: true, status: 200, json: async () => ({ captures }) };
     const shot = String(url).match(/\/captures\/(.+)$/);
     if (shot) return { ok: true, status: 200, bytes: async () => Buffer.concat([jpg, Buffer.from(shot[1])]), type: 'image/jpeg' };
@@ -47,7 +53,7 @@ test('the attached photo goes up in the frame he named, as its own image type', 
   const r = await plugin().frameCommand({ frame: 'painting over the piano', _context: { ...owner, attachedFile: { filename: 'selfie.jpg', mimeType: 'image/jpeg', base64: jpg.toString('base64') } } });
   assert.equal(r.success, true, r.error);
   const post = calls.find(c => c.method === 'POST');
-  assert.match(post.url, /\/agent\/v1\/pictures\?frame=painting\+over\+the\+piano$/);
+  assert.match(post.url, /\/agent\/v1\/pictures\?frame=painting\+over\+the\+piano$/, 'the room showing has it: no set named');
   assert.equal(post.type, 'image/jpeg');
   assert.equal(post.size, jpg.length);
   assert.match(r.result, /Only your own AvatarX page/);
@@ -98,10 +104,10 @@ test('a painted picture when he describes one', async () => {
 
 test('take down, list, and AvatarX\'s own reason when a frame is unknown', async () => {
   let calls = avatarx();
-  let r = await plugin().frameCommand({ take_down: true, frame: 'screen', set: 'dining', _context: owner });
+  let r = await plugin().frameCommand({ take_down: true, frame: 'screen', set: 'the dining room', _context: owner });
   assert.equal(r.success, true);
-  assert.match(calls[0].url, /\?set=dining&frame=screen$/);
-  assert.equal(calls[0].method, 'DELETE');
+  const del = calls.find(c => c.method === 'DELETE');
+  assert.match(del.url, /\?set=grand-dining&frame=screen$/, 'his name for the room, AvatarX\'s id');
   avatarx();
   r = await plugin().frameCommand({ list: true });
   assert.match(r.result, /Grand Dining Room:\n- painting over the piano\n- screen/);
@@ -111,4 +117,35 @@ test('take down, list, and AvatarX\'s own reason when a frame is unknown', async
   avatarx({ status: 400, why: 'no frame called "mirror" (frames: painting over the piano, screen)' });
   r = await plugin().frameCommand({ frame: 'mirror', _context: { ...owner, attachedFile: { mimeType: 'image/jpeg', base64: jpg.toString('base64') } } });
   assert.match(r.error, /AvatarX said: no frame called "mirror"/);
+});
+
+test('the room: his name for it, the room showing, or the one room that has the frame he named', () => {
+  assert.deepEqual(roomForFrame({ room: 'the dining room' }, SETS, 'nebula'), { set: 'grand-dining' });
+  assert.deepEqual(roomForFrame({ room: 'board room' }, SETS, 'nebula'), { set: 'board-room' });
+  assert.deepEqual(roomForFrame({ room: 'Grand Dining Room' }, SETS, null), { set: 'grand-dining' });
+  assert.match(roomForFrame({ room: 'kitchen' }, SETS, null).error, /can't find a room called "kitchen".*Grand Dining Room/);
+  assert.match(roomForFrame({ room: 'bakery' }, SETS, null).error, /Bakery has no frames/);
+  // The room showing has the frame: nothing named (AvatarX takes the room showing).
+  assert.deepEqual(roomForFrame({ frame: 'painting over the piano' }, SETS, 'grand-dining'), { set: null });
+  // A built-in background (nebula, no spec): the one room with that frame.
+  assert.deepEqual(roomForFrame({ frame: 'the painting over the piano' }, SETS, 'nebula'), { set: 'grand-dining' });
+  assert.deepEqual(roomForFrame({ frame: 'wall screen' }, SETS, 'arcade'), { set: 'board-room' }, 'the arcade has no wall screen');
+  // Two rooms have a "screen": not guessed.
+  assert.match(roomForFrame({ frame: 'screen' }, SETS, 'nebula').error, /Say which room/);
+  assert.match(roomForFrame({}, SETS, 'nebula').error, /Say which room: Grand Dining Room, Board Room at Night, Retro Arcade/);
+  assert.match(roomForFrame({}, SETS, 'bakery').error, /Say which room/);
+});
+
+test('"which frames are there" in a room without any names the rooms that have them', async () => {
+  avatarx({ background: 'nebula' });
+  const r = await plugin().frameCommand({ list: true });
+  assert.equal(r.success, true);
+  assert.match(r.result, /Say which room: Grand Dining Room, Board Room at Night, Retro Arcade/);
+});
+
+test('in nebula, "put my selfie in the painting over the piano" goes to the Grand Dining Room', async () => {
+  const calls = avatarx({ background: 'nebula', captures: [{ id: 'p1', kind: 'photo' }] });
+  const r = await plugin().frameCommand({ frame: 'painting over the piano', _context: owner });
+  assert.equal(r.success, true, r.error);
+  assert.match(calls.find(c => c.method === 'POST').url, /\?set=grand-dining&frame=painting\+over\+the\+piano$/);
 });

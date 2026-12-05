@@ -382,6 +382,14 @@ export async function framesOnAvatarX({ set = null, ...opts } = {}) {
   return call('GET', `/agent/v1/pictures${set ? `?set=${encodeURIComponent(set)}` : ''}`);
 }
 
+/** The rooms AvatarX has (their specs, frames included) and the one showing: { background, sets } or 'not connected'. */
+export async function roomsOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const st = await call('GET', '/agent/v1/state');
+  return { background: st?.background || null, sets: Array.isArray(st?.sets) ? st.sets : [] };
+}
+
 /**
  * Put a picture (JPEG, PNG or WebP bytes, at most 15 MB) in a frame: `frame` is a node, a label or the owner's words
  * ("painting over the piano"), "all", or empty for the room's first. Returns { room, frames, picture }. A 400 carries

@@ -63,6 +63,34 @@ export function pictureType(b) {
   return null;
 }
 
+/**
+ * Which AvatarX room a frame request means. `room`: the owner's name for it ("the dining room", "Grand Dining Room",
+ * "grand-dining"). Without one: the room showing, unless it has no such frame (or no frames, e.g. a built-in
+ * background like nebula) and exactly one room has the frame he named. → { set } (null = the room showing) or { error }.
+ */
+export function roomForFrame({ room = null, frame = '' } = {}, sets = [], background = null) {
+  const w = (x) => String(x || '').toLowerCase().replace(/[-_]+/g, ' ').replace(/^the /, '').replace(/\s+room$/, '').replace(/\s+/g, ' ').trim();
+  const framesOf = (x) => [...(x.pictures || []), ...(x.screens || [])].filter(f => f?.node);
+  const withFrames = sets.filter(x => framesOf(x).length);
+  const named = withFrames.map(x => x.title || x.id).join(', ');
+  if (room) {
+    const r = w(room);
+    const hit = sets.find(x => w(x.id) === r || w(x.title) === r)
+      || sets.find(x => w(x.title).includes(r) || w(x.id).includes(r) || (r.length > 3 && r.includes(w(x.title))));
+    if (!hit) return { error: `I can't find a room called "${room}". Rooms with frames: ${named || 'none'}.` };
+    if (!framesOf(hit).length) return { error: `${hit.title || hit.id} has no frames for pictures. Rooms with frames: ${named || 'none'}.` };
+    return { set: hit.id };
+  }
+  const f = w(frame);
+  const has = (x) => framesOf(x).some(fr => w(fr.label) === f || w(fr.node) === f);
+  const here = sets.find(x => x.id === background);
+  if (here && framesOf(here).length && (!f || f === 'all' || has(here))) return { set: null };
+  const there = f && f !== 'all' ? withFrames.filter(has) : [];
+  if (there.length === 1) return { set: there[0].id };
+  if (here && framesOf(here).length) return { set: null }; // AvatarX names the frames it has
+  return { error: `The room showing has no frames for pictures. Say which room: ${named || 'none have frames'}.` };
+}
+
 /** AvatarX's own reason for a refused frame (no such frame, no frames in this room, too big), said plainly. */
 function frameError(e) {
   const why = String(e?.message || '').match(/\((.*)\)\s*$/)?.[1];
@@ -970,9 +998,16 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    */
   async frameCommand({ frame = '', set = null, take_down, list, prompt, _context = {} } = {}) {
     const ax = await import('../../services/avatar/avatarx.js');
-    const room = set ? String(set) : null;
-    const words = (r) => (r.frames || []).map(f => f.label || f.node).filter(Boolean);
-    if (list === true || list === 'true') {
+    const listing = list === true || list === 'true';
+    // His own room, on his own page: only he changes it (never a contact, another agent or a meeting guest), and a
+    // refused ask never reaches AvatarX.
+    if (!listing && !ownerChannel(_context)) return { success: false, error: 'Only my owner can change the pictures in the room.' };
+    const rooms = await ax.roomsOnAvatarX(this.avatarxOpts).catch(() => null);
+    if (rooms === 'not connected') return { success: false, error: 'AvatarX is not set up here.' };
+    const picked = rooms ? roomForFrame({ room: set, frame }, rooms.sets, rooms.background) : { set: set || null };
+    if (picked.error) return listing ? { success: true, result: picked.error } : { success: false, error: picked.error };
+    const room = picked.set;
+    if (listing) {
       const r = await ax.framesOnAvatarX({ set: room, ...this.avatarxOpts });
       if (r === 'not connected') return { success: false, error: 'AvatarX is not set up here.' };
       if (!r.frames?.length) {
@@ -982,8 +1017,6 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const lines = r.frames.map(f => `- ${f.label || f.node}${f.picture ? ' (your picture)' : ''}`);
       return { success: true, result: `Frames in ${r.title || r.room}:\n${lines.join('\n')}` };
     }
-    // His own room, on his own page: only he changes it (never a contact, another agent or a meeting guest).
-    if (!ownerChannel(_context)) return { success: false, error: 'Only my owner can change the pictures in the room.' };
     const said = String(frame || '').trim();
     if (take_down === true || take_down === 'true') {
       try {

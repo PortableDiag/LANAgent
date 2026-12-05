@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.997] - 2026-12-05
+
+### Fixed
+- Picture frames find the room. The owner's name for a room ("the dining room", "board room") resolves to AvatarX's room. With no room named, and a room showing that lacks the frame (a built-in background such as nebula has none), the one room that has the named frame is used, so "put my selfie in the painting over the piano" reaches the Grand Dining Room. When two rooms share the frame's name, ALICE asks which room instead of guessing. "Which frames are there" in a room without any names the rooms that have them.
+
 ## [2.25.996] - 2026-12-05
 
 ### Added
