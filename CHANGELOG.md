@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1004] - 2026-12-05
+
+### Changed
+- Selfies through the Bots & Borgs camera phone (AvatarX 0.4.75+, VRM Props Pack 1.6). When the body showing can hold the phone, the selfie is the phone-selfie move taken through the phone's front lens at the thumb's tap; a body whose hand is too small for the full-size phone, or a page without the phone, keeps the plain portrait. With no room named, the room showing is used. Same rule as AvatarX's own plugin.
+
 ## [2.25.1003] - 2026-12-05
 
 ### Added

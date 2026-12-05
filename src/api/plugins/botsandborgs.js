@@ -5046,7 +5046,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!shot?.data?.length) return "I couldn't take a selfie just now.";
     const where = room ? ` in the ${room.title || room.id}` : '';
     await tg.bot.telegram.sendPhoto(tg.authorizedUserId, { source: Buffer.from(shot.data), filename: 'selfie.png' }, { caption: `Me${where}` });
-    this.logger.info(`botsandborgs: sent a selfie${where} (${ask.framing || 'portrait'}) to the owner on Telegram`);
+    this.logger.info(`botsandborgs: sent a selfie${where} (${shot.lens ? 'through the camera phone' : ask.framing || 'portrait'}) to the owner on Telegram`);
     return `Sent you a selfie${where} on Telegram.`;
   }
 

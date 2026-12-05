@@ -703,11 +703,39 @@ export async function deleteCaptureOnAvatarX(id, opts = {}) {
  * needed). POST /agent/v1/video { name: a move, still: true, framing, background, role } → { data: Buffer, type } or
  * 'not connected'. 409 while another render runs.
  */
-export async function selfieOnAvatarX({ room = null, framing = 'portrait', role = 'personal', move = 'nod', ...opts } = {}) {
+export async function selfieOnAvatarX({ room = null, framing = 'portrait', role = 'personal', move = null, ...opts } = {}) {
   const call = await connect(opts);
   if (!call) return 'not connected';
-  const body = { name: move, still: true, framing, role, ...(room ? { background: room } : {}) };
-  return call('POST', '/agent/v1/video', JSON.stringify(body), 'application/json', { raw: true });
+  const st = await call('GET', '/agent/v1/state').catch(() => ({}));
+  const body = { name: move || 'nod', still: true, framing, role };
+  // AvatarX 0.4.75+: with the Bots & Borgs camera phone (#4784 280) a real selfie, the phone held out and the picture
+  // taken through its front lens at the thumb's tap, when the body showing can hold it; else the page's camera.
+  const have = new Set(st?.animations || []);
+  const phone = ['phone-selfie', 'bnb-phone-selfie'].find(n => have.has(n));
+  if (!move && phone && phoneFits(st, role)) Object.assign(body, { name: phone, lens: 'front_lens' });
+  const bg = room || st?.background || null;
+  if (bg) body.background = bg;
+  const r = await call('POST', '/agent/v1/video', JSON.stringify(body), 'application/json', { raw: true });
+  return { ...r, lens: body.lens || null };
+}
+
+/**
+ * Does the role's body hold the camera phone? Its own fit says so; else the pack's list of bodies it does not fit (a
+ * hand too small for the full-size phone) says not; else the prop's own clips. Same rule as AvatarX's plugin 0.2.30.
+ */
+export function phoneFits(st = {}, role = 'personal') {
+  const aid = (st.role_avatars || {})[role] || st.active;
+  const a = (st.avatars || []).find(x => x.id === aid) || {};
+  const p = (st.props || []).find(x => x.name === 'camera_phone');
+  if (!p) return false;
+  const keys = ['phone-selfie', 'bnb-phone-selfie'];
+  const fit = (p.fits || {})[a.sha256 || ''] || {};
+  if (fit.unsupported) return false;
+  if (keys.some(k => k in (fit.clips || {}))) return true;
+  for (const u of p.unsupported || []) {
+    if (a.store && (u.bodies || []).includes(a.store) && (!(u.clips || []).length || keys.some(k => u.clips.includes(k)))) return false;
+  }
+  return keys.some(k => k in (p.clips || {}));
 }
 
 export async function takeCaptureOnAvatarX(kind = 'photo', { seconds = null, ...opts } = {}) {

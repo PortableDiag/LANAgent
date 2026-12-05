@@ -172,7 +172,7 @@ test('a selfie: the personal body, portrait by default, in the room he named, se
   const sent = withTelegram(p);
   const r = await p.captureByWords(captureRequest('take a selfie in the dining room'));
   assert.equal(r, 'Sent you a selfie in the Grand Dining Room on Telegram.');
-  assert.deepEqual(asked, { name: 'nod', still: true, framing: 'portrait', role: 'personal', background: 'grand-dining' });
+  assert.deepEqual(asked, { name: 'nod', still: true, framing: 'portrait', role: 'personal', background: 'grand-dining' }, 'no camera phone on this page: the page camera');
   assert.deepEqual(sent, [{ to: 42, size: 7, caption: 'Me in the Grand Dining Room' }]);
   assert.ok(calls.some(c => /\/video$/.test(c.url)));
 });
@@ -196,4 +196,31 @@ test('selfie words: his own selfie or one the camera took are not the agent\'s s
   assert.equal(captureRequest('send me the selfie you took').action, 'send');
   assert.equal(captureRequest('send me a video of you dancing'), null);
   assert.equal(roomNamed('dining', [{ id: 'grand-dining', title: 'Grand Dining Room' }]).id, 'grand-dining');
+});
+
+import { phoneFits } from '../../src/services/avatar/avatarx.js';
+// AvatarX 0.4.75+: a selfie through the camera phone's front lens, only where the body holds the phone.
+test('the camera phone: used when the body holds it, not for a hand too small, and not without the prop', () => {
+  const props = [{ name: 'camera_phone', clips: { 'phone-selfie': {} }, fits: { shaT: { clips: { 'phone-selfie': {} } } },
+    unsupported: [{ bodies: ['racer-blue'], clips: ['phone-selfie'], reason: 'hand too small' }] }];
+  const st = (store, sha = 'x') => ({ role_avatars: { personal: 'a1' }, avatars: [{ id: 'a1', store, sha256: sha }], props });
+  assert.equal(phoneFits(st('core')), true, 'the prop\'s own clip');
+  assert.equal(phoneFits(st('racer-blue')), false, 'listed as too small');
+  assert.equal(phoneFits(st('racer-blue', 'shaT')), true, 'its own fit says it holds one (the 0.6 phone)');
+  assert.equal(phoneFits({ ...st('core'), props: [] }), false);
+});
+
+test('a selfie with the camera phone: the phone-selfie move through its front lens, in the room showing', async () => {
+  const calls = avatarx();
+  let asked;
+  selfieAnswer = (b) => { asked = b; return { ok: true, status: 200, bytes: async () => Buffer.from('PNG'), type: 'image/png' }; };
+  const p = plugin();
+  withTelegram(p);
+  const ax = await import('../../src/services/avatar/avatarx.js');
+  const r = await ax.selfieOnAvatarX({ ...p.avatarxOpts, fetchFn: async (url, init) => /\/state$/.test(url)
+    ? { ok: true, status: 200, json: async () => ({ background: 'arcade', animations: ['nod', 'phone-selfie'], role_avatars: { personal: 'a1' }, avatars: [{ id: 'a1', store: 'core' }], props: [{ name: 'camera_phone', clips: { 'phone-selfie': {} } }] }) }
+    : p.avatarxOpts.fetchFn(url, init) });
+  assert.deepEqual(asked, { name: 'phone-selfie', still: true, framing: 'portrait', role: 'personal', lens: 'front_lens', background: 'arcade' });
+  assert.equal(r.lens, 'front_lens');
+  assert.ok(calls.length);
 });
