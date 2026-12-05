@@ -190,3 +190,11 @@ test('AvatarX 0.4.59: room grabbables, props and worn are read; wear and grab po
   assert.deepEqual(bodies(/\/agent\/v1\/wear$/), [{ prop: 'king_crown', off: true }, { prop: 'queen_crown' }]);
   assert.deepEqual(bodies(/\/agent\/v1\/grab$/), [{ thing: 'mug' }]);
 });
+
+test('escape room steps name their marks: open-jar on the niche is an aka', async () => {
+  const state = { background: 'desert-tomb', animations: ['arcade-play-loop'], sets: [{ id: 'desert-tomb', title: 'Desert Tomb',
+    marks: [{ id: 'main' }, { id: 'use-jar', use: ['play', 'stand'], uses: { clip: 'arcade-play-loop', label: 'stone niche', node: 'niche_frame' } }],
+    adventure: { steps: [{ id: 'open-jar', mark: 'use-jar' }, { id: 'take-scarab', mark: 'use-jar' }, { id: 'dial', mark: 'use-dial' }] } }] };
+  const r = await roomUsesOnAvatarX(rig(state).opts);
+  assert.deepEqual(r.things[0].aka, ['niche frame', 'open jar', 'take scarab']);
+});

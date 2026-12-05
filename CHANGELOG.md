@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.976] - 2026-12-04
+
+### Added
+- Escape rooms by voice (AvatarX 0.4.60): "turn the dial", "open the jar", "turn the mirror", "push the sarcophagus lid" use the room's puzzle pieces. Turn/rotate/push/pull/press act on a thing the room has; "turn around" or "turn on the lights" stay ordinary. A puzzle step's name ("open jar") also names the spot it is played at.
+
 ## [2.25.975] - 2026-12-04
 
 ### Fixed

@@ -98,7 +98,8 @@ export function useRequest(text, things = [], { pointed = null } = {}) {
   // Table things (the Night Train's newspaper and cup, 3910 #8228-#8231): "read the newspaper", "drink your coffee",
   // "pick up the cup". These verbs are everyday speech ("read me the news"), so they act only on a thing this room has,
   // never answer "there's no X here".
-  const HANDS = '(?:read|reading|drink|drinking|sip|sipping|pick up|pick (?:it|that|this|them) up|grab|hold|holding|take|eat|eating|open|look at|flip through)';
+  // turn/push/pull/press: an escape room's dial, mirror, lever (adventure/1, desert-tomb).
+  const HANDS = '(?:read|reading|drink|drinking|sip|sipping|pick up|pick (?:it|that|this|them) up|grab|hold|holding|take|eat|eating|open|look at|flip through|turn|rotate|push|pull|press)';
   if (!verb && new RegExp(` ${HANDS} `).test(said)) {
     const r = useRequest(raw.replace(/\bpick (it|that|this|them) up\b/gi, 'use $1').replace(new RegExp(`\\b${HANDS}\\b`, 'gi'), 'use'), things, { pointed });
     if (r?.mark && r.mark !== 'none') return r;

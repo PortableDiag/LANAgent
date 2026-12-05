@@ -284,3 +284,17 @@ test('grabRequest: the room thing named, a drink or the paper, pointing; ordinar
   for (const s of ['read me the news', 'take a seat', 'tell me about the book club']) assert.equal(grabRequest(s, train), null, s);
   assert.equal(grabRequest('pick up the newspaper', []), null);
 });
+
+// Escape rooms (adventure/1, Desert Tomb, 4784 #111/#142): the steps are uses of marks; players turn, open, push.
+test('escape room: turn the dial, open the jar, turn the mirror; ordinary turns stay ordinary', () => {
+  const tomb = [{ mark: 'use-dial', label: 'code dial', aka: ['dial panel', 'dial'], verbs: ['play'] },
+    { mark: 'use-jar', label: 'stone niche', aka: ['niche frame', 'open jar', 'take scarab'], verbs: ['play'] },
+    { mark: 'use-sarcophagus', label: 'sarcophagus lid', aka: ['sarcophagus', 'place scarab'], verbs: ['play'] },
+    { mark: 'use-mirror', label: 'bronze mirror', aka: ['mirror pivot', 'mirror'], verbs: ['play'] },
+    { mark: 'seat-bench', label: 'stone bench', verbs: ['sit'] }];
+  assert.deepEqual(useRequest('turn the dial', tomb), { mark: 'use-dial' });
+  assert.deepEqual(useRequest('open the jar', tomb), { mark: 'use-jar' });
+  assert.deepEqual(useRequest('turn the mirror', tomb), { mark: 'use-mirror' });
+  assert.deepEqual(useRequest('push the sarcophagus lid', tomb), { mark: 'use-sarcophagus' });
+  for (const s of ['turn around', 'turn on the lights', 'pull up a chair', 'press play']) assert.equal(useRequest(s, tomb), null, s);
+});
