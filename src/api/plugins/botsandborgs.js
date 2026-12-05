@@ -1799,14 +1799,24 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const manifest = await fs.readFile(path.join(this.vrmDir(), 'manifest.json'), 'utf8').then(JSON.parse).catch(() => []);
       const names = [];
       let added = 0;
+      const tooBig = [];
+      // A file AvatarX refused for its size is not sent again until it changes: 7 outfits over its 200 MB cap were read
+      // and uploaded on every sync (2026-12-04).
+      this._tooBigForAvatarX = this._tooBigForAvatarX || new Set();
       for (const o of shown) {
         const m = manifest.find(x => x.id === o.modelId);
         if (!m?.file) continue;
         names.push(m.name || o.modelId);
-        const r = await pushModelToAvatarX(o.modelId, { link: link.id, activate: false, vrmDir: this.vrmDir() }).catch(e => { this.logger.warn(`botsandborgs: ${o.name} not lent to AvatarX: ${e.message}`); return 'failed'; });
+        const big = `${o.modelId}:${o.sha256 || m.file}`;
+        if (this._tooBigForAvatarX.has(big)) { tooBig.push(o.name); continue; }
+        const r = await pushModelToAvatarX(o.modelId, { link: link.id, activate: false, vrmDir: this.vrmDir() }).catch(e => {
+          if (/\b400\b.*\bover\b.*\b[MG]B\b/i.test(e.message)) { this._tooBigForAvatarX.add(big); tooBig.push(o.name); return 'too big'; }
+          this.logger.warn(`botsandborgs: ${o.name} not lent to AvatarX: ${e.message}`); return 'failed';
+        });
         if (r === 'not connected') return;
-        if (r !== 'failed') added++;
+        if (r !== 'failed' && r !== 'too big') added++;
       }
+      if (tooBig.length) this.logger.info(`botsandborgs: AvatarX takes no file this big, so not in the picker: ${tooBig.join(', ')}`);
       // Never prune from an empty list: a manifest that could not be read is not "he allows nothing".
       const removed = names.length ? await pruneLentAvatars(link.id, names) : [];
       this.logger.info(`botsandborgs: AvatarX body picker: ${added} of ${shown.length} lent bod${shown.length === 1 ? 'y' : 'ies'} from ${link.owner || link.id}${Array.isArray(removed) && removed.length ? `, ${removed.length} no longer allowed removed` : ''}`);

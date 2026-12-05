@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.984] - 2026-12-04
+
+### Fixed
+- A linked body AvatarX refuses for its size (its 200 MB cap) is not read and uploaded again on every link sync; one info line names them. The first live run put 38 of 45 outfits in the owner's picker; the 7 Survival Girl outfits are over the cap.
+
 ## [2.25.983] - 2026-12-04
 
 ### Added

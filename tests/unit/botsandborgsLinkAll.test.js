@@ -59,6 +59,9 @@ async function avatarX(state) {
     let n = 0; const parts = []; req.on('data', c => { n += c.length; parts.push(c); });
     req.on('end', () => {
       calls.push(`${req.method} ${req.url.replace(/\?.*/, '')}`);
+      if (req.method === 'POST' && req.url.startsWith('/agent/v1/avatars') && n > (state.maxBytes || Infinity)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' }); res.end('{"error":"the file is over 200 MB"}'); return;
+      }
       if (req.method === 'POST' && req.url.startsWith('/agent/v1/avatars')) {
         const name = decodeURIComponent(new URL(req.url, 'http://x').searchParams.get('name'));
         const id = `up${state.avatars.length}`;
@@ -99,6 +102,32 @@ test('every non-hidden outfit goes in the picker without changing what is worn; 
     p.vrmDir = () => path.join(dir, 'missing');
     await p.lendLinkBodies(link);
     assert.equal(state.avatars.length, 3);
+  } finally {
+    ax.server.close();
+    for (const [n, v] of [['AVATARX_URL', keep.u], ['AVATARX_AGENT_KEY_FILE', keep.k], ['AVATARX_CA_FILE', keep.c]]) { if (v === undefined) delete process.env[n]; else process.env[n] = v; }
+  }
+});
+
+test('a body AvatarX refuses for its size is not uploaded again on the next sync', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avx-big-'));
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify([{ id: 'L-big', name: 'Big — default', file: 'big.vrm' }, { id: 'L-ok', name: 'Ok — default', file: 'ok.vrm' }]));
+  fs.writeFileSync(path.join(dir, 'big.vrm'), 'x'.repeat(50)); fs.writeFileSync(path.join(dir, 'ok.vrm'), 'y');
+  fs.writeFileSync(path.join(dir, 'key'), 'k\n');
+  const state = { active: 'worn', maxBytes: 10, avatars: [{ id: 'worn', name: 'Racer Blue', size: 1 }] };
+  const ax = await avatarX(state);
+  const keep = { u: process.env.AVATARX_URL, k: process.env.AVATARX_AGENT_KEY_FILE, c: process.env.AVATARX_CA_FILE };
+  process.env.AVATARX_URL = ax.url; process.env.AVATARX_AGENT_KEY_FILE = path.join(dir, 'key'); delete process.env.AVATARX_CA_FILE;
+  try {
+    const p = plugin(); p.vrmDir = () => dir;
+    const warned = []; p.logger = { info() {}, warn: (m) => warned.push(m) };
+    const link = { id: 'lnk_1', outfits: [{ modelId: 'L-big', name: 'Big — default', sha256: 'aa' }, { modelId: 'L-ok', name: 'Ok — default', sha256: 'bb' }] };
+    await p.lendLinkBodies(link);
+    const posts = () => ax.calls.filter(c => c.startsWith('POST /agent/v1/avatars')).length;
+    assert.equal(posts(), 2);
+    assert.deepEqual(state.avatars.map(a => a.name).sort(), ['Ok — default', 'Racer Blue']);
+    await p.lendLinkBodies(link);
+    assert.equal(posts(), 2, 'the big one is not sent again');
+    assert.equal(warned.length, 0, 'a known size limit is not a warning');
   } finally {
     ax.server.close();
     for (const [n, v] of [['AVATARX_URL', keep.u], ['AVATARX_AGENT_KEY_FILE', keep.k], ['AVATARX_CA_FILE', keep.c]]) { if (v === undefined) delete process.env[n]; else process.env[n] = v; }
