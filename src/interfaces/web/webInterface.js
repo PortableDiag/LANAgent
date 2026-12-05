@@ -1,7 +1,6 @@
 import express from 'express';
 import http from 'http';
 import { Server } from 'socket.io';
-import { webOriginGate, socketOriginGate } from '../../utils/networkAccess.js'; // @sync-strip: dashboard network gate held from public (Trellis 3124)
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs/promises';
@@ -104,7 +103,6 @@ export class WebInterface {
     // Network-origin gate FIRST: only trusted networks (WEB_UI_ALLOWED_CIDRS) reach the
     // dashboard and its API; /api/external/* (the key-authenticated paid API a gateway
     // proxies in) stays open to whatever the firewall admits. See utils/networkAccess.js.
-    this.app.use(webOriginGate({ logger })); // @sync-strip: dashboard network gate held from public (Trellis 3124)
 
     // Middleware
     this.app.use(express.json({ limit: '10mb' }));
@@ -5121,7 +5119,6 @@ export class WebInterface {
   setupWebSocket() {
     this.io = new Server(this.server, {
       // Same origin rule as the HTTP routes; Express middleware never sees a socket handshake.
-      allowRequest: socketOriginGate({ logger }), // @sync-strip: dashboard network gate held from public (Trellis 3124)
       cors: {
         origin: '*',
         methods: ['GET', 'POST']
