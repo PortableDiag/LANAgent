@@ -242,3 +242,23 @@ test('the real fetcher hands AvatarX refusal text to the error (2.25.973 promise
     assert.deepEqual([...f.data], [0x89, 0x50, 0x4e, 0x47]); assert.equal(f.type, 'image/png');
   } finally { server.close(); }
 });
+
+test('a changed lent body replaces its older copies; other links and unlent bodies stay (2026-12-04: 4 Tsukushi)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avx-lent-'));
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify([{ id: 'store-t', name: 'Tsukushi', file: 't.vrm' }]));
+  fs.writeFileSync(path.join(dir, 't.vrm'), 'new-bytes!');
+  const keyFile = path.join(dir, 'key'); fs.writeFileSync(keyFile, 'k\n');
+  const state = { active: 'old1', avatars: [
+    { id: 'old1', name: 'Tsukushi', size: 3, link: 'lnk_a' }, { id: 'old2', name: 'Tsukushi', size: 4, link: 'lnk_a' },
+    { id: 'other', name: 'Tsukushi', size: 5, link: 'lnk_b' }, { id: 'mine', name: 'Tsukushi', size: 6 }] };
+  const calls = [];
+  const fetchFn = async (url, o) => {
+    calls.push(`${o.method} ${String(url).replace(/^http:\/\/[^/]+/, '').replace(/\?.*/, '')}`);
+    return { ok: true, status: 200, json: async () => (o.method === 'GET' ? state : o.method === 'POST' ? { avatar: { id: 'new1' } } : {}) };
+  };
+  const opts = { url: 'http://127.0.0.1:8795', keyFile, vrmDir: dir, fetchFn, link: 'lnk_a' };
+  assert.equal(await pushModelToAvatarX('store-t', opts), 'updated');
+  const del = calls.filter(c => c.startsWith('DELETE'));
+  assert.deepEqual(del, ['DELETE /agent/v1/avatars/old1', 'DELETE /agent/v1/avatars/old2']);
+  assert.ok(calls.indexOf('PATCH /agent/v1/state') < calls.indexOf(del[0]), 'the new copy shows before the old goes');
+});

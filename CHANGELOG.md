@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.982] - 2026-12-04
+
+### Fixed
+- When the store changes a body lent through a link, the older copies on AvatarX come off once the new one is showing, so the owner's body picker holds one of each (it had four Tsukushi and two Maid Girl). Only that link's copies go; bodies not lent are left for the owner, as before.
+
 ## [2.25.981] - 2026-12-04
 
 ### Fixed

@@ -342,7 +342,7 @@ export async function pushModelToAvatarX(modelId, {
     const up = await call('POST', `/agent/v1/avatars?name=${encodeURIComponent(name)}${link ? `&link=${encodeURIComponent(link)}` : ''}`, bytes, 'application/octet-stream');
     id = up.avatar?.id;
     if (!id) throw new Error('AvatarX answered an upload with no id');
-    if (same.length) logger.info(`AvatarX: ${name} changed (${size} bytes); older copies left to remove in AvatarX Settings: ${same.map(a => a.id).join(', ')}`);
+    if (same.some(a => !(link && a.link === link))) logger.info(`AvatarX: ${name} changed (${size} bytes); older copies left to remove in AvatarX Settings: ${same.filter(a => !(link && a.link === link)).map(a => a.id).join(', ')}`);
   }
   // The owner's saved look on a lent body (AvatarX 0.4.5+: lent bodies only), sent only when AvatarX holds another one:
   // every sync sent it again for a look that had not changed (8 times in 40 minutes, 2026-11-23).
@@ -351,10 +351,22 @@ export async function pushModelToAvatarX(modelId, {
   else if (!look && clearLook && link && holds) await call('PATCH', '/agent/v1/state', JSON.stringify({ looks: { [id]: null } })).catch(e => logger.warn(`AvatarX: look not taken off ${name}: ${e.message}`));
   await sendBodyName(call, id, modelId, state);
   await sendBlocked(call, id, modelId, state); // before it shows
-  if (state.active === id) return 'unchanged';
-  await call('PATCH', '/agent/v1/state', JSON.stringify({ active: id }));
-  logger.info(`AvatarX: now showing ${name} (${id})`);
-  return 'updated';
+  const changed = state.active !== id;
+  if (changed) {
+    await call('PATCH', '/agent/v1/state', JSON.stringify({ active: id }));
+    logger.info(`AvatarX: now showing ${name} (${id})`);
+  }
+  // Older copies of a lent body (a store fix changed the bytes) come off: the agent's key may delete a lent body
+  // (0.4.5). Four Tsukushi and two Maid Girl sat in the owner's picker (2026-12-04). Only the same link's copies,
+  // never the one now showing, never a body that is not lent.
+  if (link) {
+    for (const old of same.filter(a => a.id !== id && a.link === link)) {
+      await call('DELETE', `/agent/v1/avatars/${encodeURIComponent(old.id)}`)
+        .then(() => logger.info(`AvatarX: older copy of ${name} removed (${old.id})`))
+        .catch(e => logger.warn(`AvatarX: older copy of ${name} not removed: ${e.message}`));
+    }
+  }
+  return changed ? 'updated' : 'unchanged';
 }
 
 /**
