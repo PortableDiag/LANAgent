@@ -54,7 +54,7 @@ test('an owned set is found with its media checked, the mark suits a spoken vide
 
 test('sets go to AvatarX as stored zips, once; an older AvatarX gets none', async () => {
   const { pushSetsToAvatarX, backgroundOnAvatarX } = await import('../../src/services/avatar/avatarx.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axs-')); const keyFile = path.join(dir, 'k'); fs.writeFileSync(keyFile, 'k'); const media = path.join(dir, 'b.jpg'); fs.writeFileSync(media, 'a picture');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axs-')); const keyFile = path.join(dir, 'k'); fs.writeFileSync(keyFile, 'k'); fs.mkdirSync(path.join(dir, 'set')); const media = path.join(dir, 'set', 'b.jpg'); fs.writeFileSync(media, 'a picture');
   const sets = [{ spec: spec('sunset-beach-360', 'Sunset Beach 360', 'b.jpg', { sha256: sha(Buffer.from('a picture')) }), mediaPath: media }];
   let held = []; const sent = [];
   const fetchFn = async (u, o) => { if (o.method === 'GET') return { ok: true, status: 200, json: async () => ({ sets: held, backgrounds: ['nebula'], background: 'nebula' }) }; sent.push({ m: o.method, u: String(u), body: o.body }); return { ok: true, status: 200, json: async () => ({}) }; };
@@ -65,6 +65,12 @@ test('sets go to AvatarX as stored zips, once; an older AvatarX gets none', asyn
   held = [{ id: 'sunset-beach-360' }]; await pushSetsToAvatarX(sets, { ...opts, sent: first }); assert.equal(sent.length, 1, 'not again');
   await pushSetsToAvatarX([{ ...sets[0], spec: { ...sets[0].spec, camera: { main: { arc_deg: [-36, 36] } } } }], { ...opts, sent: first }); assert.equal(sent.length, 2, 'a new version');
   held = undefined; assert.equal(await pushSetsToAvatarX(sets, opts), 'unsupported');
+  // An escape room ships a second glb (adventure states_file): it goes in the zip too, and its arrival re-sends the set.
+  fs.writeFileSync(path.join(dir, 'set', 'b-states.glb'), 'later states'); fs.writeFileSync(path.join(dir, 'set', 'set.json'), '{}');
+  held = [{ id: 'sunset-beach-360' }]; const again = await pushSetsToAvatarX(sets, { ...opts, sent: first }); assert.equal(sent.length, 3, 'the extra file is new');
+  const z2 = await JSZip.loadAsync(sent.at(-1).body); assert.deepEqual(Object.keys(z2.files).sort(), ['b-states.glb', 'b.jpg', 'set.json']);
+  assert.equal(await z2.file('b-states.glb').async('string'), 'later states');
+  await pushSetsToAvatarX(sets, { ...opts, sent: again }); assert.equal(sent.length, 3, 'not again');
   held = [{ id: 'sunset-beach-360' }]; assert.deepEqual(await backgroundOnAvatarX('sunset-beach-360', opts), { before: 'nebula' }); assert.equal(JSON.parse(sent.at(-1).body).background, 'sunset-beach-360'); assert.equal(await backgroundOnAvatarX('moon', opts), null);
 });
 

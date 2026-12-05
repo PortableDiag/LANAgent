@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.975] - 2026-12-04
+
+### Fixed
+- Rooms that ship more than one file reach AvatarX whole. An escape room's second glb (its later states: the open niche, the lit disc, the open door) was left out, so its puzzles never showed their results. Every file beside the room's own goes in the zip, and a room already sent goes again once.
+
 ## [2.25.974] - 2026-12-04
 
 ### Added

@@ -363,13 +363,20 @@ export async function pushSetsToAvatarX(sets, { sent = {}, ...opts } = {}) {
   const there = new Set(state.sets.map(s => s.id));
   const out = {};
   for (const { spec, mediaPath } of sets) {
-    const key = `${spec.sha256 || ''}:${JSON.stringify(spec).length}:${JSON.stringify(spec.lights || null).length}:${JSON.stringify(spec.camera || null)}`;
+    // Every other file the set ships beside its glb goes too: an escape room's states_file (adventure/1,
+    // desert-tomb-states.glb) was dropped, so the tomb's later states never showed (4784 #142).
+    const dir = path.dirname(mediaPath);
+    const extras = (await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
+      .filter(e => e.isFile() && e.name !== 'set.json' && e.name !== path.basename(mediaPath) && e.name !== spec.file && !e.name.startsWith('.'))
+      .map(e => e.name).sort();
+    const key = `${spec.sha256 || ''}:${JSON.stringify(spec).length}:${JSON.stringify(spec.lights || null).length}:${JSON.stringify(spec.camera || null)}${extras.length ? `:${extras.join(',')}` : ''}`;
     if (there.has(spec.id) && sent[spec.id] === key) { out[spec.id] = key; continue; }
     try {
       const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       zip.file('set.json', JSON.stringify(spec));
       zip.file(spec.file, await fs.readFile(mediaPath));
+      for (const name of extras) zip.file(name, await fs.readFile(path.join(dir, name)));
       await call('POST', '/agent/v1/sets', await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' }), 'application/zip');
       out[spec.id] = key;
       logger.info(`AvatarX: added the set ${spec.title || spec.id}`);
