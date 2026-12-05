@@ -1209,6 +1209,17 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       this.logger.info(`botsandborgs: live ${pass.slug} updated ${target.variant} (${done.gallery.sizeMB} MB, ETag ${pass.etag || 'none'})${done.worn ? ', worn: AvatarX given it' : ''}`);
       report.push({ slug: pass.slug, status: 'updated', worn: done.worn, sizeMB: done.gallery.sizeMB, model: done.gallery.id });
     }
+    // Once per start: a body updated while another was worn (before 2.25.999 only the worn one reached AvatarX) gets
+    // its current file into the picker. pushModelToAvatarX matches by name and size, so a current copy costs one read.
+    this._heldRefreshed ||= new Set();
+    const worn = this.agent?.agentModel?.activeVRMModel;
+    for (const pass of passes) {
+      if (this._heldRefreshed.has(pass.slug)) continue;
+      this._heldRefreshed.add(pass.slug);
+      const ids = new Set((await this.libraryItems().catch(() => [])).filter(i => i.variant === pass.slug || this.productBase(i.variant) === pass.slug)
+        .flatMap(i => i.files.filter(f => f.kind === 'vrm' && f.modelId).map(f => f.modelId)));
+      for (const id of ids) if (id !== worn) await this.refreshHeldOnAvatarX(id);
+    }
     // Saved last, and by slug, so a pass the store listed meanwhile is not lost.
     const latest = await this.livePasses();
     for (const p of passes) { const at = latest.findIndex(x => x.slug === p.slug); if (at >= 0) latest[at] = p; else latest.push(p); }
@@ -3483,6 +3494,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * Put new model bytes in an owned item: its library file, its gallery model (same id), and AvatarX when worn.
    * Identical bytes change nothing. Returns { changed, worn, gallery }.
    */
+  /** A body AvatarX already holds by name gets this file, without being shown; one it does not hold is never added. */
+  async refreshHeldOnAvatarX(modelId, label = modelId) {
+    const { pushModelToAvatarX } = await import('../../services/avatar/avatarx.js');
+    const r = await pushModelToAvatarX(modelId, { activate: false, onlyIfHeld: true, ...this.avatarxOpts })
+      .catch(e => { this.logger.warn(`botsandborgs: AvatarX picker copy of ${label} not refreshed: ${e.message}`); return null; });
+    return r;
+  }
+
   async replaceModel(item, buffer) {
     readVrmInfo(buffer);
     const file = item.files.find(f => f.kind === 'vrm');
@@ -3498,9 +3517,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const next = { ...item, files: file ? item.files.map(f => f === file ? entry : f) : [...item.files, entry] };
     await this.saveLibraryItem(next, { keepPlace: true });
     const worn = gallery.id === this.agent?.agentModel?.activeVRMModel;
+    const { pushModelToAvatarX } = await import('../../services/avatar/avatarx.js');
     if (worn) {
-      const { pushModelToAvatarX } = await import('../../services/avatar/avatarx.js');
       await pushModelToAvatarX(gallery.id).catch(e => this.logger.warn(`botsandborgs: AvatarX not given the new ${item.variant}: ${e.message}`));
+    } else {
+      // Not worn, but in the owner's AvatarX body picker: the new file goes there too, not shown (the 13 anime avatars
+      // grew to 1.65 m on 2026-12-05 while ALICE wore a lent body; picking Racer Blue would have shown the old height).
+      await this.refreshHeldOnAvatarX(gallery.id, item.variant);
     }
     return { changed: true, worn, gallery };
   }

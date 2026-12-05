@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.999] - 2026-12-05
+
+### Fixed
+- A live model update now also reaches the AvatarX body picker when the model is not the one worn. Before, only the worn body was sent, so the 13 anime avatars' new 1.65 m files (store, 2026-12-05) stayed old in the picker while a lent body was worn, and picking Racer Blue showed the old height. The new file goes in without being shown. A body AvatarX does not hold is never added. Once per start, every live model that is not worn is checked, which catches up copies updated earlier.
+
 ## [2.25.998] - 2026-12-05
 
 ### Changed

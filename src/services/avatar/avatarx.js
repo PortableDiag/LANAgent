@@ -321,7 +321,8 @@ export async function pushModelToAvatarX(modelId, {
   link = null,
   look = null,
   clearLook = false, // the owner picked the plain outfit: a look left on this lent body comes off (AvatarX takes null, 2119 #612)
-  activate = true // false: put it in the owner's body picker without showing it (every lent body, store 0.90)
+  activate = true, // false: put it in the owner's body picker without showing it (every lent body, store 0.90)
+  onlyIfHeld = false // true: only refresh a body AvatarX already holds by this name; never add a new one ('not held')
 } = {}) {
   const call = await connect({ url, keyFile, caFile, fetchFn });
   if (!call) return 'not connected';
@@ -337,6 +338,7 @@ export async function pushModelToAvatarX(modelId, {
   // Only its size is needed unless it goes up: a linked body is 200 to 900 MB, and this runs on every sync.
   const { size } = await fs.stat(path.join(vrmDir, model.file));
   const same = (state.avatars || []).filter(a => a.name === name);
+  if (onlyIfHeld && !same.length) return 'not held';
   let id = same.find(a => a.size == null || Number(a.size) === size)?.id;
   if (!id) {
     // A body lent through a store link (AvatarX 0.4.5): tagged, so the agent may remove it when the owner unlinks.
