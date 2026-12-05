@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.978] - 2026-12-04
+
+### Added
+- Props kept on and held (store 0.89.3, AvatarX 0.4.59+): each prop sent to AvatarX carries the store's `keep_on` (where it rests when worn or carried, the finger grip, and its own build such as the closed book). Owned props that are only held, with no clip (beach ball, football, soccer ball, gnome), go to AvatarX too, so they can be held in VR. ALICE sends these itself; it needs no store plugin.
+
 ## [2.25.977] - 2026-12-04
 
 ### Added

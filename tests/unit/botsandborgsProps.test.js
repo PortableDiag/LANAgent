@@ -160,6 +160,30 @@ test('AvatarX gets each owned prop: the .glb, then an attach naming its AvatarX 
   assert.equal(d.calls.length, 0);
 });
 
+test('keep_on rides in the attach; a held-only prop goes up with clips {}; a keep_on build file goes beside it', async () => {
+  const { pushPropsToAvatarX } = await import('../../src/services/avatar/avatarx.js');
+  const vrm = tmp();
+  fs.mkdirSync(path.join(vrm, 'props', 'p'), { recursive: true });
+  fs.writeFileSync(path.join(vrm, 'props', 'p', 'book.glb'), Buffer.from('glTFbook'));
+  fs.writeFileSync(path.join(vrm, 'props', 'p', 'book_closed.glb'), Buffer.from('glTFshut'));
+  const lib = tmp(); fs.writeFileSync(path.join(lib, 'beach-ball.glb'), Buffer.from('glTFball'));
+  const listed = [{ file: 'store/x/book-read-flip.vrma', props: [{ prop: 'book', file: 'props/p/book.glb', bone: 'leftHand', position: [0, 0, 0], rotation: [0, 0, 0] }] }];
+  const bookKeep = { hand: 'left', placements: { standard: { bone: 'leftHand', file: 'book_closed.glb' } } };
+  const ballKeep = { hand: 'right', held: true, placements: { standard: { bone: 'rightHand' } } };
+  const a = await avatarxStub({ props: [] });
+  const keepOn = new Map([['book', bookKeep], ['beach-ball', ballKeep]]);
+  assert.deepEqual(await pushPropsToAvatarX(listed, vrm, { ...a.opts, keepOn, heldOnly: [{ name: 'beach-ball', file: path.join(lib, 'beach-ball.glb') }] }), ['book', 'beach-ball']);
+  const posts = a.calls.filter(c => c.method === 'POST');
+  const attach = (n) => posts.filter(c => c.url.endsWith(`name=${n}`) && c.type === 'application/json').map(c => JSON.parse(c.body))[0];
+  assert.deepEqual(attach('book').keep_on, bookKeep);
+  assert.deepEqual(attach('beach-ball'), { clips: {}, keep_on: ballKeep });
+  assert.ok(posts.some(c => /name=book&file=book_closed\.glb$/.test(c.url)), 'the closed book build goes up');
+  // keep_on already held the same: no new attach.
+  const b = await avatarxStub({ props: [{ name: 'book', rev: '8-1', files: { book_closed: '8-2' }, clips: { 'book-read-flip': { bone: 'leftHand', position: [0, 0, 0], rotation: [0, 0, 0] } }, keep_on: bookKeep }] });
+  await pushPropsToAvatarX(listed, vrm, { ...b.opts, keepOn });
+  assert.equal(b.calls.filter(c => c.method === 'POST').length, 0);
+});
+
 test('a placement made to scale (scale_with body, ref_hips) sizes to this body by its STANDING hips; others stay real size', async () => {
   const { bodyScale, standingHips } = await import('../../src/interfaces/web/public/lib/vrm-props.js');
   const vrm = (y) => ({ humanoid: { normalizedRestPose: { hips: { position: [0, y, 0] } } }, scene: { scale: { y: 1 } } });

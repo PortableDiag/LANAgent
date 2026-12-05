@@ -3463,14 +3463,34 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       .catch(e => { this.logger.warn(`botsandborgs: AvatarX clips not added: ${e.message}`); return null; });
     if (Array.isArray(pushed)) this.logger.info(`botsandborgs: AvatarX holds ${pushed.length} bought clips`);
     await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
-    if (withProps) {
+    // Where each prop stays when kept on (store 0.89.3 keep_on), and the owned props that are only held, with no clip.
+    const { keepOn, heldOnly } = await this.keepOnProps(items).catch(e => { this.logger.warn(`botsandborgs: keep_on not read: ${e.message}`); return { keepOn: new Map(), heldOnly: [] }; });
+    if (withProps || heldOnly.length) {
       const { pushPropsToAvatarX } = await import('../../services/avatar/avatarx.js');
-      const props = await pushPropsToAvatarX(listed, this.vrmDir())
+      const props = await pushPropsToAvatarX(listed, this.vrmDir(), { keepOn, heldOnly })
         .catch(e => { this.logger.warn(`botsandborgs: AvatarX props not added: ${e.message}`); return null; });
       if (Array.isArray(props)) this.logger.info(`botsandborgs: AvatarX holds ${props.length} props`);
       else if (props === 'unsupported') this.logger.warn('botsandborgs: this AvatarX is older than props (0.3.16); the 3D pages and videos still show them');
     }
     return listed;
+  }
+
+  /**
+   * The store's keep_on for every prop (GET /api/props, store 0.89.3+): Map(prop name -> keep_on), and the owned props
+   * that have keep_on but no clip ([{ name, file }], from the bought pack's folder), so AvatarX can hold them in VR.
+   */
+  async keepOnProps(items = []) {
+    const r = await this.api('get', '/api/props');
+    const list = Array.isArray(r?.props) ? r.props : [];
+    const keepOn = new Map(list.filter(p => p?.prop && p.keep_on).map(p => [p.prop, p.keep_on]));
+    const owned = new Set(items.map(i => i.variant));
+    const heldOnly = [];
+    for (const p of list) {
+      if (!p?.prop || !p.keep_on || (p.clips || []).length || !p.file || !owned.has(p.buy?.variant)) continue;
+      const file = path.join(this.libraryDir(), safeName(p.buy.variant), path.basename(p.file));
+      if (await fs.stat(file).then(() => true).catch(() => false)) heldOnly.push({ name: p.prop, file });
+    }
+    return { keepOn, heldOnly };
   }
 
   /** Play an owned clip on the agent's 3D body: by name ("rumba"), by what it is for ("wave", "dance"), or any one. */

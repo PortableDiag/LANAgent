@@ -138,7 +138,7 @@ export function avatarxClipInfo(entry, packEntry = {}) {
  * its placements differ. One prop failing is logged and the rest go on. Returns the prop names AvatarX holds, or
  * 'not connected'. An AvatarX older than props answers 404 and gets nothing: 'unsupported'.
  */
-export async function pushPropsToAvatarX(listed, vrmDir, opts = {}) {
+export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), heldOnly = [], ...opts } = {}) {
   const byProp = new Map();
   for (const c of Array.isArray(listed) ? listed : []) {
     // AvatarX shows a prop whenever its clip plays, with no request to ask: on-request props (the mic) stay off it.
@@ -156,6 +156,11 @@ export async function pushPropsToAvatarX(listed, vrmDir, opts = {}) {
       for (const k of ['scale', 'scale_with', 'ref_hips', 'show', 'prop_loop', 'prop_anim']) if (p[k] != null) at[k] = p[k];
       byProp.get(name).clips[avatarxClipName(c.file)] = at;
     }
+  }
+  // Props held with no clip of their own (store 0.89.3 keep_on: beach-ball, gnome): AvatarX shows them in VR Things.
+  for (const h of heldOnly) {
+    const name = avatarxClipName(h.name);
+    if (name && !byProp.has(name)) byProp.set(name, { prop: name, file: h.file, clips: {}, not: new Map(), families: [] });
   }
   if (!byProp.size) return [];
   const call = await connect(opts);
@@ -182,7 +187,18 @@ export async function pushPropsToAvatarX(listed, vrmDir, opts = {}) {
       const families = Object.fromEntries(want.families.map(({ name: n, ...f }) => [n, f]));
       const sort = (l) => JSON.stringify((l || []).map(e => [[...e.bodies].sort(), [...(e.clips || [])].sort(), e.reason || '']).sort());
       const seats = (f) => JSON.stringify(Object.entries(f || {}).map(([n, x]) => [n, [...(x.bodies || [])].sort(), x.bone, x.position, x.rotation, x.scale ?? 1, x.file ? avatarxClipName(String(x.file).replace(/\.glb$/i, '')) : null]).sort());
-      const more = sort(not) !== sort(there?.unsupported) || seats(families) !== seats(there?.families);
+      // Where the prop stays when kept on (store keep_on, AvatarX 0.4.59 worn props): passed as the store gives it.
+      const keep = keepOn.get(want.prop) || null;
+      const more = sort(not) !== sort(there?.unsupported) || seats(families) !== seats(there?.families)
+        || JSON.stringify(keep) !== JSON.stringify(there?.keep_on ?? null);
+      // A keep_on placement may name its own build (book_closed.glb, a body's crown fit): it goes up beside the prop.
+      const keepFiles = new Set([...Object.values(keep?.placements || {}), ...Object.values(keep?.bodies || {})].map(x => x?.file).filter(Boolean));
+      for (const b of keepFiles) {
+        const build = await fs.readFile(path.join(path.dirname(want.file), b)).catch(() => null);
+        if (!build) continue;
+        if (String(there?.files?.[avatarxClipName(b.replace(/\.glb$/i, ''))] || '').startsWith(`${build.length}-`)) continue;
+        await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(b)}`, build, 'application/octet-stream');
+      }
       const builds = new Set(want.families.map(f => f.file).filter(Boolean));
       for (const b of builds) {
         const build = await fs.readFile(path.join(path.dirname(want.file), b));
@@ -190,7 +206,7 @@ export async function pushPropsToAvatarX(listed, vrmDir, opts = {}) {
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(b)}`, build, 'application/octet-stream');
       }
       if (!there || changed || more) {
-        const full = { clips: want.clips, ...(not.length ? { unsupported_on: not } : {}), ...(want.families.length ? { families } : {}) };
+        const full = { clips: want.clips, ...(not.length ? { unsupported_on: not } : {}), ...(want.families.length ? { families } : {}), ...(keep ? { keep_on: keep } : {}) };
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}`, JSON.stringify(full));
       }
       done.push(name);
