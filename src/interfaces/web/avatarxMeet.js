@@ -120,6 +120,9 @@ export function createAvatarXMeetRouter(agent, { fetch: f = globalThis.fetch, en
   router.post('/voice-session', async (req, res) => {
     if (!isMeetingRequest(req)) return res.status(403).json({ error: 'meeting key required' });
     if (!env.OPENAI_API_KEY) return res.status(503).json({ error: 'no voice key on this agent' });
+    // Others see the agent in a meeting: never its private detailed (18+) body.
+    import('../../services/avatar/avatarx.js').then(m => m.standardBodyOnAvatarX(agent?.agentModel?.activeVRMModel || null))
+      .catch(e => logger.warn(`AvatarX meeting: standard body not checked: ${e.message}`));
     const room = Array.isArray(req.body?.room) ? req.body.room.map(cleanName).filter(Boolean).slice(0, 12) : [];
     const meeting = String(req.body?.meeting || '').replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 80);
     const name = agent?.config?.name || env.AGENT_NAME || 'the assistant';

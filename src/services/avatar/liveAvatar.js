@@ -74,6 +74,8 @@ export async function avatars(d = dirs()) {
   const out = [];
   for (const m of Array.isArray(list) ? list : []) {
     if (!m?.id || !m.file) continue;
+    // A private (detailed, 18+) body is not offered here: the live avatar is seen by others (it only shows on AvatarX).
+    if (m.private === true || String(m.id).endsWith('-detailed')) continue;
     const file = path.join(d.vrm, path.basename(m.file));
     const st = await fs.stat(file).catch(() => null);
     if (st) out.push({ id: String(m.id), name: String(m.name || m.id), file, size: st.size });

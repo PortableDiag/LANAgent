@@ -100,6 +100,8 @@ function rig({ download, variantPrice = 1500, vrm = 'nova', slug = 'vrm-mm-bear'
   fs.writeFileSync(path.join(p.vrmRoot, 'manifest.json'), JSON.stringify([{ id: 'nova', file: 'nova.vrm' }]));
   const product = { slug, title: 'Bear — VRM Avatar', collection: '3d-avatars', variants: [{ id: slug, label: 'VRM avatar', price_cents: 1200 }, { id: `${slug}-stickers`, label: 'Sticker set (12)', price_cents: 300 }, { id: `${slug}-bundle`, label: 'Complete bundle', price_cents: 1500 }] };
   p.api = async (m, route) => {
+    // The store before its anatomy setting (2026-12-05): no such route.
+    if (route === '/api/account/anatomy') throw Object.assign(new Error('not_found'), { status: 404 });
     if (route.startsWith('/api/catalog')) return { products: [product] };
     if (route === '/api/quotes') return { quote: { id: 'q1', total_cents: variantPrice } };
     if (route === '/api/crypto') return { assets: [{ symbol: 'USDT', token_address: 'T', decimals: 18, stable: true }] };

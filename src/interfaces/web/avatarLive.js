@@ -30,6 +30,9 @@ export function createLiveAvatar(agent, { d = L.dirs() } = {}) {
   }
 
   async function setActive(id) {
+    // A private (detailed, 18+) body is never worn (see assetLibrary.isPrivateModel).
+    const { isPrivateModel } = await import('../../services/store/assetLibrary.js');
+    if (await isPrivateModel(id, L.dirs().vrm)) throw Object.assign(new Error('that body is private'), { status: 403 });
     const { Agent } = await import('../../models/Agent.js');
     await Agent.updateOne({ name: process.env.AGENT_NAME || 'LANAgent' }, { $set: { activeVRMModel: id } });
     if (agent?.agentModel) agent.agentModel.activeVRMModel = id;

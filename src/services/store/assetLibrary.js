@@ -238,7 +238,7 @@ async function writeAtomic(file, data) {
  * Put a bought model in the gallery. Its id is store-<variant>, so it can never replace a model that was not bought.
  * Installing twice updates the one entry. Returns the manifest entry.
  */
-export async function installVrm(buffer, { variant, name, description = '' }, vrmDir) {
+export async function installVrm(buffer, { variant, name, description = '', private: own = false }, vrmDir) {
   const info = readVrmInfo(buffer);
   const id = `store-${String(variant).toLowerCase().replace(/[^a-z0-9-]+/g, '-')}`;
   const file = `${id}.vrm`;
@@ -248,10 +248,40 @@ export async function installVrm(buffer, { variant, name, description = '' }, vr
     id, name: name || info.title || id, file,
     sizeMB: Math.round(buffer.length / 104857.6) / 10,
     vrmVersion: info.vrmVersion, expressions: info.expressions, boneCount: info.boneCount, springBoneCount: info.springBoneCount,
-    description: description || 'Bought from Bots & Borgs', source: 'botsandborgs'
+    description: description || 'Bought from Bots & Borgs', source: 'botsandborgs',
+    ...(own ? { private: true } : {})
   };
   await addToManifest(entry, vrmDir);
   return entry;
+}
+
+/**
+ * A store avatar's detailed (18+) anatomy file (store anatomy setting, 2026-12-05) is kept apart from the standard one,
+ * as `store-<model>-detailed` with `private: true`: shown only to the owner, never worn, never in a role, never anywhere
+ * another person or a public surface sees it.
+ */
+export const DETAILED_SUFFIX = '-detailed';
+export function detailedModelId(base) { return `store-${String(base).toLowerCase().replace(/[^a-z0-9-]+/g, '-')}${DETAILED_SUFFIX}`; }
+
+/** Is this gallery model private (an owner-only body)? Fails closed: an unreadable manifest counts a -detailed id as private. */
+export async function isPrivateModel(id, vrmDir) {
+  if (!id) return false;
+  if (String(id).endsWith(DETAILED_SUFFIX)) return true;
+  try {
+    const list = JSON.parse(await fs.readFile(path.join(vrmDir, 'manifest.json'), 'utf8'));
+    return (Array.isArray(list) ? list : []).some(m => m.id === id && m.private === true);
+  } catch { return false; }
+}
+
+/** Take a model out of the gallery: its manifest entry and its file. */
+export async function removeFromGallery(id, vrmDir) {
+  const file = path.join(vrmDir, 'manifest.json');
+  const list = JSON.parse(await fs.readFile(file, 'utf8'));
+  const gone = list.find(m => m.id === id);
+  if (!gone) return false;
+  await writeAtomic(file, JSON.stringify(list.filter(m => m.id !== id), null, 2));
+  if (gone.file) await fs.unlink(path.join(vrmDir, path.basename(gone.file))).catch(() => {});
+  return true;
 }
 
 /** Add or update a manifest entry. An unreadable manifest is an error: writing over it would empty the gallery. */

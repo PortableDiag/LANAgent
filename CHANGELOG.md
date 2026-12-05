@@ -2,6 +2,25 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.994] - 2026-12-05
+
+### Changed
+- AvatarX 0.4.71's private detail slot: a detailed (18+) model is now the standard body's own detail file (POST /agent/v1/avatars/{id}/detail), not a second body. AvatarX shows it only on the owner's own signed-in page while `adult_view` is on, and never to a video, the stage, a meeting or any camera. Switching to detailed turns `adult_view` on; switching back to standard removes the detail file and turns the view off. The detail is sent only when its sha256 changes, and never to an AvatarX older than 0.4.71.
+
+## [2.25.993] - 2026-12-05
+
+### Changed
+- Switching an avatar to detailed is one step when the owner asks: `anatomy({ detailed })` sends the store's one-call switch (account key plus the owner's 18+ statement), fetches the detailed file, and shows it on the owner's AvatarX. It stays the private copy and is never the worn model. It works only from the owner's own channels: Telegram, the dashboard, the owner's API key or AvatarX page, TextX devices, and DialX's owner line. It is refused for another agent, a meeting, a contact's thread, an MCP client or a job with no person, and nothing is sent to the store then.
+- The account-page link is no longer given; the owner just asks.
+
+## [2.25.992] - 2026-12-05
+
+### Added
+- Bots & Borgs avatar anatomy setting (store 0.92). When the owner sets an avatar to "detailed" (18+, only in a signed-in browser; no key can), the store serves that account the detailed file at the same URLs. The agent keeps it as a separate private model (`store-<model>-detailed`, `private: true`) and offers it on the owner's own AvatarX as a body to pick. The standard model stays as it was, the one worn and used for every role.
+- A private body is never worn and never given a role. It is not offered on the live avatar page and cannot be made active from the dashboard. When the agent joins an AvatarX meeting, a private body showing there is swapped for the worn standard one. Videos, pictures, Telegram, TextX/DialX and the on-chain avatar keep using the standard models.
+- Fails closed: if the store's anatomy list can't be read, no live model is installed that run. The list is read again before any new model file is installed, and a file the store marks `X-Anatomy: detailed` is always private.
+- `anatomy` command: which avatars are detailed, the account-page link to turn one on (the owner does it; the agent never does), and turning one back to standard (the private copy is removed from the gallery and AvatarX).
+
 ## [2.25.991] - 2026-12-05
 
 ### Fixed

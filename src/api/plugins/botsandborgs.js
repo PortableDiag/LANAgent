@@ -10,7 +10,7 @@ import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } fr
 import { flatWords, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
-import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed } from '../../services/store/assetLibrary.js';
+import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
 import { moodChoices, chooseSticker, stickerCouldFit, wallpaperFor } from '../../services/store/selfUse.js';
 import { motionPrompt, parseMotionScript, readJob, reportFailures, motionTags, motionName } from '../../services/store/animSolve.js';
 import { LINK_ROLES, linkedVariant, linkedModelId, linkedPrefix, contactKey, agentLinks, linkOutfits, readChoice, lockerRef, sha256, linkEnded } from '../../services/store/linkedAgents.js';
@@ -54,6 +54,20 @@ const DEFAULTS = {
   autoRenewLive: true
 };
 const LIVE_RENEW_AHEAD_MS = 3 * 24 * 3600 * 1000;
+/**
+ * A request from the owner's own channel: Telegram (the dashboard refuses anyone else), the web dashboard, the owner's
+ * API key or AvatarX page (openai:, not a meeting), the owner's TextX devices, DialX's owner line. Not another agent
+ * (trellis-peer:), a meeting, a person's thread, an MCP client, or a job with no person.
+ */
+export function ownerChannel(ctx = {}) {
+  const id = String(ctx?.userId || '');
+  if (!id || ctx?.inMeeting || ctx?.meeting || ctx?.interface === 'avatarx-meet') return false;
+  if (/^(trellis-peer|person|mcp|openai:avatarx-meet):/.test(id)) return false;
+  return (!!process.env.TELEGRAM_USER_ID && id === String(process.env.TELEGRAM_USER_ID)) || id === 'web-user' || id === 'dialx-owner'
+    || /^openai:/.test(id) || /^textx:/.test(id);
+}
+/** The answer when a private (detailed, 18+) body is asked to be worn or given a role. */
+export const PRIVATE_BODY = "That body is the detailed (18+) version: it is private, so it only shows on the owner's own AvatarX. I can't wear it or use it anywhere others see me.";
 // Live passes: the store serves the newest version of a model to the pass's key; an unchanged one is a free 304,
 // and a key gets 40 full downloads a day (botsandborgs.com/llms.txt, "Live avatars").
 const LIVE_SYNC_MS = Number(process.env.BOTSANDBORGS_LIVE_SYNC_MS) || 6 * 3600 * 1000;
@@ -365,6 +379,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         examples: ['is there a heart hands animation on bots and borgs', 'find a typing animation you could buy', 'which bots and borgs clip would let you facepalm', 'can you buy a yawn animation']
       },
       {
+        command: 'anatomy',
+        description: 'The avatar anatomy setting at Bots & Borgs (store 0.92): each owned avatar is "standard" (default) or "detailed" (18+). When the owner asks to switch an avatar to detailed, do it in one step (only the owner, on their own channels; never for another agent, a meeting or a contact). The detailed file is the body\'s private detail on the owner\'s own AvatarX page (AvatarX 0.4.71 adult_view): never in a video, photo, meeting or anywhere others see. Standard turns it back.',
+        usage: 'anatomy()  // lists; detailed: "<model slug>" or true (the worn model) switches it to detailed and shows it on AvatarX; standard: "<model slug>" or true (every detailed one) turns it back',
+        examples: ['switch your avatar to detailed', 'switch to the detailed version', 'turn on detailed anatomy for Racer Blue', 'which of your avatars have detailed anatomy', 'turn the detailed body off', 'set your avatar back to standard anatomy']
+      },
+      {
         command: 'live',
         description: 'Live avatar passes from Bots & Borgs: models the store hosts and keeps at their newest version. Lists each pass (model, state, expiry) and checks the store for a newer version now; a new version replaces the installed model, and the worn one everywhere it shows. Buy one with buy({ variant: "<model>-live30" }) (30, 90 or 365 days)',
         usage: 'live({ check: true })  // renew: true (the worn model) or a model slug renews its pass now; fit: true = how the store\'s props fit my body and why one is left off; versions: true lists the kept model versions; pin: "previous" or a version holds the model there; unpin: true follows the newest again',
@@ -442,6 +462,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         case 'library': return await this.library(data);
         case 'use': return await this.useOwned(data);
         case 'findclip': return await this.findClipCommand(data);
+        case 'anatomy': return await this.anatomyCommand(data);
         case 'live': return await this.liveCommand(data);
         case 'plan': return await this.planCommand(data);
         case 'orders': return await this.orders();
@@ -834,6 +855,151 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * the library file and the gallery model, and the worn model reaches AvatarX. 402 = the pass ran out.
    * Returns [{ slug, status: 'unchanged'|'updated'|'same'|'expired'|'error', ... }].
    */
+  /**
+   * The avatars this account set to "detailed" anatomy (store, 2026-12-05: GET /api/account/anatomy; turned on only by
+   * the owner in a signed-in browser after confirming 18+). Their live, order and library files are then the detailed
+   * ones, under the same URLs and a new ETag, with nothing in the download that says so: this list is how ALICE knows.
+   * { ok, detailed: Set(product) }. A store without the route (404) has none. Any other failure is ok: false, and no
+   * model is installed that run (fails closed: a detailed file must never land over the standard one).
+   */
+  async anatomyDetailed(key) {
+    // Never cached: the owner may turn one on at any moment, and a stale "standard" would put a detailed file over
+    // the standard copy.
+    let out;
+    try {
+      const r = await this.api('get', '/api/account/anatomy', { key: key || await this.accountKey() });
+      out = { ok: true, detailed: new Set((Array.isArray(r?.avatars) ? r.avatars : []).filter(a => a?.anatomy === 'detailed' && a.product).map(a => String(a.product))) };
+    } catch (e) {
+      out = e.status === 404 ? { ok: true, detailed: new Set() } : { ok: false, detailed: new Set(), error: e.message };
+    }
+    return out;
+  }
+
+  /** The store marks a detailed file itself (X-Anatomy: detailed), when it does: trusted over the list. */
+  static servedDetailed(headers) { return String(headers?.['x-anatomy'] || '').toLowerCase() === 'detailed'; }
+
+  /**
+   * A detailed live model: installed as its own private gallery model (never over the standard one, which keeps its
+   * last standard version) and offered on the owner's AvatarX as a body to pick, never shown by itself.
+   */
+  async syncDetailedLive(pass, key, product) {
+    const id = detailedModelId(pass.slug);
+    const vrmDir = this.vrmDir();
+    const have = await fs.readFile(path.join(vrmDir, `${id}.vrm`)).then(b => crypto.createHash('sha256').update(b).digest('hex')).catch(() => null);
+    const headers = { 'User-Agent': this.userAgent(), 'X-Live-Key': key };
+    if (pass.detailedEtag && have && have === pass.detailedSha) headers['If-None-Match'] = pass.detailedEtag;
+    const r = await this.fetchLive(pass.vrmUrl, headers);
+    if (r.status === 304) return { slug: pass.slug, status: 'unchanged', detailed: true };
+    if (r.status !== 200) return { slug: pass.slug, status: r.status === 402 ? 'expired' : 'error', detailed: true, error: r.error || `HTTP ${r.status}` };
+    const buffer = Buffer.from(r.data);
+    try { readVrmInfo(buffer); } catch (e) { return { slug: pass.slug, status: 'error', detailed: true, error: `not a VRM (${e.message})` }; }
+    pass.detailedEtag = r.headers?.etag || null;
+    pass.detailedSha = crypto.createHash('sha256').update(buffer).digest('hex');
+    if (have === pass.detailedSha) return { slug: pass.slug, status: 'same', detailed: true };
+    const entry = await this.installDetailed(pass.slug, buffer, product?.title);
+    return { slug: pass.slug, status: 'updated', detailed: true, model: entry.id };
+  }
+
+  /** Keep a detailed model as the private gallery copy and offer it on the owner's AvatarX (not shown). */
+  async installDetailed(base, buffer, productTitle = null) {
+    const title = String(productTitle || base).replace(/\s*[—-]\s*VRM Avatar$/i, '');
+    const entry = await installVrm(buffer, { variant: `${base}-detailed`, name: `${title} (detailed)`, description: 'Detailed anatomy (18+), the owner\'s private body', private: true }, this.vrmDir());
+    // AvatarX 0.4.71: the detailed file is the standard body's private detail file, shown only on the owner's own page
+    // while adult_view is on, and never to a video, the stage, a meeting or a camera. Never a body of its own.
+    const std = await this.standardModelFor(base);
+    const { setDetailOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    const r = std ? await setDetailOnAvatarX(std, path.join(this.vrmDir(), entry.file)).catch(e => { this.logger.warn(`botsandborgs: AvatarX detail for ${base} not set: ${e.message}`); return null; }) : null;
+    this.logger.info(`botsandborgs: ${base}: detailed version kept as the private ${entry.id} (${entry.sizeMB} MB)${r ? `; AvatarX detail on ${std}: ${r}` : ''}; the standard model is unchanged`);
+    return entry;
+  }
+
+  /** The standard gallery model of an avatar: the worn one when it is this avatar, else its owned copy. */
+  async standardModelFor(base) {
+    const worn = this.agent?.agentModel?.activeVRMModel || null;
+    if (worn && this.productBase(worn) === base && !(await isPrivateModel(worn, this.vrmDir()))) return worn;
+    const items = (await this.libraryItems()).filter(i => this.productBase(i.variant) === base);
+    for (const i of items) { const f = i.files.find(x => x.kind === 'vrm' && x.modelId); if (f) return f.modelId; }
+    return null;
+  }
+
+  /** For a download that may hold a model: is this product set to detailed? Throws when the store can't say (fails closed). */
+  async detailedFor(variant) {
+    const anat = await this.anatomyDetailed();
+    if (!anat.ok) throw new Error(`the store's anatomy settings could not be read (${anat.error}), so no model was installed`);
+    const base = this.productBase(variant);
+    return anat.detailed.has(base) ? base : null;
+  }
+
+  /**
+   * The anatomy setting, in words: which avatars are detailed, the account-page link to turn one on (the owner does
+   * that in a browser; no key can), and turning one back to standard (any account credential can).
+   */
+  async anatomyCommand({ standard, detailed, model, _context = {} } = {}) {
+    const key = await this.accountKey().catch(() => null);
+    if (!key) return { success: false, error: 'I have no Bots & Borgs account yet.' };
+    const page = `${BASE}/account`;
+    if (detailed) {
+      // The 18+ statement is the owner's own: only on the owner's channels, never for another agent, a meeting, a
+      // contact or a job with no person behind it.
+      if (!ownerChannel(_context)) return { success: false, error: 'Only my owner can switch my avatars to detailed, and only from their own chat with me.' };
+      const want = detailed === true || detailed === 'true' ? this.productBase(model || this.wornBase() || '') : this.productBase(String(detailed));
+      if (!want) return { success: false, error: 'Which avatar should I switch to detailed?' };
+      try {
+        await this.api('put', `/api/account/anatomy/${encodeURIComponent(want)}`, { key, body: { anatomy: 'detailed', confirm: 'I am 18 or older' } });
+      } catch (e) {
+        if (e.status === 404) return { success: false, error: `${want} has no detailed version at Bots & Borgs (or I don't own it).` };
+        if ([401, 403].includes(e.status)) return { success: false, error: `Bots & Borgs didn't let my key switch it (${e.message}). It may still need a signed-in browser at ${page}.` };
+        throw e;
+      }
+      this.logger.info(`botsandborgs: ${want} switched to detailed at the owner's request`);
+      // Fetch it now and show it on the owner's AvatarX (private; never the worn model).
+      await this.syncLive().catch(e => this.logger.warn(`botsandborgs: live check after the switch failed: ${e.message}`));
+      const id = detailedModelId(want);
+      const has = await fs.stat(path.join(this.vrmDir(), `${id}.vrm`)).then(() => true).catch(() => false);
+      if (!has) return { success: true, result: `${want} is set to detailed at Bots & Borgs. Its file hasn't arrived yet; it shows on your AvatarX when it does.` };
+      // AvatarX shows it on the owner's own page only (adult_view); videos, meetings and cameras keep the plain body.
+      const { adultViewOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const shown = await adultViewOnAvatarX(true).catch(e => { this.logger.warn(`botsandborgs: AvatarX detail view not turned on: ${e.message}`); return null; });
+      return { success: true, result: shown === 'on' ? `Switched to the detailed ${want}. It shows on your own AvatarX page only; videos, photos, meetings and everything else keep the standard body.` : `Switched ${want} to detailed. AvatarX didn't turn the detail view on just now; it's set on the body and shows once the view is on.` };
+    }
+    if (standard) {
+      const now = await this.api('get', '/api/account/anatomy', { key });
+      const want = standard === true || standard === 'true' ? null : this.productBase(String(standard));
+      const targets = (now?.avatars || []).filter(a => a.anatomy === 'detailed' && (!want || a.product === want));
+      if (!targets.length) return { success: true, result: want ? `${want} is already standard.` : 'None of my avatars is set to detailed.' };
+      for (const a of targets) {
+        await this.api('put', `/api/account/anatomy/${encodeURIComponent(a.product)}`, { key, body: { anatomy: 'standard' } });
+        await this.dropDetailed(a.product).catch(e => this.logger.warn(`botsandborgs: detailed ${a.product} not removed: ${e.message}`));
+      }
+      if (targets.length === (now?.avatars || []).filter(a => a.anatomy === 'detailed').length) {
+        const { adultViewOnAvatarX } = await import('../../services/avatar/avatarx.js');
+        await adultViewOnAvatarX(false).catch(() => null);
+      }
+      return { success: true, result: `Set back to standard: ${targets.map(a => a.title || a.product).join(', ')}. The private detailed copy is gone from my gallery and AvatarX.` };
+    }
+    let r;
+    try { r = await this.api('get', '/api/account/anatomy', { key }); }
+    catch (e) { if (e.status === 404) return { success: true, result: 'Bots & Borgs has no anatomy setting yet.' }; throw e; }
+    if (!r?.adult_confirmed) return { success: true, avatars: [], result: 'Every avatar of mine is standard. Ask me to switch one to detailed (18+) and I will; it stays private, on your own AvatarX only.' };
+    const list = (r.avatars || []).map(a => `- ${a.title || a.product}: ${a.anatomy}`);
+    return { success: true, avatars: r.avatars || [], result: `Anatomy of my avatars at Bots & Borgs:\n${list.join('\n') || '- none of mine has a detailed version yet'}\nAsk me to switch one to detailed or back to standard. A detailed body stays private: it only shows on your own AvatarX, never anywhere others see me.` };
+  }
+
+  /** The owner turned "detailed" off: the private copy leaves the gallery and AvatarX. */
+  async dropDetailed(slug) {
+    const id = detailedModelId(slug);
+    const vrmDir = this.vrmDir();
+    const entry = await fs.readFile(path.join(vrmDir, 'manifest.json'), 'utf8').then(JSON.parse).then(l => l.find(m => m.id === id)).catch(() => null);
+    if (!entry) return false;
+    const { removeLentAvatars, clearDetailOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    const std = await this.standardModelFor(slug);
+    if (std) await clearDetailOnAvatarX(std).catch(e => this.logger.warn(`botsandborgs: AvatarX detail for ${slug} not removed: ${e.message}`));
+    await removeLentAvatars(`detailed-${slug}`).catch(e => this.logger.warn(`botsandborgs: the detailed ${slug} not removed from AvatarX: ${e.message}`));
+    await removeFromGallery(id, vrmDir);
+    this.logger.info(`botsandborgs: ${slug} is standard again: its private detailed copy was removed`);
+    return true;
+  }
+
   async syncLive() {
     let passes = await this.livePasses();
     // A pass bought before its key was saved, or whose key came back once only: the store's list has them all.
@@ -841,12 +1007,20 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       passes = await this.refreshLivePasses().catch(e => { this.logger.warn(`botsandborgs: live passes not listed: ${e.message}`); return passes; });
     }
     const report = [];
+    const anatomy = passes.length ? await this.anatomyDetailed() : { ok: true, detailed: new Set() };
+    if (!anatomy.ok) this.logger.warn(`botsandborgs: the store's anatomy settings could not be read (${anatomy.error}); no live model is installed this run`);
     for (const pass of passes) {
       // Saved before 2.25.796 with the key in the URL's query, and the expiry in seconds.
       pass.vrmUrl = liveUrl(pass.vrmUrl, pass.slug);
       pass.expires = liveExpiry(pass.expires);
       let key;
       try { key = decrypt(pass.key); } catch { report.push({ slug: pass.slug, status: 'error', error: 'its key could not be read' }); continue; }
+      if (!anatomy.ok) { report.push({ slug: pass.slug, status: 'error', error: 'anatomy settings unknown' }); continue; }
+      if (anatomy.detailed.has(pass.slug)) {
+        report.push(await this.syncDetailedLive(pass, key, await this.productOf(pass.slug).catch(() => null)).catch(e => ({ slug: pass.slug, status: 'error', detailed: true, error: e.message })));
+        continue;
+      }
+      await this.dropDetailed(pass.slug).catch(e => this.logger.warn(`botsandborgs: detailed ${pass.slug} not removed: ${e.message}`));
       // Every owned copy of this model takes the new version: the plain model AND a bundle that carries it (ALICE
       // wears the bundle's copy; on 2026-11-19 the update went to the plain one only and the worn model stayed old).
       const items = (await this.libraryItems()).filter(i => i.files.some(f => f.kind === 'vrm')
@@ -878,6 +1052,18 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       try { readVrmInfo(buffer); } catch (e) { report.push({ slug: pass.slug, status: 'error', error: `not a VRM (${e.message})` }); continue; }
       pass.etag = r.headers?.etag || null;
       const product = await this.productOf(pass.slug).catch(() => null);
+      // Asked again now the file is here: the owner may have turned detailed on between the first look and this
+      // download. A detailed file goes to the private copy, never over the standard one.
+      const recheck = await this.anatomyDetailed();
+      if (BotsAndBorgsPlugin.servedDetailed(r.headers) || !recheck.ok || recheck.detailed.has(pass.slug)) {
+        if (!recheck.ok && !BotsAndBorgsPlugin.servedDetailed(r.headers)) { report.push({ slug: pass.slug, status: 'error', error: 'anatomy settings unknown' }); pass.etag = null; continue; }
+        pass.etag = null; // the standard ETag is not this file's
+        await this.installDetailed(pass.slug, buffer, product?.title);
+        pass.detailedEtag = r.headers?.etag || null;
+        pass.detailedSha = sha(buffer);
+        report.push({ slug: pass.slug, status: 'updated', detailed: true });
+        continue;
+      }
       const target = item || { variant: pass.slug, title: product?.title || pass.slug, kind: 'vrm', collection: product?.collection || null, order: null, token: null,
         at: new Date().toISOString(), files: [], livePass: pass.variant };
       pass.sha = sha(buffer);
@@ -1371,6 +1557,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         got = { entry };
       } else got = await this.ownedModelEntry(item);
       if (!got) return { success: false, error: "I don't own a model like that. I can buy it first if you want." };
+      if (await isPrivateModel(got.entry.id, this.vrmDir())) return { success: false, error: PRIVATE_BODY };
       await save({ ...roles, [r]: got.entry.id });
       this.logger.info(`botsandborgs: ${r} avatar set to ${got.entry.id}`);
       if (r === 'public' && worn && worn !== got.entry.id) await this.applyPersonalPicture(worn).catch(e => this.logger.warn(`botsandborgs: personal picture not kept: ${e.message}`));
@@ -1995,6 +2182,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
 
   /** Wear a gallery model by id: the active model and AvatarX. Its picture is left alone (a linked model has none). */
   async wearGalleryModel(id, look = null, linkId = null, { plain = false } = {}) {
+    // A private (detailed, 18+) body is never worn: the worn model reaches Telegram, the chain, videos sent to people.
+    if (await isPrivateModel(id, this.vrmDir())) throw new Error(PRIVATE_BODY);
     const { Agent } = await import('../../models/Agent.js');
     await Agent.updateOne({ name: process.env.AGENT_NAME || 'LANAgent' }, { $set: { activeVRMModel: id } });
     if (this.agent?.agentModel) this.agent.agentModel.activeVRMModel = id;
@@ -3090,12 +3279,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const dir = path.join(this.libraryDir(), safeName(variant));
     await fs.mkdir(dir, { recursive: true });
     const files = [];
+    // An avatar the owner set to detailed: its model is the private copy, never this item's (standard) file.
+    const detailed = ['vrm', 'bundle'].includes(kind) || live ? await this.detailedFor(variant) : null;
     for (const d of downloads) {
       const url = typeof d === 'string' ? d : d?.url;
       // A download already fetched and checked (the account library, store 0.29) comes as { buffer, type, filename }.
       if (!url && !d?.buffer) continue;
       const got = d?.buffer ? { buffer: d.buffer, type: d.type || '' } : await this.fetchBytes(url);
       for (const f of await unpack(got.buffer, { type: got.type, kind, filename: typeof d === 'string' ? '' : (d.filename || d.name || '') })) {
+        if (f.kind === 'vrm' && detailed) { await this.installDetailed(detailed, f.buffer, product?.title); continue; }
         await fs.writeFile(path.join(dir, f.name), f.buffer);
         const entry = { name: f.name, kind: f.kind, mime: f.mime, size: f.buffer.length };
         const mood = moodOf(f.name, f.kind);
@@ -3123,6 +3315,11 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       try { applyClipManifest(files, JSON.parse(await fs.readFile(path.join(dir, manifest.name), 'utf8'))); }
       catch (e) { this.logger.warn(`botsandborgs: ${variant} clips.json unreadable: ${e.message}`); }
     }
+    // The standard model already owned stays this item's model.
+    if (detailed) {
+      const prior = (await this.libraryItems()).find(i => i.variant === variant);
+      for (const f of (prior?.files || []).filter(x => x.kind === 'vrm')) if (!files.some(y => y.name === f.name)) files.push(f);
+    }
     const item = { variant, title, kind, collection: product?.collection || null, order: order?.id || null, token: order?.token || null, at: new Date().toISOString(), files };
     if (livePass(bought)) item.livePass = bought;
     if (update) item.at = update.at || item.at;
@@ -3142,7 +3339,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       if (vrm) { buffer = vrm.buffer; break; }
     }
     const next = { ...item, livePass: bought };
-    if (buffer) await this.replaceModel(next, buffer);
+    const detailed = buffer ? await this.detailedFor(item.variant) : null;
+    if (buffer && detailed) { await this.installDetailed(detailed, buffer, item.title); await this.saveLibraryItem(next, { keepPlace: true }); }
+    else if (buffer) await this.replaceModel(next, buffer);
     else await this.saveLibraryItem(next, { keepPlace: true });
     this.logger.info(`botsandborgs: live pass ${bought} keeps ${item.variant} current${buffer ? '' : ' (its download held no model)'}`);
     return (await this.libraryItems()).find(i => i.variant === item.variant) || next;

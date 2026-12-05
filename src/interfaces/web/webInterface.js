@@ -1,6 +1,7 @@
 import express from 'express';
 import http from 'http';
 import { Server } from 'socket.io';
+import { webOriginGate, socketOriginGate } from '../../utils/networkAccess.js'; // @sync-strip: dashboard network gate held from public (Trellis 3124)
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs/promises';
@@ -103,6 +104,7 @@ export class WebInterface {
     // Network-origin gate FIRST: only trusted networks (WEB_UI_ALLOWED_CIDRS) reach the
     // dashboard and its API; /api/external/* (the key-authenticated paid API a gateway
     // proxies in) stays open to whatever the firewall admits. See utils/networkAccess.js.
+    this.app.use(webOriginGate({ logger })); // @sync-strip: dashboard network gate held from public (Trellis 3124)
 
     // Middleware
     this.app.use(express.json({ limit: '10mb' }));
@@ -2607,6 +2609,11 @@ export class WebInterface {
         const { modelId } = req.body;
         if (!modelId || typeof modelId !== 'string') {
           return res.status(400).json({ success: false, error: 'modelId is required' });
+        }
+        // A private (detailed, 18+) body is never the active model: it reaches every surface others see.
+        const { isPrivateModel } = await import('../../services/store/assetLibrary.js');
+        if (await isPrivateModel(modelId, path.join(DATA_PATH, 'vrm-models'))) {
+          return res.status(403).json({ success: false, error: 'That body is private (detailed, 18+): it shows only on your own AvatarX.' });
         }
         const { Agent } = await import('../../models/Agent.js');
         await Agent.updateOne(
@@ -5114,6 +5121,7 @@ export class WebInterface {
   setupWebSocket() {
     this.io = new Server(this.server, {
       // Same origin rule as the HTTP routes; Express middleware never sees a socket handshake.
+      allowRequest: socketOriginGate({ logger }), // @sync-strip: dashboard network gate held from public (Trellis 3124)
       cors: {
         origin: '*',
         methods: ['GET', 'POST']

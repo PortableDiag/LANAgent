@@ -33,6 +33,9 @@ function plugin() {
   p.syncLiveMedia = async () => [];
   p.syncLibrary = async () => [];
   p.takeNewPacks = async () => [];
+  // The store before its anatomy setting (2026-12-05): no such route. Never the real store from a test.
+  const api = p.api.bind(p);
+  p.api = async (m, route, o) => { if (route === '/api/account/anatomy') throw Object.assign(new Error('not_found'), { status: 404 }); return api(m, route, o); };
   return { p, store };
 }
 

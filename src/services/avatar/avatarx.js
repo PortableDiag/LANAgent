@@ -6,6 +6,7 @@
  */
 import fs from 'fs/promises';
 import path from 'path';
+import crypto from 'crypto';
 import https from 'node:https';
 import axios from 'axios';
 import { DATA_PATH } from '../../utils/paths.js';
@@ -368,6 +369,81 @@ export async function pushModelToAvatarX(modelId, {
     }
   }
   return changed ? 'updated' : 'unchanged';
+}
+
+/**
+ * AvatarX 0.4.71: a body's private adult detail file (POST/DELETE /agent/v1/avatars/{id}/detail). AvatarX serves it only
+ * to the owner's own signed-in page while adult_view is on; never to a video, the stage, a meeting or any camera.
+ * The standard model (gallery id) goes up first if AvatarX lacks it (not shown); the detail is sent only when its
+ * sha256 differs from what AvatarX holds. Returns 'set', 'unchanged', 'unsupported' (older AvatarX) or 'not connected'.
+ */
+export async function setDetailOnAvatarX(modelId, detailPath, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const vrmDir = opts.vrmDir || path.join(DATA_PATH, 'vrm-models');
+  await pushModelToAvatarX(modelId, { ...opts, activate: false });
+  const id = await avatarIdFor(call, modelId, vrmDir);
+  if (!id) throw new Error(`AvatarX has no body for ${modelId}`);
+  const bytes = await fs.readFile(detailPath);
+  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+  const state = await call('GET', '/agent/v1/state');
+  if (!('adult_view' in state)) return 'unsupported';
+  if ((state.avatars || []).find(a => a.id === id)?.detail === sha) return 'unchanged';
+  await call('POST', `/agent/v1/avatars/${encodeURIComponent(id)}/detail`, bytes, 'application/octet-stream');
+  logger.info(`AvatarX: private detail file set on ${modelId} (${id})`);
+  return 'set';
+}
+
+/** The detail file comes off the body of `modelId` (the owner set it back to standard). */
+export async function clearDetailOnAvatarX(modelId, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const id = await avatarIdFor(call, modelId, opts.vrmDir || path.join(DATA_PATH, 'vrm-models'));
+  if (!id) return 'none';
+  const state = await call('GET', '/agent/v1/state');
+  if (!(state.avatars || []).find(a => a.id === id)?.detail) return 'none';
+  await call('DELETE', `/agent/v1/avatars/${encodeURIComponent(id)}/detail`);
+  logger.info(`AvatarX: private detail file removed from ${modelId} (${id})`);
+  return 'cleared';
+}
+
+/** The owner's private detail view on their own AvatarX page (state.adult_view). */
+export async function adultViewOnAvatarX(on, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  await call('PATCH', '/agent/v1/state', JSON.stringify({ adult_view: !!on }));
+  return on ? 'on' : 'off';
+}
+
+/** AvatarX's id for a gallery model: same name and same size (as pushModelToAvatarX matches it). */
+async function avatarIdFor(call, modelId, vrmDir) {
+  const manifest = JSON.parse(await fs.readFile(path.join(vrmDir, 'manifest.json'), 'utf8'));
+  const model = manifest.find(m => m.id === modelId);
+  if (!model?.file) return null;
+  const { size } = await fs.stat(path.join(vrmDir, model.file));
+  const state = await call('GET', '/agent/v1/state');
+  const same = (state.avatars || []).filter(a => a.name === (model.name || modelId));
+  return same.find(a => a.size == null || Number(a.size) === size)?.id || null;
+}
+
+/**
+ * Before others see the agent (a meeting): a private detailed (18+) body showing on AvatarX (tagged link
+ * "detailed-<model>") is swapped for the worn standard model. Returns 'swapped', 'fine' or 'not connected'.
+ */
+export async function standardBodyOnAvatarX(wornId, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const state = await call('GET', '/agent/v1/state');
+  const active = (state.avatars || []).find(a => a.id === state.active);
+  if (!active || !String(active.link || '').startsWith('detailed-')) return 'fine';
+  if (wornId) await pushModelToAvatarX(wornId, opts);
+  else {
+    const other = (state.avatars || []).find(a => !String(a.link || '').startsWith('detailed-'));
+    if (!other) throw new Error('no standard body on AvatarX to show');
+    await call('PATCH', '/agent/v1/state', JSON.stringify({ active: other.id }));
+  }
+  logger.info('AvatarX: the private detailed body was showing; the standard one is shown for the meeting');
+  return 'swapped';
 }
 
 /**
