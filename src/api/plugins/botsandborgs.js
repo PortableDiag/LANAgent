@@ -1170,7 +1170,6 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     let r;
     try { r = await this.api('get', '/api/account/anatomy', { key }); }
     catch (e) { if (e.status === 404) return { success: true, result: 'Bots & Borgs has no anatomy setting yet.' }; throw e; }
-    if (!r?.adult_confirmed) return { success: true, avatars: [], result: 'Every avatar of mine is standard. Ask me to switch one to detailed (18+) and I will; it stays private, on your own AvatarX only.' };
     const list = (r.avatars || []).map(a => `- ${a.title || a.product}: ${a.anatomy || 'standard'} body, ${clothingWords(a.clothing, a)}${outfitChoices(a).length ? ` (outfits: ${outfitChoices(a).map(o => o.title).join(', ')})` : ''}`);
     return { success: true, avatars: r.avatars || [], result: `My avatars' looks at Bots & Borgs:\n${list.join('\n') || '- none of mine has a look to choose yet'}\nAsk me to switch one to detailed or back to standard, or to change its clothing (the sold outfit, none, or an outfit you own). Any look other than the standard body in its sold outfit stays private: it only shows on your own AvatarX, never anywhere others see me.` };
   }

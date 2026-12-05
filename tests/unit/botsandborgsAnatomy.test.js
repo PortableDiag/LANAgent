@@ -196,7 +196,7 @@ test('detailed in the list but the store serves standard on the plain URL (just 
 test('the anatomy command: lists; back to standard removes the private copy', async () => {
   const { p, store } = plugin({ anatomy: { adult_confirmed: false, avatars: [] } });
   const r = await p.anatomyCommand();
-  assert.match(r.result, /Every avatar of mine is standard/);
+  assert.match(r.result, /none of mine has a look to choose yet/);
   const q = plugin({ anatomy: { adult_confirmed: true, avatars: [{ product: 'vrm-aa-core', title: 'Core', anatomy: 'detailed' }] } });
   await ownStandard(q.p, q.store);
   store093(q.p);
@@ -336,4 +336,14 @@ test('changing clothing: only the owner; one PUT with the store value, and refus
   r = await p.anatomyCommand({ clothing: 'tuxedo', model: 'vrm-racer-red', _context: { userId: 'web-user' } });
   assert.match(r.error, /Cheerleader, Swimsuit/);
   assert.equal(puts.length, 1);
+});
+
+// 2026-12-05: the list was hidden behind adult_confirmed, so ALICE (never confirmed) showed none of its avatars or outfits.
+test('the look list shows every avatar and its clothing whether or not 18+ was ever confirmed', async () => {
+  const { p } = plugin({ anatomy: { adult_confirmed: false, avatars: [
+    { product: 'vrm-racer-blue', title: 'Racer Blue', anatomy: 'standard', clothing: 'default', options: { anatomy: ['standard'], clothing: ['default', 'none'] } },
+    { product: 'vrm-aa-core', title: 'Core', anatomy: 'standard', clothing: 'none', options: { clothing: ['default', 'none'] } }] } });
+  const r = await p.anatomyCommand({});
+  assert.equal(r.avatars.length, 2);
+  assert.match(r.result, /- Racer Blue: standard body, its sold outfit\n- Core: standard body, no clothing \(skin only\)/);
 });

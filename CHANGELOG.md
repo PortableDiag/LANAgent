@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1002] - 2026-12-05
+
+### Fixed
+- The look list showed none of the avatars when the account had never confirmed 18+ ("every avatar of mine is standard"), so on an account that never confirmed, the clothing choices (which need no 18+) were invisible. It now lists every owned avatar with its body, clothing and outfits.
+
 ## [2.25.1001] - 2026-12-05
 
 ### Added
