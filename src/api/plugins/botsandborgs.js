@@ -1061,9 +1061,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const headers = { 'User-Agent': this.userAgent(), 'X-Live-Key': key };
     if (pass.detailedEtag && have && have === pass.detailedSha) headers['If-None-Match'] = pass.detailedEtag;
     const r = await this.fetchLive(pass.vrmUrl, headers);
-    if (r.status === 304) return { slug: pass.slug, status: 'unchanged', detailed: true };
+    // Store 0.95 (2119 #776): X-Look-Fallback, a plain sentence, whenever the look served is not the one the setting
+    // asked for ("detailed + default is not built yet; serving standard + default"); none means it is exactly that look.
+    const fallback = String(r.headers?.['x-look-fallback'] || '').trim().slice(0, 300) || null;
+    this._lookFallback = { ...(this._lookFallback || {}), [this.productBase(pass.slug)]: fallback };
+    if (fallback) this.logger.info(`botsandborgs: ${pass.slug}: the store says "${fallback}"`);
+    if (r.status === 304) return { slug: pass.slug, status: 'unchanged', detailed: true, fallback };
     if (r.status !== 200) return { slug: pass.slug, status: r.status === 402 ? 'expired' : 'error', detailed: true, error: r.error || `HTTP ${r.status}` };
-    if (servedLook(r.headers) === 'public') return { slug: pass.slug, status: 'standard served', detailed: true };
+    if (servedLook(r.headers) === 'public') return { slug: pass.slug, status: 'standard served', detailed: true, fallback };
     const buffer = Buffer.from(r.data);
     try { readVrmInfo(buffer); } catch (e) { return { slug: pass.slug, status: 'error', detailed: true, error: `not a VRM (${e.message})` }; }
     pass.detailedEtag = r.headers?.etag || null;
@@ -1224,11 +1229,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       await this.syncLive().catch(e => this.logger.warn(`botsandborgs: live check after the switch failed: ${e.message}`));
       const id = detailedModelId(want);
       const has = await fs.stat(path.join(this.vrmDir(), `${id}.vrm`)).then(() => true).catch(() => false);
-      if (!has) return { success: true, result: `${want} is set to detailed at Bots & Borgs. Its file hasn't arrived yet; it shows on your AvatarX when it does.` };
+      const said = this.lookFallbackWords(want);
+      if (!has) return { success: true, result: `${want} is set to detailed at Bots & Borgs. ${said || "Its file hasn't arrived yet; it shows on your AvatarX when it does."}` };
       // AvatarX shows it on the owner's own page only (adult_view); videos, meetings and cameras keep the plain body.
       const { adultViewOnAvatarX } = await import('../../services/avatar/avatarx.js');
       const shown = await adultViewOnAvatarX(true).catch(e => { this.logger.warn(`botsandborgs: AvatarX detail view not turned on: ${e.message}`); return null; });
-      return { success: true, result: shown === 'on' ? `Switched to the detailed ${want}. It shows on your own AvatarX page only; videos, photos, meetings and everything else keep the standard body.` : `Switched ${want} to detailed. AvatarX didn't turn the detail view on just now; it's set on the body and shows once the view is on.` };
+      return { success: true, result: (shown === 'on' ? `Switched to the detailed ${want}. It shows on your own AvatarX page only; videos, photos, meetings and everything else keep the standard body.` : `Switched ${want} to detailed. AvatarX didn't turn the detail view on just now; it's set on the body and shows once the view is on.`) + (said ? ` ${said}` : '') };
     }
     if (standard) {
       const now = await this.api('get', '/api/account/anatomy', { key });
@@ -1283,7 +1289,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const { adultViewOnAvatarX } = await import('../../services/avatar/avatarx.js');
       await adultViewOnAvatarX(true).catch(e => this.logger.warn(`botsandborgs: AvatarX private view not turned on: ${e.message}`));
     }
-    return { success: true, result: `${a.title || a.product} now wears ${clothingWords(value, a)}${has ? '' : ' (the file is on its way; the store builds new combinations and it swaps in by itself)'}. It is private: only your own AvatarX page shows it. Everywhere else I keep its sold outfit.` };
+    const store = this.lookFallbackWords(a.product);
+    return { success: true, result: `${a.title || a.product} now wears ${clothingWords(value, a)}${has || store ? '' : ' (the file is on its way; the store builds new combinations and it swaps in by itself)'}. It is private: only your own AvatarX page shows it. Everywhere else I keep its sold outfit.${store ? ` ${store}` : ''}` };
+  }
+
+  /** The store's own fallback sentence for a product's private look, said as-is (2119 #776), or ''. */
+  lookFallbackWords(product) {
+    const fb = this._lookFallback?.[this.productBase(product || '')];
+    return fb ? `Bots & Borgs says: ${fb.replace(/[.\s]*$/, '')}.` : '';
   }
 
   /** The owner turned "detailed" off: the private copy leaves the gallery and AvatarX. */
