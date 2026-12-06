@@ -549,8 +549,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       },
       {
         command: 'spot',
-        description: 'Laser spots on AvatarX (0.4.91): where the owner pointed the laser in a room (the part, its material, the point). action "list" names the latest ones; "show" sends the owner the photo from where he stood, with the red dot; "refine" sends Bots & Borgs a fix of that part (the spot, its photo and the owner\'s words exactly as he said them (`words`), on the newest spot unless `id` is given. Owner only.',
-        usage: 'spot({ action: "refine", words: "this looks a little sloppy, have this refined" })',
+        description: 'Laser spots on AvatarX (0.4.91): where the owner pointed the laser in a room (the part, its material, the point). mode "list" names the latest ones; "show" sends the owner the photo from where he stood, with the red dot; "refine" sends Bots & Borgs a fix of that part: the spot, its photo and the owner\'s words exactly as he said them (`words`). It uses the newest spot unless `id` is given. Owner only.',
+        usage: 'spot({ mode: "refine", words: "this looks a little sloppy, have this refined" })',
         examples: ['what am I pointing at', 'show me the spot I pointed at', 'have this refined', 'this looks sloppy, get it fixed', 'list my laser spots', 'send that to bots and borgs to fix']
       },
       {
@@ -4494,12 +4494,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * Laser spots (AvatarX 0.4.91): list, show (the photo to the owner's Telegram) or refine (his words verbatim, with the
    * spot and its photo, to the store's POST /api/sets/{set}/refine, store 0.96). Owner only for show and refine.
    */
-  async spotCommand({ action = 'list', id = null, words = '', _context = {} } = {}) {
+  async spotCommand({ mode = null, spotAction = null, action = null, id = null, words = '', _context = {} } = {}) {
     const ax = await import('../../services/avatar/avatarx.js');
     const spots = await ax.spotsOnAvatarX(this.avatarxOpts);
     if (spots == null) return { success: false, error: 'AvatarX is not set up here.' };
     const name = (s) => String(s.label || s.node || 'that part').replace(/[_-]+/g, ' ') + (s.set ? ` in the ${String(s.set_title || s.set).replace(/[_-]+/g, ' ')}` : '');
-    const act = String(action || 'list').toLowerCase();
+    // `action` is the plugin command's own name on the API ("spot"), so the spot's step is `mode`.
+    const act = String(mode || spotAction || (action && action !== 'spot' ? action : '') || (words ? 'refine' : 'list')).toLowerCase();
     if (act === 'list') {
       if (!spots.length) return { success: true, result: 'No laser spots yet. In VR, point the laser at a part of the room and hold it there a moment.' };
       return { success: true, spots: spots.slice(0, 10), result: `Where you pointed, newest first:\n${spots.slice(0, 10).map(s => `- ${name(s)}${s.material ? ` (${s.material})` : ''}${s.refine ? ' [fix filed]' : ''}`).join('\n')}` };
@@ -4516,7 +4517,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       }
       return { success: true, result: `You pointed at ${name(spot)}${spot.material ? ` (${spot.material})` : ''}. ${photo ? '' : 'There is no photo: the page that saw it is closed or was reloaded since.'}`.trim() };
     }
-    if (act !== 'refine') return { success: false, error: `No spot action "${action}": list, show or refine.` };
+    if (act !== 'refine') return { success: false, error: `No spot step "${act}": list, show or refine.` };
     const said = String(words || '').trim();
     if (!said) return { success: false, error: 'What should be fixed about it? Say it in your own words and I will send them as you said them.' };
     if (!spot.set) return { success: false, error: `That spot isn't on a room (it was on ${spot.on || 'something else'}), so there is no room to fix.` };
@@ -4557,7 +4558,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const { spotsOnAvatarX } = await import('../../services/avatar/avatarx.js');
       const newest = (await spotsOnAvatarX(this.avatarxOpts).catch(() => null))?.[0];
       if (newest && Date.now() / 1000 - Number(newest.at || 0) < 300) {
-        const r = await this.spotCommand({ action: 'refine', id: newest.id, words: said, _context: { ownerPage: true } });
+        const r = await this.spotCommand({ mode: 'refine', id: newest.id, words: said, _context: { ownerPage: true } });
         return r.success ? r.result : r.error;
       }
     }
