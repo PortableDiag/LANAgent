@@ -4968,10 +4968,10 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // A guest's words in a meeting never send the owner a picture.
     if (ask.action === 'selfie') return inMeeting ? null : this.selfie(ask, av);
     if (ask.action === 'take') {
-      const r = await av.takeCaptureOnAvatarX(ask.kind, { seconds: ask.seconds });
+      const r = await av.takeCaptureOnAvatarX(ask.kind, { seconds: ask.seconds, of: ask.of || null });
       if (r === null) return null;
       if (r === 'no page') return `I take the ${what(ask.kind)} from what the AvatarX page shows, and no page is open right now. Open it and ask again.`;
-      return `${ask.kind === 'clip' ? 'Recorded a video' : 'Took a photo'}. It's in Captures; say "send me the last ${what(ask.kind)}" to get it on Telegram.`;
+      return `${ask.kind === 'clip' ? 'Recorded a video' : ask.of === 'us' && ask.kind !== 'clip' ? 'Took a photo of us together' : 'Took a photo'}. It's in Captures; say "send me the last ${what(ask.kind)}" to get it on Telegram.`;
     }
     if (ask.action === 'look') return this.lookAtCapture(ask, av);
     if (ask.action === 'drawing') {

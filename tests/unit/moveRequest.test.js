@@ -314,7 +314,7 @@ test('putOnRequest: put the held thing on a room thing; the body itself and unkn
 // AvatarX 0.4.62 camera captures (4784 #166/#169/#187): the owner asks for his shots on Telegram, or for a new one.
 test('captureRequest: take, send, delete, list; a new video of the agent is not a capture', () => {
   const cases = [
-    ['take a picture of us', { action: 'take', kind: 'photo', count: 1 }],
+    ['take a picture of us', { action: 'take', kind: 'photo', count: 1, of: 'us' }],
     ['record a video for 10 seconds', { action: 'take', kind: 'clip', count: 1, seconds: 10 }],
     ['film us', { action: 'take', kind: 'clip', count: 1, seconds: null }],
     ['send me the last photo', { action: 'send', kind: 'photo', count: 1 }],
@@ -329,6 +329,9 @@ test('captureRequest: take, send, delete, list; a new video of the agent is not 
   ];
   for (const [s, want] of cases) assert.deepEqual(captureRequest(s), want, s);
   for (const s of ['send me a video of you dancing', 'take a seat', 'what is a photograph', 'I took a photo yesterday']) assert.equal(captureRequest(s), null, s);
+  // A photo of the two of them (AvatarX 0.4.77): the agent posed beside the owner.
+  for (const s of ['take a pic of us', 'take a picture of the two of us', 'take a photo with me', 'take us a selfie']) assert.deepEqual(captureRequest(s), { action: 'take', kind: 'photo', count: 1, of: 'us' }, s);
+  assert.deepEqual(captureRequest('take a picture'), { action: 'take', kind: 'photo', count: 1 });
   // A new picture of the agent is a selfie (AvatarX 0.4.74 still), not a camera capture.
   assert.equal(captureRequest('send me a picture of you').action, 'selfie');
 });

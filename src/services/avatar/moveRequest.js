@@ -268,7 +268,7 @@ export function captureRequest(text) {
   // dining room", "a picture of yourself". Not the owner's ("my selfie", "put ... in the frame") and not one taken
   // with the camera ("the selfie you took").
   const self = said.match(/ (?:selfie|(?:picture|photo|pic|photograph|snapshot|portrait|headshot) of (?:you|yourself)) /);
-  if (self && !/ (?:my|our|his|her) selfie | (?:put|hang|frame) | (?:you|i|we) (?:just )?took | video | clip /.test(said)) {
+  if (self && !/ (?:my|our|his|her) selfie | (?:put|hang|frame) | (?:you|i|we) (?:just )?took | video | clip | us /.test(said)) {
     const framing = / full (?:body|length) | head to toe | whole body /.test(said) ? 'full' : / waist up | half body /.test(said) ? 'waist' : / (?:headshot|close up|face) /.test(said) ? 'head' : 'portrait';
     const room = String(text || '').match(/\b(?:in|at|from) (?:the |your |my )?([a-z][a-z0-9' -]{2,40}?)(?:\s+(?:room|set))?\s*[.!?]?$/i)?.[1] || null;
     return { action: 'selfie', kind: 'photo', count: 1, framing, room: room && !/^(?:it|there|here|now|vr|telegram|chat)$/i.test(room) ? room.trim() : null };
@@ -288,7 +288,9 @@ export function captureRequest(text) {
     || said.match(/ (?:record|film|shoot) (?:a |an |another )?(video|clip|movie) | (film) (?:us|this|me) /);
   if (take && !/ (?:send|delete|remove) /.test(said)) {
     const kind = kindOf(take[1] || take[2]);
-    return { action: 'take', kind, count: 1, ...(kind === 'clip' ? { seconds: secondsAsked(text) || null } : {}) };
+    // "Of us", "of the two of us", "with me": AvatarX 0.4.77 poses the agent beside the owner, his body in the frame.
+    const us = / (?:of|with) (?:us|me and you|you and me|both of us|the two of us|me) | take us | film us /.test(said) || / us (?:a |an )?(?:picture|photo|pic|selfie|video) /.test(said);
+    return { action: 'take', kind, count: 1, ...(us && kind === 'photo' ? { of: 'us' } : {}), ...(kind === 'clip' ? { seconds: secondsAsked(text) || null } : {}) };
   }
   const noun = said.match(new RegExp(` (${NOUN}) `));
   if (!noun) return null;

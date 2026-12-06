@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1005] - 2026-12-05
+
+### Added
+- A photo of the two of them with AvatarX 0.4.77. "Take a pic of us", "take a picture of the two of us", "take a photo with me" and "take us a selfie" ask AvatarX for its "us" frame: in VR the agent is posed beside the owner and his body is in the shot. A plain "take a picture" keeps the view the page shows, and videos are unchanged.
+
 ## [2.25.1004] - 2026-12-05
 
 ### Changed

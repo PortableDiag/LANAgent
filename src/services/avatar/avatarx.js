@@ -738,11 +738,13 @@ export function phoneFits(st = {}, role = 'personal') {
   return keys.some(k => k in (p.clips || {}));
 }
 
-export async function takeCaptureOnAvatarX(kind = 'photo', { seconds = null, ...opts } = {}) {
+export async function takeCaptureOnAvatarX(kind = 'photo', { seconds = null, of = null, ...opts } = {}) {
   const call = await connect(opts);
   if (!call) return null;
   // 'ink': a photo framed on what the owner wrote or drew with the marker (0.4.65).
   const body = kind === 'clip' ? { kind, seconds: Math.max(1, Math.min(30, Math.round(seconds || 10))) } : { kind: kind === 'ink' ? 'ink' : 'photo' };
+  // A photo of the two of them (0.4.77): the agent posed beside the owner, his body seen (in VR).
+  if (of === 'us' && body.kind === 'photo') body.frame = 'us';
   try {
     const r = await call('POST', '/agent/v1/capture', JSON.stringify(body));
     logger.info(`AvatarX: capture taken (${kind})`);

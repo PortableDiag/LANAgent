@@ -224,3 +224,16 @@ test('a selfie with the camera phone: the phone-selfie move through its front le
   assert.equal(r.lens, 'front_lens');
   assert.ok(calls.length);
 });
+
+test('"take a pic of us": the capture asks AvatarX for the frame with both of them', async () => {
+  const ax = await import('../../src/services/avatar/avatarx.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ax-us-'));
+  fs.writeFileSync(path.join(dir, 'key'), 'k');
+  const bodies = [];
+  const fetchFn = async (url, { body }) => { bodies.push(JSON.parse(body)); return { ok: true, status: 200, json: async () => ({ id: 'c1' }) }; };
+  const o = { url: 'https://ax.test', keyFile: path.join(dir, 'key'), fetchFn };
+  await ax.takeCaptureOnAvatarX('photo', { of: 'us', ...o });
+  await ax.takeCaptureOnAvatarX('photo', o);
+  await ax.takeCaptureOnAvatarX('clip', { of: 'us', seconds: 5, ...o });
+  assert.deepEqual(bodies, [{ kind: 'photo', frame: 'us' }, { kind: 'photo' }, { kind: 'clip', seconds: 5 }]);
+});
