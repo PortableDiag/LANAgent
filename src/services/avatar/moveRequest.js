@@ -201,6 +201,26 @@ export function wearRequest(text, props = [], worn = []) {
  * "Pick up the newspaper", "grab the book", "drink your coffee", "put it down" (AvatarX 0.4.59 grabbables, POST
  * /agent/v1/grab). things: the room's grabbables [{ node, label, about }]. Returns { thing: node }, { thing: 'none' }, or null.
  */
+/**
+ * "Hand it back", "give the mug back", "toss it to me", "hand me the cocoa" (AvatarX 0.4.81 give): what to hand the
+ * owner, by the name of something held, or '' for whatever is held. "Give me the weather" is not one: without "back" or
+ * "to me", only a thing the body holds counts. → { give } or null.
+ */
+export function giveRequest(text, held = []) {
+  const said = flatWords(text);
+  if (!/ (?:give|hand|pass|toss|throw) /.test(said) || / give (?:it|that|this|them|me) (?:a|an|some|up|time|go|try|minute|second|break|chance|rest) /.test(said)) return null;
+  const raw = held.map(h => String(h.thing || h));
+  const names = raw.map(n => n.toLowerCase().replace(/[-_]+/g, ' '));
+  // AvatarX's own name for it (cocoa_mug), found by a word of it ("the cocoa").
+  const at = names.findIndex(n => n.split(' ').some(w => w.length > 2 && said.includes(` ${w} `)));
+  const named = at >= 0 ? raw[at] : null;
+  const back = / (?:give|hand|pass|toss|throw) (?:it|that|this|them|(?:the|your|my) [a-z]+(?: [a-z]+)?) (?:back|over|to me) | (?:give|hand|pass|toss|throw) (?:it|that|this|them) | back to me | (?:give|hand|pass|toss|throw) (?:me|it) back /.test(said);
+  const toMe = / (?:give|hand|pass|toss|throw) me (?:the|your|that|this|my) /.test(said);
+  if (back && (/ (?:back|over|to me) /.test(said) || names.length)) return { give: named || '' };
+  if (toMe && named) return { give: named };
+  return null;
+}
+
 export function grabRequest(text, things = [], { pointed = null } = {}) {
   if (!things.length) return null;
   const said = flatWords(text);

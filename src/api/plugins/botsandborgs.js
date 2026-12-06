@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, giveRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -111,9 +111,36 @@ export function roomNamed(room, sets = []) {
     || sets.find(x => w(x.title).includes(r) || w(x.id).includes(r) || (r.length > 3 && r.includes(w(x.title)))) || null;
 }
 
+/**
+ * A room's mirror glass by node name, as AvatarX 0.4.80 reads it (pictures.rs mirror_glass): mirror_face / mirror_glass
+ * (numbered or not), else a plain mirror where the room names no glass. A picture there takes the reflection's place.
+ */
+export function mirrorGlass(set = {}) {
+  const names = Object.keys(set.labels || {});
+  const kind = (n) => {
+    const m = String(n).toLowerCase().match(/^mirror[_-]*(.*?)[_-]*\d*$/);
+    if (!m) return null;
+    const rest = m[1].replace(/[_-]*\d+$/, '').replace(/[_-]+$/, '');
+    return rest === '' ? 'plain' : rest === 'face' || rest === 'glass' ? 'glass' : null;
+  };
+  const glass = names.filter(n => kind(n) === 'glass');
+  return glass.length ? glass : names.filter(n => kind(n) === 'plain');
+}
+
+/** A room's frames: pictures, screens, then mirror glass (label "the mirror (<about>)"), each node once. */
+export function framesOf(set = {}) {
+  const out = [];
+  for (const f of [...(set.pictures || []), ...(set.screens || [])]) if (f?.node && !out.some(o => o.node === f.node)) out.push(f);
+  for (const node of mirrorGlass(set)) {
+    if (out.some(o => o.node === node)) continue;
+    const about = String(set.labels?.[node]?.about || '').replace(/\.$/, '');
+    out.push({ node, label: about ? `the mirror (${about})` : 'the mirror', mirror: true });
+  }
+  return out;
+}
+
 export function roomForFrame({ room = null, frame = '' } = {}, sets = [], background = null) {
   const w = (x) => String(x || '').toLowerCase().replace(/[-_]+/g, ' ').replace(/^the /, '').replace(/\s+room$/, '').replace(/\s+/g, ' ').trim();
-  const framesOf = (x) => [...(x.pictures || []), ...(x.screens || [])].filter(f => f?.node);
   const withFrames = sets.filter(x => framesOf(x).length);
   const named = withFrames.map(x => x.title || x.id).join(', ');
   if (room) {
@@ -123,7 +150,8 @@ export function roomForFrame({ room = null, frame = '' } = {}, sets = [], backgr
     return { set: hit.id };
   }
   const f = w(frame);
-  const has = (x) => framesOf(x).some(fr => w(fr.label) === f || w(fr.node) === f);
+  // "mantel" finds "the mirror (the silvered glass of the mirror over the mantel)": a word of a label is enough.
+  const has = (x) => framesOf(x).some(fr => w(fr.label) === f || w(fr.node) === f || (f.length > 3 && w(fr.label).includes(f)));
   const here = sets.find(x => x.id === background);
   if (here && framesOf(here).length && (!f || f === 'all' || has(here))) return { set: null };
   const there = f && f !== 'all' ? withFrames.filter(has) : [];
@@ -500,6 +528,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         examples: ['put my selfie in the painting over the piano', 'hang this photo in the frame', 'put this picture on the wall in the dining room', 'paint a sunset over the sea and hang it in the big frame', 'which frames are in this room', 'take the picture down', 'put the original painting back']
       },
       {
+        command: 'reloadroom',
+        description: 'Reload the room on the AvatarX page (AvatarX 0.4.80): fetch the store\'s newest version of the owned rooms first, then the page rebuilds the room in place, where everyone stands. Use when a room looks wrong or was just fixed at the store.',
+        usage: 'reloadroom()',
+        examples: ['reload the room', 'refresh the room', 'reload this room', 'the room looks broken, reload it', 'get the newest version of this room']
+      },
+      {
         command: 'live',
         description: 'Live avatar passes from Bots & Borgs: models the store hosts and keeps at their newest version. Lists each pass (model, state, expiry) and checks the store for a newer version now; a new version replaces the installed model, and the worn one everywhere it shows. Buy one with buy({ variant: "<model>-live30" }) (30, 90 or 365 days)',
         usage: 'live({ check: true })  // renew: true (the worn model) or a model slug renews its pass now; fit: true = how the store\'s props fit my body and why one is left off; versions: true lists the kept model versions; pin: "previous" or a version holds the model there; unpin: true follows the newest again',
@@ -579,6 +613,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         case 'findclip': return await this.findClipCommand(data);
         case 'anatomy': return await this.anatomyCommand(data);
         case 'frame': return await this.frameCommand(data);
+        case 'reloadroom': return await this.reloadRoom();
         case 'live': return await this.liveCommand(data);
         case 'plan': return await this.planCommand(data);
         case 'orders': return await this.orders();
@@ -1128,6 +1163,22 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const n = r.frames?.length || 1;
       return { success: true, result: `Hung in ${n > 1 ? `${n} frames` : 'the frame'} of ${r.room}. Only your own AvatarX page shows it; videos and photos for others keep the room's painting.` };
     } catch (e) { return { success: false, error: frameError(e) }; }
+  }
+
+  /** Reload the room (AvatarX 0.4.80): the store's newest rooms first (library sync + AvatarX's copies), then the page. */
+  async reloadRoom() {
+    const ax = await import('../../services/avatar/avatarx.js');
+    let updated = [];
+    try { updated = (await this.syncLibrary()).filter(x => /^set-/.test(x.variant || '')).map(x => x.variant); }
+    catch (e) { this.logger.warn(`botsandborgs: store sync before the room reload failed: ${e.message}`); }
+    await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
+    let r;
+    try { r = await ax.reloadRoomOnAvatarX(this.avatarxOpts); }
+    catch (e) { return { success: false, error: `AvatarX didn't reload the room (${e.message}).` }; }
+    if (r === 'not connected') return { success: false, error: 'AvatarX is not set up here.' };
+    const name = String(r.room || 'the room').replace(/[-_]+/g, ' ');
+    const fresh = updated.length ? ` The store had a newer version of ${updated.length === 1 ? updated[0].replace(/^set-/, '').replace(/-/g, ' ') : `${updated.length} rooms`}.` : '';
+    return { success: true, result: r.pages ? `Reloaded the ${name}.${fresh}` : `No AvatarX page is open, so there was nothing to reload; the ${name} will load fresh next time.${fresh}` };
   }
 
   async anatomyCommand({ standard, detailed, clothing, model, _context = {} } = {}) {
@@ -4399,7 +4450,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * A move asked for where the owner sees the body (AvatarX, the live page): played at once, with no model in between.
    * Returns the words to answer with, or null when the message is not such a request.
    */
-  async moveByWords(said) {
+  async moveByWords(said, { inMeeting = false } = {}) {
     // A pointing note (AvatarX 0.4.46) is context, not the request: only the owner's own words are read.
     const { words: text, pointed } = pointedAt(said);
     if (!text) return null;
@@ -4407,7 +4458,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const labels = [...new Set(files.map(f => f.label).filter(Boolean))];
     if (!labels.length) return null;
     const recent = this._move && Date.now() - this._move.at < 5 * 60 * 1000 ? this._move : null;
-    const hands = await this.handsByWords(text, { pointed }).catch(e => { this.logger.warn(`botsandborgs: wear/grab not read: ${e.message}`); return null; });
+    const hands = await this.handsByWords(text, { pointed, inMeeting }).catch(e => { this.logger.warn(`botsandborgs: wear/grab not read: ${e.message}`); return null; });
     if (hands) return hands;
     const used = await this.useByWords(text, { pointed }).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
     if (used) return used;
@@ -4911,7 +4962,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * "pick up the newspaper" / "drink your coffee" / "put it down" take a room thing in the hand (POST /agent/v1/grab).
    * Returns the words to answer with, or null (then room uses, places and moves are read as before).
    */
-  async handsByWords(said, { pointed = null } = {}) {
+  async handsByWords(said, { pointed = null, inMeeting = false } = {}) {
     const { roomUsesOnAvatarX, wearOnAvatarX, grabOnAvatarX } = await import('../../services/avatar/avatarx.js');
     const room = await roomUsesOnAvatarX();
     if (!room) return null;
@@ -4938,6 +4989,16 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         const t = room.things.find(x => x.mark === put.mark);
         return `Put it on the ${String(t?.label || put.mark).replace(/^(?:the|an?) /i, '')}.`;
       }
+    }
+    // "Hand it back", "toss me the mug" (AvatarX 0.4.81): what the body holds goes to the owner. His own turn only.
+    const give = (room.held || []).length || / back /.test(flatWords(said)) ? giveRequest(said, room.held || []) : null;
+    if (give && !inMeeting) {
+      const { giveOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      if (!(room.held || []).length) return "I'm not holding anything.";
+      const r = await giveOnAvatarX(give.give);
+      if (r === 'no page') return 'Nobody is on the AvatarX page to take it.';
+      const what = String(give.give || room.held[0].thing).replace(/[-_]+/g, ' ');
+      return `Here you go, the ${what}.`;
     }
     const grab = grabRequest(said, room.grabbables || [], { pointed });
     if (!grab) {

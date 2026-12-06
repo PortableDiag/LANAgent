@@ -1164,7 +1164,7 @@ export class Agent extends EventEmitter {
         try {
           const entry = this.apiManager?.apis?.get?.('botsandborgs');
           const store = entry?.enabled === false ? null : (entry?.instance || entry);
-          const content = await store?.moveByWords?.(input);
+          const content = await store?.moveByWords?.(input, { inMeeting: !!meetingTurn() });
           if (content) {
             await this.memoryManager?.storeConversation(context.userId, input, content, context);
             return { type: 'text', content };

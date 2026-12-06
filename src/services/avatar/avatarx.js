@@ -396,6 +396,13 @@ export async function framesOnAvatarX({ set = null, ...opts } = {}) {
   return call('GET', `/agent/v1/pictures${set ? `?set=${encodeURIComponent(set)}` : ''}`);
 }
 
+/** Reload the room in place on every open page (AvatarX 0.4.80): → { room, pages } or 'not connected'. */
+export async function reloadRoomOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  return call('POST', '/agent/v1/room/reload', JSON.stringify({}));
+}
+
 /** The rooms AvatarX has (their specs, frames included) and the one showing: { background, sets } or 'not connected'. */
 export async function roomsOnAvatarX(opts = {}) {
   const call = await connect(opts);
@@ -623,6 +630,15 @@ export async function grabOnAvatarX(thing, opts = {}) {
   const r = await call('POST', '/agent/v1/grab', JSON.stringify({ thing }));
   logger.info(`AvatarX: grab ${thing}`);
   return r;
+}
+
+/** Hand what the body holds back to the owner (0.4.81): into his free hand in VR, else tossed to him. '' = whatever is
+ * held. → AvatarX's answer, 'no page' (409: nobody is there to take it), or null without AvatarX. */
+export async function giveOnAvatarX(thing = '', opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  try { return await call('POST', '/agent/v1/grab', JSON.stringify({ give: thing })); }
+  catch (e) { if (e.status === 409) return 'no page'; throw e; }
 }
 
 /** Go to a room thing and use it in place (its mark id), or 'none' to stand up. Returns AvatarX's answer, or null. */
