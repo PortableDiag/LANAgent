@@ -103,6 +103,19 @@ export function seatOwnerRequest(text, things = [], { pointed = null } = {}) {
   return { mark: 'any' };
 }
 
+/**
+ * The owner, laser on a part of the room (AvatarX 0.4.91 spots), asking for it to be fixed: "this looks a little sloppy,
+ * have this refined", "fix that", "that's clipping". Needs a fault or fix word AND "this/that/here/it". A plain question
+ * ("what is this?") is not one.
+ */
+export function spotRefineRequest(text) {
+  const said = flatWords(text);
+  if (!said.trim() || said.length > 400) return false;
+  if (/^ (?:what|which|where|who|why|how|is|are|does|do|can) /.test(said) && !/ (?:refine|fix|clean|tidy|tidie|redo)\w* /.test(said)) return false;
+  const fault = / (?:refine|refined|refining|fix|fixed|clean (?:it |this |that )?up|cleaned up|tidy|tidied|redo|redone|sloppy|messy|overlap\w*|clipping|clips|collid\w*|collision|floating|sinking|crooked|misaligned|out of place|in the wrong place) /;
+  return fault.test(said) && / (?:this|that|here|it|there|these|those) /.test(said);
+}
+
 export function useRequest(text, things = [], { pointed = null } = {}) {
   const raw = String(text || '').trim();
   if (!raw || raw.length > 300 || !things.length) return null;

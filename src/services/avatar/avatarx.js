@@ -741,6 +741,37 @@ export async function captureFileFromAvatarX(id, opts = {}) {
   return call('GET', `/agent/v1/captures/${encodeURIComponent(id)}`, undefined, undefined, { raw: true });
 }
 
+/**
+ * Laser spots (AvatarX 0.4.91, 4784 #320): each place the owner's laser rested on, newest first (40 kept): id, set,
+ * set_sha256, node, node_path, label, about, material, face, point_set, point_local, normal, eye, distance, at, photo,
+ * refine. → [] or null without AvatarX.
+ */
+export async function spotsOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const r = await call('GET', '/agent/v1/spots');
+  return Array.isArray(r?.spots) ? r.spots : [];
+}
+
+/** A spot's photo (from where he stood, the red dot in it): the kept one, else asked of the page. → { data, type } or null. */
+export async function spotPhotoOnAvatarX(spot, opts = {}) {
+  const call = await connect(opts);
+  if (!call || !spot?.id) return null;
+  let id = spot.photo || null;
+  if (!id) {
+    try { id = (await call('POST', '/agent/v1/capture', JSON.stringify({ kind: 'spot', spot: spot.id })))?.id || null; }
+    catch (e) { if ([404, 409, 504].includes(e.status)) return null; throw e; }
+  }
+  return id ? call('GET', `/agent/v1/captures/${encodeURIComponent(id)}`, undefined, undefined, { raw: true }) : null;
+}
+
+/** Keep what became of a spot's refine on the spot itself (only photo and refine change). */
+export async function patchSpotOnAvatarX(id, refine, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  return call('PATCH', `/agent/v1/spots/${encodeURIComponent(id)}`, JSON.stringify({ refine }));
+}
+
 export async function deleteCaptureOnAvatarX(id, opts = {}) {
   const call = await connect(opts);
   if (!call) return null;

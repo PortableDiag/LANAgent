@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, giveRequest, seatOwnerRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -548,6 +548,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         examples: ['put my selfie in the painting over the piano', 'hang this photo in the frame', 'put this picture on the wall in the dining room', 'paint a sunset over the sea and hang it in the big frame', 'which frames are in this room', 'take the picture down', 'put the original painting back']
       },
       {
+        command: 'spot',
+        description: 'Laser spots on AvatarX (0.4.91): where the owner pointed the laser in a room (the part, its material, the point). action "list" names the latest ones; "show" sends the owner the photo from where he stood, with the red dot; "refine" sends Bots & Borgs a fix of that part (the spot, its photo and the owner\'s words exactly as he said them (`words`), on the newest spot unless `id` is given. Owner only.',
+        usage: 'spot({ action: "refine", words: "this looks a little sloppy, have this refined" })',
+        examples: ['what am I pointing at', 'show me the spot I pointed at', 'have this refined', 'this looks sloppy, get it fixed', 'list my laser spots', 'send that to bots and borgs to fix']
+      },
+      {
         command: 'reloadroom',
         description: 'Reload the room on the AvatarX page (AvatarX 0.4.80): fetch the store\'s newest version of the owned rooms first, then the page rebuilds the room in place, where everyone stands. Use when a room looks wrong or was just fixed at the store.',
         usage: 'reloadroom()',
@@ -634,6 +640,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         case 'anatomy': return await this.anatomyCommand(data);
         case 'frame': return await this.frameCommand(data);
         case 'reloadroom': return await this.reloadRoom();
+        case 'spot': return await this.spotCommand(data);
         case 'live': return await this.liveCommand(data);
         case 'plan': return await this.planCommand(data);
         case 'orders': return await this.orders();
@@ -4483,7 +4490,77 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * A move asked for where the owner sees the body (AvatarX, the live page): played at once, with no model in between.
    * Returns the words to answer with, or null when the message is not such a request.
    */
+  /**
+   * Laser spots (AvatarX 0.4.91): list, show (the photo to the owner's Telegram) or refine (his words verbatim, with the
+   * spot and its photo, to the store's POST /api/sets/{set}/refine, store 0.96). Owner only for show and refine.
+   */
+  async spotCommand({ action = 'list', id = null, words = '', _context = {} } = {}) {
+    const ax = await import('../../services/avatar/avatarx.js');
+    const spots = await ax.spotsOnAvatarX(this.avatarxOpts);
+    if (spots == null) return { success: false, error: 'AvatarX is not set up here.' };
+    const name = (s) => String(s.label || s.node || 'that part').replace(/[_-]+/g, ' ') + (s.set ? ` in the ${String(s.set_title || s.set).replace(/[_-]+/g, ' ')}` : '');
+    const act = String(action || 'list').toLowerCase();
+    if (act === 'list') {
+      if (!spots.length) return { success: true, result: 'No laser spots yet. In VR, point the laser at a part of the room and hold it there a moment.' };
+      return { success: true, spots: spots.slice(0, 10), result: `Where you pointed, newest first:\n${spots.slice(0, 10).map(s => `- ${name(s)}${s.material ? ` (${s.material})` : ''}${s.refine ? ' [fix filed]' : ''}`).join('\n')}` };
+    }
+    const spot = id ? spots.find(s => s.id === String(id)) : spots[0];
+    if (!spot) return { success: false, error: id ? `No spot ${id} (the last 40 are kept).` : 'No laser spot yet. In VR, point the laser at the part and hold it there a moment.' };
+    if (!ownerChannel(_context) && !_context.ownerPage) return { success: false, error: 'Only my owner can do that, from their own chat with me.' };
+    if (act === 'show') {
+      const photo = await ax.spotPhotoOnAvatarX(spot, this.avatarxOpts).catch(() => null);
+      const tg = this.agent?.interfaces?.get?.('telegram');
+      if (photo?.data && tg?.bot?.telegram && tg.authorizedUserId) {
+        await tg.bot.telegram.sendPhoto(tg.authorizedUserId, { source: Buffer.from(photo.data), filename: 'spot.jpg' }, { caption: `Where you pointed: ${name(spot)}` });
+        return { success: true, result: `Sent you the photo of ${name(spot)} on Telegram.` };
+      }
+      return { success: true, result: `You pointed at ${name(spot)}${spot.material ? ` (${spot.material})` : ''}. ${photo ? '' : 'There is no photo: the page that saw it is closed or was reloaded since.'}`.trim() };
+    }
+    if (act !== 'refine') return { success: false, error: `No spot action "${action}": list, show or refine.` };
+    const said = String(words || '').trim();
+    if (!said) return { success: false, error: 'What should be fixed about it? Say it in your own words and I will send them as you said them.' };
+    if (!spot.set) return { success: false, error: `That spot isn't on a room (it was on ${spot.on || 'something else'}), so there is no room to fix.` };
+    // Store 0.96 (2119 #780): POST /api/sets/{set}/refine, account key; only these fields (an unknown one is a 400).
+    const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) ? v : undefined;
+    const photo = await ax.spotPhotoOnAvatarX(spot, this.avatarxOpts).catch(() => null);
+    const jpeg = photo?.data && Buffer.from(photo.data).subarray(0, 3).equals(Buffer.from([0xFF, 0xD8, 0xFF])) && photo.data.byteLength <= 4 * 1024 * 1024 ? Buffer.from(photo.data) : null;
+    const body = Object.fromEntries(Object.entries({
+      set_sha256: spot.set_sha256 || undefined, node_path: Array.isArray(spot.node_path) && spot.node_path.length ? spot.node_path : (spot.node ? [spot.node] : undefined),
+      material: spot.material || undefined, point_set: finite3(spot.point_set), point_local: finite3(spot.point_local), normal: finite3(spot.normal),
+      triangle: Number.isInteger(spot.face) ? spot.face : undefined, words: said.slice(0, 2000), photo_jpeg_b64: jpeg ? jpeg.toString('base64') : undefined,
+      agent: this.agent?.config?.name || 'ALICE'
+    }).filter(([, v]) => v !== undefined));
+    let sent = null, why = null;
+    const key = await this.accountKey().catch(() => null);
+    if (!key) why = 'I have no Bots & Borgs account key';
+    else {
+      try { sent = await this.api('post', `/api/sets/${encodeURIComponent(spot.set)}/refine`, { key, body }); }
+      catch (e) { why = e.status === 404 ? 'the store does not know that room as one of mine' : e.status === 429 ? 'the store\'s 100 fixes a day are used up' : e.message; }
+    }
+    if (!sent?.request_id) {
+      // Not taken: kept here and on the spot, to send again.
+      const queue = (await PluginSettings.getCached(this.name, 'spotRefines').catch(() => null))?.list || [];
+      queue.push({ set: spot.set, spot: spot.id, body: { ...body, photo_jpeg_b64: undefined }, filedAt: new Date().toISOString(), error: why });
+      await PluginSettings.setCached(this.name, 'spotRefines', { list: queue.slice(-50) });
+    }
+    const state = { words: said, at: Math.floor(Date.now() / 1000), ...(sent?.request_id ? { sent: { request_id: sent.request_id, status: sent.status, stale: !!sent.stale } } : { status: `not sent: ${why || 'no answer'}; kept to send again` }) };
+    await ax.patchSpotOnAvatarX(spot.id, state, this.avatarxOpts).catch(e => this.logger.warn(`botsandborgs: spot ${spot.id} not marked: ${e.message}`));
+    this.logger.info(`botsandborgs: set refine ${sent?.request_id || 'NOT SENT'} for ${spot.set}/${spot.node} (spot ${spot.id}${jpeg ? ', with photo' : ''}): "${said.slice(0, 120)}"${why ? ` (${why})` : ''}`);
+    if (!sent?.request_id) return { success: false, error: `I couldn't send the fix for ${name(spot)} to Bots & Borgs (${why || 'no answer'}). It's kept with your words.` };
+    return { success: true, request_id: sent.request_id, result: `Sent to Bots & Borgs: ${name(spot)}, with your words${jpeg ? ' and the photo' : ''}. Request ${sent.request_id}, ${sent.status || 'open'}${sent.stale ? ' (the room has changed since that version; they took it anyway)' : ''}.` };
+  }
+
   async moveByWords(said, { inMeeting = false } = {}) {
+    // "This looks sloppy, have this refined" with the laser just on a part (AvatarX 0.4.91): that spot, his words verbatim.
+    // Own page only: in a meeting the laser's spots are on the host's AvatarX.
+    if (!inMeeting && spotRefineRequest(said)) {
+      const { spotsOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const newest = (await spotsOnAvatarX(this.avatarxOpts).catch(() => null))?.[0];
+      if (newest && Date.now() / 1000 - Number(newest.at || 0) < 300) {
+        const r = await this.spotCommand({ action: 'refine', id: newest.id, words: said, _context: { ownerPage: true } });
+        return r.success ? r.result : r.error;
+      }
+    }
     // A pointing note (AvatarX 0.4.46) is context, not the request: only the owner's own words are read.
     const { words: text, pointed } = pointedAt(said);
     if (!text) return null;
