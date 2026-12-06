@@ -166,6 +166,19 @@ export function roomRequest(text) {
   return null;
 }
 
+/**
+ * "Point the laser at the piano", "shine your laser on the clock", "point at the mirror with the laser" (AvatarX 0.4.105)
+ * → { at: 'piano' }, or null. Needs the laser named, so "point at the door" stays a gesture.
+ */
+export function laserPointRequest(text) {
+  const said = flatWords(text);
+  if (!said.trim() || said.length > 300 || !/ (?:laser|beam|pointer) /.test(said)) return null;
+  const m = / (?:point|aim|shine|put|turn) (?:the |your |that |this )?(?:laser|beam|laser pointer|pointer)? ?(?:pointer )?(?:at|on|onto|toward|towards) (?:the |that |this |a )?(.+?)(?: with (?:the |your )?(?:laser|beam|laser pointer|pointer))?(?: please| now| alice)* $/.exec(said);
+  if (!m) return null;
+  const at = m[1].replace(/ (?:with )?(?:the |your )?(?:laser|beam|laser pointer|pointer)$/, '').trim();
+  return at && !/^(?:me|it|this|that|there|here)$/.test(at) ? { at } : null;
+}
+
 export function spotRefineRequest(text) {
   const said = flatWords(text);
   if (!said.trim() || said.length > 400) return false;

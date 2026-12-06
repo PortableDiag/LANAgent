@@ -765,6 +765,14 @@ export async function spotPhotoOnAvatarX(spot, opts = {}) {
   return id ? call('GET', `/agent/v1/captures/${encodeURIComponent(id)}`, undefined, undefined, { raw: true }) : null;
 }
 
+/** Point the held laser at a named thing (AvatarX 0.4.105, 4784 #370): the page aims, raises a spot there and answers
+ * { ok, at, on (the thing's name), spot, blocked (what the beam hit first), error } within 8 s; null without AvatarX. */
+export async function pointOnAvatarX(at, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  return call('POST', '/agent/v1/point', JSON.stringify({ at: String(at || '').slice(0, 120) }));
+}
+
 /** Rooms been in and favourites (AvatarX 0.4.96): { here, rooms: [{ room, title, visits, minutes, longest_minutes,
  * favourite }], never_visited: [{ room, title }], favourites: [id] }, or null without AvatarX. */
 export async function roomHistoryOnAvatarX(opts = {}) {

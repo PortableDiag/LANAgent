@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -4594,6 +4594,17 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   }
 
   async moveByWords(said, { inMeeting = false } = {}) {
+    // "Point the laser at the piano" (AvatarX 0.4.105): the page aims ALICE's held laser and raises a spot there.
+    const aim = inMeeting ? null : laserPointRequest(said);
+    if (aim) {
+      const { pointOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const r = await pointOnAvatarX(aim.at, this.avatarxOpts).catch(e => ({ ok: false, error: e.message }));
+      if (r) {
+        if (r.ok && !r.blocked) return `Pointing at the ${String(r.on || aim.at).replace(/[_-]+/g, ' ')}.`;
+        if (r.blocked) return `I can't get a clear line: ${r.blocked}.`;
+        return /no page/i.test(r.error || '') ? 'Open the AvatarX page and I can point the laser.' : `I couldn't point at the ${aim.at}: ${r.error || 'the page did not say why'}.`;
+      }
+    }
     // Rooms and resets (AvatarX 0.4.96/0.4.97): favourites, somewhere new, reset him or the room. Own page only.
     const rooms = inMeeting ? null : roomRequest(said);
     if (rooms) {
