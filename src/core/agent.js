@@ -1169,7 +1169,13 @@ export class Agent extends EventEmitter {
 
       // In front of the body (AvatarX, the live avatar page): a dance or a move asked for is done, before anything routes,
       // plans or answers for it (the owner, 2026-11-24: five turns for one Roger Rabbit).
-      if (context.interface === 'avatar' || /avatarx/i.test(String(context.userId || ''))) {
+      // In a meeting (AvatarX 0.4.89, 2119 #769) the body is on the HOST's page: moves there are the voice's meet_move
+      // (sit, stand), which says whether it worked. A move by words here would act on ALICE's own page and claim
+      // "On the chair now" while nobody in the meeting saw it.
+      if (meetingTurn() || context.interface === 'avatarx-meet') {
+        context.meetingBodyBrief = 'You are in a meeting on the owner\'s page. You move there only through your voice\'s meet_move (sit, stand). ' +
+          'Never say you sat, stood, danced or moved unless meet_move said it worked; if asked to move here, say your voice does it.';
+      } else if (context.interface === 'avatar' || /avatarx/i.test(String(context.userId || ''))) {
         try {
           const entry = this.apiManager?.apis?.get?.('botsandborgs');
           const store = entry?.enabled === false ? null : (entry?.instance || entry);
@@ -4302,7 +4308,8 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
 
       // On screen: what the body can really do, so it is neither denied nor made up ("switching to the Robot dance now",
       // with no such dance and nothing played, 2026-11-23).
-      if (context.bodyBrief) systemPrompt += `${context.bodyBrief} To do one, the owner only has to ask for it by name. You are not doing a move unless an action just reported it: never say you are.\n\n`;
+      if (context.meetingBodyBrief) systemPrompt += `${context.meetingBodyBrief}\n\n`;
+      else if (context.bodyBrief) systemPrompt += `${context.bodyBrief} To do one, the owner only has to ask for it by name. You are not doing a move unless an action just reported it: never say you are.\n\n`;
 
       // Skills (SKILL.md procedures) that match the question
       if (skillsText) {
