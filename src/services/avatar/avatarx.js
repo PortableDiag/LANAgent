@@ -647,7 +647,21 @@ export async function useOnAvatarX(mark, opts = {}) {
   if (!call) return null;
   const r = await call('POST', '/agent/v1/use', JSON.stringify({ mark }));
   logger.info(`AvatarX: use ${mark}`);
+  bodyMark = mark === 'none' ? null : mark;
   return r;
+}
+
+/** The mark the body was last sent to (AvatarX's state does not say), so the owner is never seated on top of it. */
+let bodyMark = null;
+export const bodyMarkOnAvatarX = () => bodyMark;
+
+/** Seat the owner (AvatarX 0.4.83, who=owner), or 'none' to stand him up. → AvatarX's answer, 'no page' (nobody on
+ * the page to seat), or null without AvatarX. */
+export async function seatOwnerOnAvatarX(mark, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  try { return await call('POST', '/agent/v1/use', JSON.stringify({ mark, who: 'owner' })); }
+  catch (e) { if (e.status === 409) return 'no page'; throw e; }
 }
 
 /** Stand the body in a background or set AvatarX holds. Returns { before } (what it showed), or null when it lacks it. */

@@ -83,6 +83,26 @@ export function placeRequest(text, names = []) {
  * `things` are the room's usable things ({ mark, label, verbs }), from AvatarX. `pointed` is what the owner points at
  * (pointedAt): "sit there", "use that", "play this" mean it. Pointing at a thing nobody can use → { unusable: label }.
  */
+/**
+ * The owner asks to be seated (AvatarX 0.4.83 who=owner): "seat me at the table", "sit me in the right dining chair",
+ * "I'd like to sit down", "stand me up". → { mark } (a seat named), { mark: 'any' } (a seat, none named: one the body
+ * is not on), { mark: 'none' } (stand him up), or null. Only seats count: things whose verbs include sit.
+ */
+export function seatOwnerRequest(text, things = [], { pointed = null } = {}) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length > 300) return null;
+  const said = flatWords(raw);
+  if (/ (?:stand me up|get me up|let me (?:stand|get) up|help me up) /.test(said)) return { mark: 'none' };
+  const asks = / (?:seat me|sit me|put me (?:in|on|at) (?:the|a|that|this)|let me sit|have me sit|get me (?:a )?seat|find me a seat|(?:i d|i would|i ll|i will|i want to|i wanna|can i|could i|may i|should i) (?:like to )?(?:sit|take a seat|have a seat)|where (?:can|should|do) i sit) /;
+  if (!asks.test(said)) return null;
+  const seats = things.filter(t => (t.verbs || []).includes('sit') || /\b(?:chair|seat|stool|bench|sofa|couch|armchair|booth)\b/i.test(t.label || ''));
+  if (!seats.length) return { mark: 'any' };
+  // The seat named, read as if he had said "sit in the …" himself.
+  const r = useRequest(said.replace(asks, ' sit ').replace(/ me /g, ' ').trim(), seats, { pointed });
+  if (r?.mark && r.mark !== 'none' && seats.some(t => t.mark === r.mark)) return { mark: r.mark };
+  return { mark: 'any' };
+}
+
 export function useRequest(text, things = [], { pointed = null } = {}) {
   const raw = String(text || '').trim();
   if (!raw || raw.length > 300 || !things.length) return null;

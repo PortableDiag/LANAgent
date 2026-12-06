@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, giveRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, giveRequest, seatOwnerRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -4480,7 +4480,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const recent = this._move && Date.now() - this._move.at < 5 * 60 * 1000 ? this._move : null;
     const hands = await this.handsByWords(text, { pointed, inMeeting }).catch(e => { this.logger.warn(`botsandborgs: wear/grab not read: ${e.message}`); return null; });
     if (hands) return hands;
-    const used = await this.useByWords(text, { pointed }).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
+    const used = await this.useByWords(text, { pointed, inMeeting }).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
     if (used) return used;
     const place = await this.placeByWords(text).catch(e => { this.logger.warn(`botsandborgs: place not read: ${e.message}`); return null; });
     const ask = moveRequest(text, { labels, recent });
@@ -4946,7 +4946,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * "Sit in the chair", "play the turntable", "stand up", said where the body is seen: AvatarX (0.4.48+) walks it to the
    * room's thing and uses it in place. Only in a room that lists such things. Returns the words to answer with, or null.
    */
-  async useByWords(said, { pointed = null } = {}) {
+  async useByWords(said, { pointed = null, inMeeting = false } = {}) {
     const { roomUsesOnAvatarX, useOnAvatarX } = await import('../../services/avatar/avatarx.js');
     const room = await roomUsesOnAvatarX();
     if (!room?.things?.length) return null;
@@ -4956,6 +4956,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const others = (await this.ownedSets().catch(() => [])).flatMap(x => [x.spec.title, String(x.spec.id || '').replace(/-/g, ' ')])
       .filter(n => n && flatWords(n).trim().length > 3 && flatWords(n) !== flatWords(room.room || ''));
     if (others.some(n => flatWords(read.words).includes(flatWords(n)))) return null;
+    // "Seat me at the table" (AvatarX 0.4.83): the owner is seated, through his own sit-at. Never on a guest's words.
+    const seat = inMeeting ? null : seatOwnerRequest(read.words, room.things, { pointed: read.pointed });
+    if (seat) return this.seatOwner(seat, room);
     const ask = useRequest(read.words, room.things, { pointed: read.pointed });
     if (!ask) return null;
     if (ask.mark === 'none') {
@@ -4975,6 +4978,27 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     await useOnAvatarX(thing.mark);
     this.logger.info(`botsandborgs: using ${the(thing.label)} in ${room.room} on AvatarX`);
     return `On ${the(thing.label)} now.`;
+  }
+
+  /** Seat the owner where he asked, or on a seat the body is not on ('any'), or stand him up ('none'). */
+  async seatOwner(seat, room) {
+    const { seatOwnerOnAvatarX, bodyMarkOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    const the = (l) => `the ${String(l).replace(/^(?:the|an?) /i, '')}`;
+    let mark = seat.mark;
+    if (mark === 'any') {
+      const seats = room.things.filter(t => (t.verbs || []).includes('sit') || /\b(?:chair|seat|stool|bench|sofa|couch|armchair|booth)\b/i.test(t.label || ''));
+      const free = seats.filter(t => t.mark !== bodyMarkOnAvatarX());
+      if (!free.length) return seats.length ? 'The only seat here is the one I am on.' : `There's nowhere to sit in the ${room.room}.`;
+      mark = free[0].mark;
+    }
+    let r;
+    try { r = await seatOwnerOnAvatarX(mark); }
+    catch (e) { return `AvatarX couldn't seat you (${String(e.message).replace(/^.*?\((.*)\)\s*$/, '$1')}).`; }
+    if (r === 'no page') return 'Open the AvatarX page (or put the headset on) and I can seat you.';
+    if (r == null) return null;
+    if (mark === 'none') return 'Up you get.';
+    const t = room.things.find(x => x.mark === mark);
+    return `Seated you on ${the(t?.label || mark)}.`;
   }
 
   /**
