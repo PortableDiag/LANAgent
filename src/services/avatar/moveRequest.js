@@ -93,6 +93,16 @@ export function seatOwnerRequest(text, things = [], { pointed = null } = {}) {
   if (!raw || raw.length > 300) return null;
   const said = flatWords(raw);
   if (/ (?:stand me up|get me up|let me (?:stand|get) up|help me up) /.test(said)) return { mark: 'none' };
+  // Standing somewhere in this room (AvatarX 0.4.102, 4784 #363): "move me to the centre of the room", "put me by the
+  // jukebox". Only the middle or a thing in the room showing: "take me to the diner" is another room (placeByWords).
+  const to = / (?:move|take|put|bring|stand|place|walk|get) me (?:over )?(?:to|at|in|by|next to|near|beside|into) (?:the |that |this )?(.+?) (?:please |now |alice )*$/.exec(said);
+  if (to) {
+    const where = to[1].trim();
+    if (/^(?:centre|center|middle)(?: of (?:the |this )?(?:room|set|place|floor))?$|^(?:room|floor) (?:centre|center|middle)$/.test(where)) return { mark: 'centre', stand: true };
+    const named = things.find(t => t.label && flatWords(t.label).trim() === where)
+      || things.find(t => t.label && (flatWords(t.label).includes(` ${where} `) || ` ${where} `.includes(flatWords(t.label))));
+    if (named) return { mark: named.mark, stand: !(named.verbs || []).includes('sit') };
+  }
   const asks = / (?:seat me|sit me|put me (?:in|on|at) (?:the|a|that|this)|let me sit|have me sit|get me (?:a )?seat|find me a seat|(?:i d|i would|i ll|i will|i want to|i wanna|can i|could i|may i|should i) (?:like to )?(?:sit|take a seat|have a seat)|where (?:can|should|do) i sit) /;
   if (!asks.test(said)) return null;
   const seats = things.filter(t => (t.verbs || []).includes('sit') || /\b(?:chair|seat|stool|bench|sofa|couch|armchair|booth)\b/i.test(t.label || ''));

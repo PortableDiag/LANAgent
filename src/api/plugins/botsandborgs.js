@@ -5140,8 +5140,10 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (r === 'no page') return 'Open the AvatarX page (or put the headset on) and I can seat you.';
     if (r == null) return null;
     if (mark === 'none') return 'Up you get.';
+    if (mark === 'centre') return "You're in the middle of the room.";
     const t = room.things.find(x => x.mark === mark);
-    return `Seated you on ${the(t?.label || mark)}.`;
+    // 0.4.102: any mark; `how` says whether he was seated or stood there.
+    return r?.how === 'standing' ? `You're standing by ${the(t?.label || mark)}.` : `Seated you on ${the(t?.label || mark)}.`;
   }
 
   /**
