@@ -1179,7 +1179,23 @@ export class Agent extends EventEmitter {
         try {
           const entry = this.apiManager?.apis?.get?.('botsandborgs');
           const store = entry?.enabled === false ? null : (entry?.instance || entry);
-          const content = await store?.moveByWords?.(input, { inMeeting: !!meetingTurn() });
+          let content = await store?.moveByWords?.(input, { inMeeting: !!meetingTurn() });
+          // A move with words (4784 #337): the move is playing; the words are answered below as an ordinary reply.
+          // Answered here, never routed: "tell them welcome" is words to say, not a message to send someone.
+          if (content && typeof content === 'object' && content.speech) {
+            const move = String(content.moving).replace(/[_-]+/g, ' ');
+            let spoken = '';
+            try {
+              const said = this._conversationBlock(context, 6);
+              const res = await this.providerManager.generateResponse(
+                `${said}\nYou are doing the ${move} move right now on your 3D body, as the owner asked, and it plays while you speak. ` +
+                `He also asked you to: "${content.speech}". Say exactly that now, in your own words, as yourself: one or two short ` +
+                'spoken sentences, nothing about the move, no quotes, no stage directions.',
+                { maxTokens: 120, temperature: 0.7, systemPrompt: this.getSystemPrompt() });
+              spoken = String(res?.content ?? res ?? '').trim();
+            } catch (err) { logger.warn(`Move-with-words reply failed: ${err.message}`); }
+            content = spoken || `Doing the ${move}.`;
+          }
           if (content) {
             await this.memoryManager?.storeConversation(context.userId, input, content, context);
             return { type: 'text', content };

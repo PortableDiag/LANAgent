@@ -765,6 +765,29 @@ export async function spotPhotoOnAvatarX(spot, opts = {}) {
   return id ? call('GET', `/agent/v1/captures/${encodeURIComponent(id)}`, undefined, undefined, { raw: true }) : null;
 }
 
+/** Rooms been in and favourites (AvatarX 0.4.96): { here, rooms: [{ room, title, visits, minutes, longest_minutes,
+ * favourite }], never_visited: [{ room, title }], favourites: [id] }, or null without AvatarX. */
+export async function roomHistoryOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  return call('GET', '/agent/v1/rooms');
+}
+
+/** Mark (or unmark) a room the owner's favourite; room = id or title, empty = the one showing. → { room, favourite }. */
+export async function favouriteRoomOnAvatarX(room = '', favourite = true, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  return call('POST', '/agent/v1/rooms/favourite', JSON.stringify({ ...(room ? { room } : {}), favourite }));
+}
+
+/** Reset (0.4.97): 'owner' stands him up at the room's way in, facing the agent; 'room' puts everything away and
+ * rebuilds it; 'both'. → { ok (a page was open), reset (what was reset, in words), room, pages }. */
+export async function resetOnAvatarX(what = 'owner', opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  return call('POST', '/agent/v1/reset', JSON.stringify({ what: ['room', 'both'].includes(what) ? what : 'owner' }));
+}
+
 /** Keep what became of a spot's refine on the spot itself (only photo and refine change). */
 export async function patchSpotOnAvatarX(id, refine, opts = {}) {
   const call = await connect(opts);

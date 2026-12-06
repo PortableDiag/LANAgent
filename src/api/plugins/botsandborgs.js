@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -4551,7 +4551,48 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     return { success: true, request_id: sent.request_id, result: `Sent to Bots & Borgs: ${name(spot)}, with your words${jpeg ? ' and the photo' : ''}. Request ${sent.request_id}, ${sent.status || 'open'}${sent.stale ? ' (the room has changed since that version; they took it anyway)' : ''}.` };
   }
 
+  /** Favourites, somewhere new, and resets, from roomRequest. Returns the words to answer with, or null. */
+  async roomsByWords(ask) {
+    const ax = await import('../../services/avatar/avatarx.js');
+    const title = (r) => String(r?.title || r?.room || '').replace(/ 360$/, '');
+    if (ask.reset) {
+      const r = await ax.resetOnAvatarX(ask.reset, this.avatarxOpts);
+      if (!r) return null;
+      if (!r.ok) return 'The AvatarX page isn\'t open, so there was nothing to reset.';
+      return ask.reset === 'room' ? 'Reset the room: everything put away and rebuilt.' : ask.reset === 'both' ? 'Reset the room, and you\'re back at the way in.' : 'You\'re back at the way in, facing me.';
+    }
+    const st = await ax.roomHistoryOnAvatarX(this.avatarxOpts);
+    if (!st) return null;
+    if (ask.favourite != null) {
+      const r = await ax.favouriteRoomOnAvatarX('', ask.favourite, this.avatarxOpts);
+      const name = title((st.rooms || []).find(x => x.room === r?.room)) || String(r?.room || 'this room').replace(/[-_]+/g, ' ');
+      return ask.favourite ? `Marked the ${name} as a favourite.` : `The ${name} is off your favourites.`;
+    }
+    if (ask.list) {
+      const favs = (st.rooms || []).filter(x => x.favourite).map(title);
+      const most = (st.rooms || []).filter(x => x.minutes > 0).slice(0, 3).map(x => `${title(x)} (${x.minutes} min)`);
+      if (!favs.length && !most.length) return "We haven't spent time in any rooms yet, and none is marked a favourite.";
+      return [favs.length ? `Your favourites: ${favs.join(', ')}.` : 'None is marked a favourite yet; say "mark this room as a favourite" in one you like.',
+        most.length ? `Most time: ${most.join(', ')}.` : ''].filter(Boolean).join(' ');
+    }
+    if (ask.somewhereNew) {
+      const owned = new Map((await this.ownedSets().catch(() => [])).map(x => [x.spec.id, x.spec]));
+      const fresh = (st.never_visited || []).filter(x => owned.has(x.room));
+      if (!fresh.length) return "We've been in every room I have.";
+      const pick = fresh[Math.floor(Math.random() * fresh.length)];
+      const r = await ax.backgroundOnAvatarX(pick.room).catch(e => { this.logger.warn(`botsandborgs: AvatarX did not change the set: ${e.message}`); return null; });
+      return r ? `Somewhere new: the ${title(pick) || String(pick.room).replace(/-/g, ' ')}.` : null;
+    }
+    return null;
+  }
+
   async moveByWords(said, { inMeeting = false } = {}) {
+    // Rooms and resets (AvatarX 0.4.96/0.4.97): favourites, somewhere new, reset him or the room. Own page only.
+    const rooms = inMeeting ? null : roomRequest(said);
+    if (rooms) {
+      const r = await this.roomsByWords(rooms).catch(e => { this.logger.warn(`botsandborgs: rooms not read: ${e.message}`); return null; });
+      if (r) return r;
+    }
     // "This looks sloppy, have this refined" with the laser just on a part (AvatarX 0.4.91): that spot, his words verbatim.
     // Own page only: in a meeting the laser's spots are on the host's AvatarX.
     if (!inMeeting && spotRefineRequest(said)) {
@@ -4574,6 +4615,17 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const used = await this.useByWords(text, { pointed, inMeeting }).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
     if (used) return used;
     const place = await this.placeByWords(text).catch(e => { this.logger.warn(`botsandborgs: place not read: ${e.message}`); return null; });
+    // "Wave and say hi to everyone" (4784 #337): the move plays and the words are still said. The move half is read
+    // alone; the caller answers the speech half as an ordinary reply, told the move is on.
+    const both = moveWithSpeech(text);
+    if (both) {
+      const alone = moveRequest(both.move, { labels, recent }) || moveRequest(`do the ${both.move.replace(/^(?:do (?:the|a|an) )/i, '')}`, { labels, recent });
+      if (alone && alone.kind !== 'list') {
+        const r = alone.kind === 'named' ? await this.playClip({ clip: alone.label, asked: both.move, seconds: alone.seconds })
+          : await this.playClip({ clip: 'dance', asked: both.move, seconds: alone.seconds, avoid: recent?.label || null });
+        if (r.success) return { moving: r.clip || alone.label || 'dance', speech: both.speech };
+      }
+    }
     const ask = moveRequest(text, { labels, recent });
     if (!ask) return place;
     this.logger.info(`botsandborgs: a move read directly: ${JSON.stringify(ask)}`);

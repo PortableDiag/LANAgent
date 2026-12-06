@@ -108,6 +108,54 @@ export function seatOwnerRequest(text, things = [], { pointed = null } = {}) {
  * have this refined", "fix that", "that's clipping". Needs a fault or fix word AND "this/that/here/it". A plain question
  * ("what is this?") is not one.
  */
+/**
+ * A move with words to say ("wave and say hi to everyone", "say goodbye and wave", "do a cheer and tell them we won"):
+ * → { move: the move part, speech: the words part }, or null. Both halves must be there; the speech is a say/tell/
+ * announce/shout clause. Reported 4784 #337: the move played and the line was dropped (or the move never played).
+ */
+export function moveWithSpeech(text) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length > 300) return null;
+  const SPEAK = '(?:say|tell|announce|shout|yell|call out|greet)';
+  const after = new RegExp(`^(.*?\\S)\\s*,?\\s+(?:and|then|and then|while you|as you)\\s+(${SPEAK}\\b.*)$`, 'i').exec(raw);
+  if (after) return { move: after[1].trim(), speech: after[2].trim() };
+  const before = new RegExp(`^(${SPEAK}\\b.*?)\\s*,?\\s+(?:and|then|and then|while you)\\s+(.+)$`, 'i').exec(raw);
+  if (before) return { move: before[2].trim(), speech: before[1].trim() };
+  return null;
+}
+
+/**
+ * Rooms and resets (AvatarX 0.4.96/0.4.97), said on the owner's own page:
+ * "reset me" / "reset the room" / "reset everything" → { reset: 'owner' | 'room' | 'both' };
+ * "mark this room as a favourite" / "this is my favourite" → { favourite: true }; "unmark it" → { favourite: false };
+ * "take us somewhere we haven't been" → { somewhereNew: true }; "which are our favourite rooms" → { list: true }.
+ */
+export function roomRequest(text) {
+  const said = flatWords(text);
+  if (!said.trim() || said.length > 300) return null;
+  // Only about rooms: "reset my password", "what is your favourite colour", "this is my favourite song" are not.
+  const roomWord = / (?:rooms?|sets?|scenes?|places?|worlds?) /.test(said);
+  const here = / (?:this|here|in here) /.test(said);
+  const me = / (?:me|my (?:position|location|spot|place)|where i am|my body) /.test(said);
+  if (/ (?:reset|restart) /.test(said) || / put me back | take me back to the (?:start|entrance|way in|door) /.test(said)) {
+    if (/ password| router| phone| wifi| settings?| app /.test(said)) return null;
+    if ((me && roomWord) || / (?:everything|it all|all of it) (?:in here|in the room|here) | reset (?:us|both of us|everything in here) /.test(said)) return { reset: 'both' };
+    if (me || / put me back | take me back /.test(said)) return { reset: 'owner' };
+    if (roomWord) return { reset: 'room' };
+    return null;
+  }
+  if (/ favou?rites? /.test(said)) {
+    if (/ (?:which|what|where|list|tell me|show me) /.test(said) && roomWord) return { list: true };
+    if (!(roomWord || /^ (?:this|it|that) (?:is|s) (?:my |our |a )?(?:new )?favou?rite(?: one| now)? $/.test(said) || / (?:mark|make|add|save|set|remove|unmark|take) (?:this|it|here|that) /.test(said))) return null;
+    if (/ (?:remove|unmark|take (?:it|this) off|not (?:a |my |our )?favou?rite|no longer|un ?favou?rite) /.test(said)) return { favourite: false };
+    if (/ (?:mark|make|add|set|save|this is|that s|it s|this s) /.test(said) && (here || roomWord)) return { favourite: true };
+    return null;
+  }
+  if (/ (?:somewhere|someplace|a room|a place|anywhere|a set) (?:we (?:have ?n t|havent|have not|have never|ve never|never)|new) /.test(said)) return { somewhereNew: true };
+  if (/ where (?:do|have) we (?:spend|spent) (?:the )?most time /.test(said)) return { list: true };
+  return null;
+}
+
 export function spotRefineRequest(text) {
   const said = flatWords(text);
   if (!said.trim() || said.length > 400) return false;
