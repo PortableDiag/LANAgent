@@ -4529,6 +4529,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       set_sha256: spot.set_sha256 || undefined, node_path: Array.isArray(spot.node_path) && spot.node_path.length ? spot.node_path : (spot.node ? [spot.node] : undefined),
       material: spot.material || undefined, point_set: finite3(spot.point_set), point_local: finite3(spot.point_local), normal: finite3(spot.normal),
       triangle: Number.isInteger(spot.face) ? spot.face : undefined, words: said.slice(0, 2000), photo_jpeg_b64: jpeg ? jpeg.toString('base64') : undefined,
+      // Store 0.96.2 (4784 #379): the other things at the point (AvatarX 0.4.103), so a clash reaches the maker as two.
+      // Only node and label: any other key in an item is a 400.
+      also: (() => {
+        const a = (Array.isArray(spot.also) ? spot.also : []).filter(o => o?.node && o.node !== spot.node).slice(0, 4)
+          .map(o => ({ node: String(o.node).slice(0, 120), ...(o.label ? { label: String(o.label).slice(0, 160) } : {}) }));
+        return a.length ? a : undefined;
+      })(),
       agent: this.agent?.config?.name || 'ALICE'
     }).filter(([, v]) => v !== undefined));
     let sent = null, why = null;
