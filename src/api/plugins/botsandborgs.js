@@ -139,6 +139,24 @@ export function framesOf(set = {}) {
   return out;
 }
 
+/**
+ * Does a frame answer to the words said? AvatarX 0.4.82's pick (pictures.rs): mantel, hearth and fireplace are one place
+ * and above is over; then node, whole label, part of a label, else any place word (4+ letters, not "painting", "frame",
+ * "wall"…) that is a word of the label or node. "Above the fireplace" finds picture-hearth.
+ */
+export function frameMatches(fr = {}, asked = '', { words = true } = {}) {
+  const w = (x) => String(x || '').toLowerCase().replace(/[-_]+/g, ' ')
+    .replace(/mantelpiece|mantle|mantel|hearth/g, 'fireplace').replace(/above/g, 'over').replace(/\s+/g, ' ').trim().replace(/^the /, '');
+  const a = w(asked);
+  if (!a) return false;
+  const label = w(fr.label), node = w(fr.node);
+  if (fr.node === asked || node === a || label === a || (label && label.includes(a))) return true;
+  if (!words) return false;
+  const PLAIN = ['painting', 'picture', 'frame', 'over', 'the', 'wall', 'above', 'by'];
+  const have = new Set(`${label} ${node}`.split(' '));
+  return a.split(' ').some(x => x.length >= 4 && !PLAIN.includes(x) && have.has(x));
+}
+
 export function roomForFrame({ room = null, frame = '' } = {}, sets = [], background = null) {
   const w = (x) => String(x || '').toLowerCase().replace(/[-_]+/g, ' ').replace(/^the /, '').replace(/\s+room$/, '').replace(/\s+/g, ' ').trim();
   const withFrames = sets.filter(x => framesOf(x).length);
@@ -150,8 +168,10 @@ export function roomForFrame({ room = null, frame = '' } = {}, sets = [], backgr
     return { set: hit.id };
   }
   const f = w(frame);
-  // "mantel" finds "the mirror (the silvered glass of the mirror over the mantel)": a word of a label is enough.
-  const has = (x) => framesOf(x).some(fr => w(fr.label) === f || w(fr.node) === f || (f.length > 3 && w(fr.label).includes(f)));
+  // Whole names first, in every room; a single place word only when no room has the frame by name, so "wall screen"
+  // goes to the room with a wall screen rather than to any screen in the room showing.
+  const byName = withFrames.some(x => framesOf(x).some(fr => frameMatches(fr, frame, { words: false })));
+  const has = (x) => framesOf(x).some(fr => frameMatches(fr, frame, { words: !byName }));
   const here = sets.find(x => x.id === background);
   if (here && framesOf(here).length && (!f || f === 'all' || has(here))) return { set: null };
   const there = f && f !== 'all' ? withFrames.filter(has) : [];
