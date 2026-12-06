@@ -694,6 +694,28 @@ export async function meetInviteFromAvatarX({ host = null, ...opts } = {}) {
  */
 export const MEET_JOIN = /^\s*(?:(?:hey|ok|okay)\s+)?(?:\w+\s*,\s*)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:join|come\s+to|add\s+yourself\s+to|get\s+into)\s+(?:my|the|our|\w+'?s)\s+(?:(?:vr|ar)\s+(?:group\s+)?meetings?|(?:group\s+)?meetings)\b|\b(?:send|give)\s+me\s+(?:a|the|your)\s+(?:vr\s+|ar\s+)?meeting\s+(?:invite|link|qr|code)\b/i;
 
+/**
+ * The owner asking how to get ANOTHER agent into his meeting ("invite Orbit", "is the Orbit invite sent", "Orbit's link
+ * came through cut off"). AvatarX 0.4.86 (2119 #766, 4784 #312): only that agent can send its own link, from its own chat.
+ * → the agent's name ('the other agent' when none is named), or null. Never ALICE joining (MEET_JOIN does that).
+ */
+export function otherAgentInvite(text, self = 'alice') {
+  const t = String(text || '').toLowerCase();
+  if (MEET_JOIN.test(t)) return null;
+  const who = /\b(orbit|nexus|bolt|hermes)\b/.exec(t)?.[1] || (/\b(?:another|the other|other) agents?\b/.test(t) ? 'the other agent' : null);
+  if (!who || who === self.toLowerCase()) return null;
+  const asks = /\b(?:invit\w*|add(?:ed|ing)?|bring|get (?:him|her|them|it) (?:in|into)|meeting link|meet link|(?:his|her|its|their|the) link|truncat\w*|cut (?:short|off))\b/.test(t);
+  const meeting = /\b(?:meeting|meet|join\w*|invit\w*|link)\b/.test(t);
+  return asks && meeting ? who : null;
+}
+
+export function otherAgentInviteAnswer(who) {
+  const name = who === 'the other agent' ? 'that agent' : who.charAt(0).toUpperCase() + who.slice(1);
+  return `To add ${name}, ask ${name} in its own chat to join your meetings. It sends you a short link: tap it on the device ` +
+    `with your meeting page and press Add, and if a meeting is on it walks straight in. I can't add another agent, and the page ` +
+    `has no invite button. My own invite comes to your Telegram as a QR code with an Add button.`;
+}
+
 /** A host page named in the request ("join Nexus's meetings"), else null for the sidecar's default. */
 export function meetHostIn(text) {
   const m = /\b(nexus|orbit|bolt)\b/i.exec(String(text || ''));

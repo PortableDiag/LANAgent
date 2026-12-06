@@ -58,7 +58,7 @@ import { parseLightCommand, isLightComplaint, isLightCheck, findDevice, schedule
 import { parseLightSchedule } from '../services/govee/lightSchedule.js';
 import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
 import { lullPairing, LULL_PAIR } from '../interfaces/web/stage.js';
-import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn } from '../services/avatar/avatarx.js';
+import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn, otherAgentInvite, otherAgentInviteAnswer } from '../services/avatar/avatarx.js';
 import { captureRequest, linkAvatarsRequest } from '../services/avatar/moveRequest.js';
 import { meetingTurn } from '../services/avatar/meetingGuard.js';
 
@@ -1124,6 +1124,15 @@ export class Agent extends EventEmitter {
       // "Join my meetings" (AvatarX 0.4.32): the invite holds a key, so it goes to the owner's Telegram only.
       if (MEET_JOIN.test(input)) {
         const content = await this._meetInvite(input, context);
+        await this.memoryManager?.storeConversation(context.userId, input, content, context);
+        return { type: 'text', content };
+      }
+
+      // "Invite Orbit", "did Orbit's invite go out", "his link came through cut off" (AvatarX 0.4.86): only that agent
+      // sends its link. A model guess listed Bots & Borgs avatar links in a meeting instead (2026-12-05).
+      const otherAgent = otherAgentInvite(input, this.config?.name || 'alice');
+      if (otherAgent) {
+        const content = otherAgentInviteAnswer(otherAgent);
         await this.memoryManager?.storeConversation(context.userId, input, content, context);
         return { type: 'text', content };
       }
