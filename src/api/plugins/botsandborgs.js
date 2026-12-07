@@ -548,6 +548,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         examples: ['put my selfie in the painting over the piano', 'hang this photo in the frame', 'put this picture on the wall in the dining room', 'paint a sunset over the sea and hang it in the big frame', 'which frames are in this room', 'take the picture down', 'put the original painting back']
       },
       {
+        command: 'droppack',
+        description: 'Remove a pack the store withdrew from this agent: its files here, its props and clips on AvatarX, and never take it again. Only when Bots & Borgs or the owner says a pack was pulled; `variant` is the pack (e.g. "vrm-wristwatch"). Owner only.',
+        usage: 'droppack({ variant: "vrm-wristwatch" })',
+        examples: ['drop the wristwatch pack, the store pulled it']
+      },
+      {
         command: 'spot',
         description: 'Laser spots on AvatarX (0.4.91): where the owner pointed the laser in a room (the part, its material, the point). mode "list" names the latest ones; "show" sends the owner the photo from where he stood, with the red dot; "refine" sends Bots & Borgs a fix of that part: the spot, its photo and the owner\'s words exactly as he said them (`words`). It uses the newest spot unless `id` is given. Owner only.',
         usage: 'spot({ mode: "refine", words: "this looks a little sloppy, have this refined" })',
@@ -641,6 +647,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         case 'frame': return await this.frameCommand(data);
         case 'reloadroom': return await this.reloadRoom();
         case 'spot': return await this.spotCommand(data);
+        case 'droppack': return await this.dropPack(data);
         case 'live': return await this.liveCommand(data);
         case 'plan': return await this.planCommand(data);
         case 'orders': return await this.orders();
@@ -3760,6 +3767,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     this._libraryOk = true;
     const listed = Array.isArray(d) ? d : d.items || d.library || [];
     const etags = (await PluginSettings.getCached(this.name, 'libraryEtags').catch(() => null))?.etags || {};
+    const dropped = new Set((await PluginSettings.getCached(this.name, 'droppedPacks').catch(() => null))?.list || []);
     const first = !Object.keys(etags).length;
     for (const v of noSound) { delete etags[v]; this._soundRefetched.add(v); }
     if (noSound.length) this.logger.info(`botsandborgs: ${noSound.length} room(s) missing their sound loop, fetched again: ${noSound.join(', ')}`);
@@ -3773,6 +3781,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const order = [...listed].sort((a, b) => (/^set-/.test(b?.variant || '') ? 1 : 0) - (/^set-/.test(a?.variant || '') ? 1 : 0));
     for (const it of order) {
       if (!it?.variant || !it.etag || etags[it.variant] === it.etag) continue;
+      if (dropped.has(it.variant)) { etags[it.variant] = it.etag; continue; } // withdrawn and dropped: never fetched again
       if (retryAfterMs) { missed.push(it.variant); continue; } // the store said wait: ask for nothing more now
       const kind = variantKind(it.variant, it.collection);
       const old = (await this.libraryItems()).find(i => i.variant === it.variant);
@@ -3855,6 +3864,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!(left + keep > 0) && !claimed.size) return [];
     const catalog = await this.api('get', '/api/catalog').catch(() => null);
     const owned = new Set((await this.libraryItems()).map(i => i.variant));
+    // Packs the store withdrew and this agent dropped (4784 #401) are never taken again.
+    for (const v of (await PluginSettings.getCached(this.name, 'droppedPacks').catch(() => null))?.list || []) owned.add(v);
     // In-season packs first, then clips and props, then sets: 97 sets took the whole period's downloads and the
     // Winter Props Pack (in season 12-01..01-02) waited for a renewal two weeks into its season (2026-12-01). An
     // in-season pack may use the reserve, since after the season it cannot be had at all.
@@ -4494,6 +4505,34 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    * Laser spots (AvatarX 0.4.91): list, show (the photo to the owner's Telegram) or refine (his words verbatim, with the
    * spot and its photo, to the store's POST /api/sets/{set}/refine, store 0.96). Owner only for show and refine.
    */
+  /**
+   * A pack the store withdrew (4784 #401: the wristwatch, an owner page feature, not an avatar prop). The store has no
+   * withdrawn signal, so this is done on its word: the props and clips leave AvatarX, the files leave the library, and
+   * the variant is kept as dropped so neither the library sync nor All-Access takes it again.
+   */
+  async dropPack({ variant = '', _context = {} } = {}) {
+    if (_context?.userId && !ownerChannel(_context)) return { success: false, error: 'Only my owner can drop a pack.' };
+    const v = String(variant || '').trim();
+    const items = await this.libraryItems();
+    const item = items.find(i => i.variant === v);
+    const dropped = (await PluginSettings.getCached(this.name, 'droppedPacks').catch(() => null))?.list || [];
+    if (!item && dropped.includes(v)) return { success: true, result: `${v} was already dropped.` };
+    if (!item) return { success: false, error: `I don't have a pack called "${v}".` };
+    const dir = path.join(this.libraryDir(), safeName(v));
+    const names = await fs.readdir(dir).catch(() => []);
+    const props = names.filter(n => /\.glb$/i.test(n)).map(n => n.replace(/\.glb$/i, ''));
+    const clips = names.filter(n => /\.vrma$/i.test(n)).map(n => n.replace(/\.vrma$/i, ''));
+    const { removeFromAvatarX } = await import('../../services/avatar/avatarx.js');
+    const ax = await removeFromAvatarX({ props, clips }, this.avatarxOpts).catch(e => { this.logger.warn(`botsandborgs: AvatarX kept ${v}: ${e.message}`); return null; });
+    await PluginSettings.setCached(this.name, 'droppedPacks', { list: [...new Set([...dropped, v])].slice(-200) });
+    await PluginSettings.setCached(this.name, 'library', { items: items.filter(i => i.variant !== v) });
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    this.logger.info(`botsandborgs: dropped ${v}: AvatarX props ${JSON.stringify(ax?.props || [])}, clips ${JSON.stringify(ax?.clips || [])}, not there ${JSON.stringify(ax?.missing || [])}, kept ${JSON.stringify(ax?.kept || [])}`);
+    const kept = ax?.kept?.length ? ` AvatarX kept ${ax.kept.map(k => `${k.name} (${k.why})`).join(', ')}.` : '';
+    const off = ax ? `${ax.props.length} prop(s) and ${ax.clips.length} clip(s) off AvatarX` : 'AvatarX not reached, so its copy stays';
+    return { success: true, result: `Dropped ${v}: ${off}, the files removed, and it won't be taken again.${kept}` };
+  }
+
   async spotCommand({ mode = null, spotAction = null, action = null, id = null, words = '', _context = {} } = {}) {
     const ax = await import('../../services/avatar/avatarx.js');
     const spots = await ax.spotsOnAvatarX(this.avatarxOpts);

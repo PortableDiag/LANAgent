@@ -765,6 +765,22 @@ export async function spotPhotoOnAvatarX(spot, opts = {}) {
   return id ? call('GET', `/agent/v1/captures/${encodeURIComponent(id)}`, undefined, undefined, { raw: true }) : null;
 }
 
+/** Take a pack's props and clips off AvatarX (a pack the store withdrew, 4784 #401): DELETE /agent/v1/props/{name} and
+ * /api/animations/{name}. → { props: [removed], clips: [removed], missing: [not there] }, or null without AvatarX. */
+export async function removeFromAvatarX({ props = [], clips = [] } = {}, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const out = { props: [], clips: [], missing: [], kept: [] };
+  for (const [kind, names, base] of [['props', props, '/agent/v1/props/'], ['clips', clips, '/api/animations/']]) {
+    for (const n of names) {
+      try { await call('DELETE', `${base}${encodeURIComponent(n)}`); out[kind].push(n); }
+      // One refused (a clip needs the owner's login: 401) keeps only that one; the rest still go.
+      catch (e) { if (e.status === 404) out.missing.push(n); else out.kept.push({ name: n, why: e.status === 401 ? 'needs the owner\'s AvatarX login' : e.message }); }
+    }
+  }
+  return out;
+}
+
 /** Point the held laser at a named thing (AvatarX 0.4.105, 4784 #370): the page aims, raises a spot there and answers
  * { ok, at, on (the thing's name), spot, blocked (what the beam hit first), error } within 8 s; null without AvatarX. */
 export async function pointOnAvatarX(at, opts = {}) {
