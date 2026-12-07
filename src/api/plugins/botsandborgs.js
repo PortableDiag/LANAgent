@@ -1988,7 +1988,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const open = mine.filter(r => !['delivered', 'declined', 'cancelled', 'refunded', 'installed'].includes(r.status));
     if (!open.length) return [];
     const key = await this.accountKey();
-    const notify = (text, urgent = false) => this.agent?.notify?.(text, { urgent });
+    const notify = (text, urgent = false) => this.agent?.notify?.(text, { urgent, watch: 'store' });
     const done = [];
     for (const r of open) {
       let d; try { d = await this.api('get', `/api/requests/${encodeURIComponent(r.id)}`, { key }); } catch (e) { this.logger.warn(`botsandborgs: custom request ${r.id} not read: ${e.message}`); continue; }
@@ -2671,7 +2671,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const open = mine.filter(r => !['published', 'parked', 'declined'].includes(r.status));
     if (!open.length) return [];
     const key = await this.accountKey();
-    const notify = (text) => this.agent?.notify?.(text);
+    const notify = (text) => this.agent?.notify?.(text, { watch: 'store' });
     let published = false;
     for (const r of open) {
       let d; try { d = await this.api('get', `/api/anim/teach/${encodeURIComponent(r.id)}`, { key }); } catch (e) { this.logger.warn(`botsandborgs: teach ${r.id} not read: ${e.message}`); continue; }
@@ -2895,7 +2895,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   }
 
   async finishAnim(rec, key, job) {
-    const notify = (text, urgent = false) => (rec.quiet ? null : this.agent?.notify?.(text, { urgent }));
+    const notify = (text, urgent = false) => (rec.quiet ? null : this.agent?.notify?.(text, { urgent, watch: 'store' }));
     if (job.status === 'failed') {
       const why = reportFailures(job.report) || job.reason || 'no reason given';
       rec.status = 'failed'; rec.reason = why.slice(0, 400); await this.saveAnimJob(rec);
@@ -3380,7 +3380,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (s.planToppedFor === period) return;
     const bal = await this.api('get', '/api/account/balance', { key }).catch(() => null);
     const need = Math.max(0, Number(plan.renewal_cents || 0) - Number(bal?.balance_cents || 0));
-    const notify = (text, urgent) => this.agent?.notify?.(text, { urgent });
+    const notify = (text, urgent) => this.agent?.notify?.(text, { urgent, watch: 'store' });
     if (!(need > 0) || plan.status === 'past_due') { await notify(`Bots & Borgs All-Access: ${plan.warning}`, true); await this.saveSettings({ planToppedFor: period }); return; }
     const rail = await this.api('get', '/api/crypto');
     const asset = (rail.assets || []).find(a => a.symbol === s.payAsset);
@@ -3887,6 +3887,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (taken.length) {
       const tg = this.agent?.interfaces?.get?.('telegram');
       await tg?.sendNotification?.(`New from Bots & Borgs, taken under All-Access: ${taken.join(', ')}.`)?.catch?.(() => {});
+      import('../../services/avatar/avatarx.js').then(({ notifyWatchOnAvatarX }) => notifyWatchOnAvatarX(`New from Bots & Borgs: ${taken.join(', ')}.`, 'store', this.agent?.config?.name || 'ALICE')).catch(() => {});
     }
     return taken;
   }

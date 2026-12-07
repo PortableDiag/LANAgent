@@ -6543,6 +6543,15 @@ Important:
         await telegramInterface.sendNotification(message, options?.urgent ? { urgent: true } : {});
       }
       
+      // The owner's VR watch (AvatarX 0.4.110, 4784 #405/#406): urgent notices as alerts, and the ones a caller marks
+      // for it (`watch: 'store'` for Bots & Borgs purchases, fits, updates). Not every notice: the watch is a badge he
+      // sees in VR, not the whole day's log. Quiet when AvatarX isn't set up.
+      const watchKind = options?.watch || (options?.urgent ? 'alert' : null);
+      if (watchKind) {
+        import('../services/avatar/avatarx.js').then(({ notifyWatchOnAvatarX }) => notifyWatchOnAvatarX(message, watchKind, this.config?.name || 'ALICE'))
+          .catch(e => logger.debug(`Watch notice not sent: ${e.message}`));
+      }
+
       // TextX phones that opted in to notifications (Settings › TextX)
       try {
         const { textxNotify } = await import('../services/textx/index.js');

@@ -765,6 +765,16 @@ export async function spotPhotoOnAvatarX(spot, opts = {}) {
   return id ? call('GET', `/agent/v1/captures/${encodeURIComponent(id)}`, undefined, undefined, { raw: true }) : null;
 }
 
+/** A line on the owner's VR watch (AvatarX 0.4.110): kind message | store | alert, at most 400 characters, Markdown
+ * marks taken out. → { id } or null without AvatarX. */
+export async function notifyWatchOnAvatarX(text, kind = 'message', from = 'agent', opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const plain = String(text || '').replace(/[*_`#>]+/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ').trim().slice(0, 400);
+  if (!plain) return null;
+  return call('POST', '/agent/v1/notify', JSON.stringify({ text: plain, kind: ['message', 'store', 'alert'].includes(kind) ? kind : 'alert', from: String(from).slice(0, 60) }));
+}
+
 /** Take a pack's props and clips off AvatarX (a pack the store withdrew, 4784 #401): DELETE /agent/v1/props/{name} and
  * /api/animations/{name}. → { props: [removed], clips: [removed], missing: [not there] }, or null without AvatarX. */
 export async function removeFromAvatarX({ props = [], clips = [] } = {}, opts = {}) {
