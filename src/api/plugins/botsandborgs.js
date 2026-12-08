@@ -5312,10 +5312,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const item = itemRequest(said, owned, room.worn || []);
     if (item?.ask) return `Which one: the ${item.ask.map(p => spoken(owned.find(i => i.prop === p)?.name || p)).join(' or the ')}?`;
     if (item?.off) { await wearOnAvatarX(item.prop, { off: true }); return `Put the ${spoken(owned.find(i => i.prop === item.prop)?.name || item.prop)} away.`; }
-    if (item?.prop) { await wearOnAvatarX(item.prop); return `Holding the ${spoken(owned.find(i => i.prop === item.prop)?.name || item.prop)}.`; }
+    // One weapon in the hand: drawing one puts the one held away, so "put it away" knows which (2026-12-08).
+    const swap = async (prop) => {
+      for (const w of (room.worn || []).filter(x => x !== prop && owned.some(i => i.prop === x))) await wearOnAvatarX(w, { off: true });
+      if (!(room.worn || []).includes(prop)) await wearOnAvatarX(prop);
+    };
+    if (item?.prop) { await swap(item.prop); return `Holding the ${spoken(owned.find(i => i.prop === item.prop)?.name || item.prop)}.`; }
     if (item?.fire) {
       const { playOnAvatarX } = await import('../../services/avatar/avatarx.js');
-      if (!(room.worn || []).includes(item.fire)) await wearOnAvatarX(item.fire);
+      await swap(item.fire);
       // Weapons v2: the weapon's own fire clip (store 0.98), else the v1 blaster clip.
       await playOnAvatarX(owned.find(i => i.prop === item.fire)?.fire || 'blaster-fire');
       return `Fired the ${spoken(owned.find(i => i.prop === item.fire)?.name || item.fire)}.`;
