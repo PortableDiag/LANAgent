@@ -5299,9 +5299,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (/\bwhat(?:'s| is| are| do)? (?:you |in your )?(?:holding|hands?|carrying|have in your hands?|wearing)\b/i.test(said)) {
       const label = (t) => spoken((room.grabbables || []).find(g => g.node === t)?.label || t);
       const hands = (room.held || []).map(h => `the ${label(h.thing)}${h.hand ? ` in my ${h.hand} hand` : ''}`);
-      const worn = (room.worn || []).map(w => `the ${spoken(w)}`);
-      if (!hands.length && !worn.length) return /wearing/i.test(said) ? "I'm not wearing any props." : 'My hands are empty.';
-      return [hands.length ? `I'm holding ${hands.join(' and ')}` : 'My hands are empty', worn.length ? `I'm wearing ${worn.join(' and ')}` : ''].filter(Boolean).join('; ') + '.';
+      // A store weapon kept on is held, by its own name (the prop name carries its serial).
+      const mine = await this.items().avatarProps().catch(() => []);
+      const weapon = (w) => mine.find(i => i.prop === w);
+      const held = [...hands, ...(room.worn || []).filter(weapon).map(w => `the ${weapon(w).name} in my right hand`)];
+      const worn = (room.worn || []).filter(w => !weapon(w)).map(w => `the ${spoken(w)}`);
+      if (!held.length && !worn.length) return /wearing/i.test(said) ? "I'm not wearing any props." : 'My hands are empty.';
+      return [held.length ? `I'm holding ${held.join(' and ')}` : 'My hands are empty', worn.length ? `I'm wearing ${worn.join(' and ')}` : ''].filter(Boolean).join('; ') + '.';
     }
     // Store weapons (Items v1 on AvatarX 0.4.121, 2119 #794): "hold the sword", "put the pistol away", "shoot".
     const owned = (await this.items().avatarProps().catch(() => [])).filter(i => (room.props || []).includes(i.prop));
