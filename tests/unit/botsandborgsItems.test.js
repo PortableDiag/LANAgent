@@ -195,3 +195,18 @@ test('copies of one item are one choice, the worn copy first', () => {
   assert.deepEqual(itemRequest('hold the sword', items), { prop: 'wayfarer-longsword-a' });
   assert.deepEqual(itemRequest('sheathe the sword', items, ['wayfarer-longsword-b']), { prop: 'wayfarer-longsword-b', off: true });
 });
+
+test('a burned item is not held: its files and AvatarX prop go, told once as retired', async () => {
+  const { p, state, told } = plugin({ items: [view('S1'), view('S2')] });
+  const ax = [];
+  p.items()._caller = async (method, route) => { ax.push([method, route]); return {}; };
+  await p.items().sync();
+  state.items = [view('S1'), view('S2', { status: 'burned' })];
+  await p.items().sync();
+  assert.equal(told.filter(t => /retired 1 of my items/.test(t)).length, 1);
+  assert.ok(!told.some(t => /given or traded/.test(t)));
+  assert.ok(!fs.existsSync(path.join(p.libraryRoot, 'items', 'S2')));
+  assert.ok(ax.some(c => c[0] === 'DELETE' && /wayfarer-longsword-s2$/.test(c[1])));
+  const r = await p.execute({ action: 'items' });
+  assert.ok(!/S2/.test(r.result));
+});

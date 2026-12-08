@@ -197,9 +197,11 @@ export class StoreItems {
 
   async key() { return this.p.accountKey(); }
 
-  async owned() {
+  /** Owned items in use. A burned one (the store retired it, 3910 #8525) is still listed with status burned: not held. */
+  async owned({ withBurned = false } = {}) {
     const d = await this.p.api('get', '/api/account/items', { key: await this.key() });
-    return Array.isArray(d?.items) ? d.items : [];
+    const all = Array.isArray(d?.items) ? d.items : [];
+    return withBurned ? all : all.filter(i => i?.status !== 'burned');
   }
 
   /** Words or a serial -> the owned item meant: exact serial, then custom name, then definition name/id. */
@@ -245,7 +247,9 @@ export class StoreItems {
    * changed. `bought` = serials this agent just paid for (no gift notice). Returns { items, arrived, left, offers }.
    */
   async sync({ bought = [], notify = true } = {}) {
-    const items = await this.owned();
+    const listed = await this.owned({ withBurned: true });
+    const items = listed.filter(i => i?.status !== 'burned');
+    const burned = new Map(listed.filter(i => i?.status === 'burned').map(i => [i.serial, i]));
     const state = (await this.settings.get('items')) || {};
     const known = new Set(state.serials || []);
     const now = new Set(items.map(i => i.serial));
@@ -263,7 +267,9 @@ export class StoreItems {
     const say = (text, urgent = false) => (notify ? this.p.agent?.notify?.(text, { urgent, watch: 'store' }) : null);
     if (!first) {
       for (const v of arrived.filter(v => !bought.includes(v.serial))) await say(`I received a Bots & Borgs item: ${itemLine(v)}. It's kept with its sounds.`);
-      for (const s of left) await say(`My Bots & Borgs item ${s} is no longer mine (given or traded away); I deleted my copy.`);
+      const retired = left.filter(s => burned.has(s));
+      if (retired.length) await say(`Bots & Borgs retired ${retired.length} of my items (burned): ${retired.map(s => itemLine(burned.get(s))).join('; ')}. I took them off my page and deleted my copies.`);
+      for (const s of left.filter(x => !burned.has(x))) await say(`My Bots & Borgs item ${s} is no longer mine (given or traded away); I deleted my copy.`);
       for (const o of offers) await say(`${o.proposer || 'Someone'} offers a trade at Bots & Borgs: their ${o.offered?.name || o.offered?.serial} ${o.offered?.edition || ''} for my ${o.requested?.name || o.requested?.serial} ${o.requested?.edition || ''}. I haven't answered; say "accept the trade" or "cancel the trade" (offer ${o.id}).`, true);
     }
     await this.settings.set('items', { serials: [...now], offers: [...seenOffers, ...offers.map(o => o.id)].slice(-200), sent,
