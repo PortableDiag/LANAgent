@@ -413,12 +413,18 @@ export class StoreItems {
     if (!Array.isArray(have)) return [];
     const dir = this.dir(v.serial);
     const held = new Set(have.map(f => String(f).toLowerCase()));
+    this._fxRefused ||= new Set();
     for (const f of weaponFx(v.def)) {
-      if (held.has(f)) continue;
+      // A file the page refused (the sword's 12.5 MB scabbard against its 8 MB effect limit, 2026-12-08) is not
+      // uploaded again every sync; a restart tries it once more.
+      if (held.has(f) || this._fxRefused.has(f)) continue;
       const b = await fs.readFile(path.join(dir, f)).catch(() => null);
       if (!b || `${sha(b)}.glb` !== f) continue;
       try { await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(f)}`, b, 'application/octet-stream'); held.add(f); }
-      catch (e) { this.p.logger.warn(`botsandborgs: effect ${f} not given to AvatarX: ${e.message}`); }
+      catch (e) {
+        if (e.status === 400 || e.status === 413) this._fxRefused.add(f);
+        this.p.logger.warn(`botsandborgs: effect ${f} not given to AvatarX: ${e.message}`);
+      }
     }
     return [...held];
   }
