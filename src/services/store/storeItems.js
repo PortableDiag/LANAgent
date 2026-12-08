@@ -174,6 +174,9 @@ export function itemWords(it) {
   if (w.class === 'melee') ['sword', 'blade', 'longsword'].forEach(x => words.add(x));
   if (/pistol|handgun/.test(id)) ['pistol', 'handgun', 'gun', 'glock', '9mm'].forEach(x => words.add(x));
   if (/rifle|akm|ak47/.test(id)) ['rifle', 'gun', 'ak', 'ak47', 'akm', 'ak-47'].forEach(x => words.add(x));
+  if (/minigun|m134|gatling/.test(id)) ['minigun', 'mini gun', 'gatling', 'gatling gun', 'm134', 'gun'].forEach(x => words.add(x));
+  if (/rpg|launcher/.test(id)) ['rpg', 'rpg-7', 'rpg7', 'rocket launcher', 'launcher', 'bazooka'].forEach(x => words.add(x));
+  if (/flamethrower|flame/.test(id)) ['flamethrower', 'flame thrower', 'flamer'].forEach(x => words.add(x));
   return [...words];
 }
 
@@ -343,7 +346,10 @@ export class StoreItems {
       const name = itemPropName(v, items);
       const fitted = await this.fitted(v, body, call, sent[v.serial]?.fitted || {}).catch(e => { this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling not read: ${e.message}`); return null; });
       const attach = itemAttach(v, hold, fitted?.fits);
-      const key = sha(Buffer.from(JSON.stringify([v.def?.sha256 || '', attach])));
+      // A page that reads weapons v2 (0.4.125+, its prop lists fx_files) gets the attach again once: an older page
+      // dropped the handling keys it didn't know.
+      const v2page = Array.isArray((state?.props || []).find(p => p?.name === name)?.item?.fx_files);
+      const key = sha(Buffer.from(JSON.stringify([v.def?.sha256 || '', attach, v2page])));
       const was = sent[v.serial];
       const clips = await this.clipsToAvatarX(v, call, was?.clips || {});
       const fx = await this.fxToAvatarX(v, name, call, state);

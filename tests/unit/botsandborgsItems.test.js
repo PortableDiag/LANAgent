@@ -259,3 +259,12 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   assert.ok(!ax.some(c => /animations|file=/.test(c[1])), 'nothing sent twice');
   void state;
 });
+
+test('weapons v2 names: minigun, rocket launcher, flamethrower', async () => {
+  const { itemWords, itemRequest } = await import('../../src/services/store/storeItems.js');
+  const it = (id, name) => ({ prop: id, cls: 'ranged', name, words: itemWords({ def: { id, name, components: { weapon: { class: 'ranged' } } } }) });
+  const items = [it('m134-minigun', 'M134 Minigun'), it('rpg-7', 'RPG-7'), it('backpack-flamethrower', 'Backpack Flamethrower')];
+  assert.deepEqual(itemRequest('hold the rocket launcher', items), { prop: 'rpg-7' });
+  assert.deepEqual(itemRequest('get the minigun out', items), { prop: 'm134-minigun' });
+  assert.deepEqual(itemRequest('fire the flamethrower', items), { fire: 'backpack-flamethrower' });
+});
