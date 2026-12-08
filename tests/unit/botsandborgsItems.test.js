@@ -186,3 +186,10 @@ test('the automatic new-pack take never mints an item (6 extra weapons, 2026-12-
   const r = await q.p.buy({ variant: 'akm-rifle', use: 'keep', autoTake: true, confirm: true });
   assert.match(r.error, /unique item; it is only bought when asked/);
 });
+
+test('copies of one item are one choice, the worn copy first', () => {
+  const sword = (prop) => ({ prop, name: 'Wayfarer Longsword', cls: 'melee', words: itemWords({ def }) });
+  const items = [sword('wayfarer-longsword-a'), sword('wayfarer-longsword-b')];
+  assert.deepEqual(itemRequest('hold the sword', items), { prop: 'wayfarer-longsword-a' });
+  assert.deepEqual(itemRequest('sheathe the sword', items, ['wayfarer-longsword-b']), { prop: 'wayfarer-longsword-b', off: true });
+});

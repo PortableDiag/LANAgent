@@ -150,6 +150,13 @@ export function itemWords(it) {
 export function itemRequest(text, items = [], worn = []) {
   const said = ` ${String(text || '').toLowerCase().replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
   if (!items.length) return null;
+  // Copies of one item (same name) are one choice: the worn one, else the first (ALICE held three of each, 2026-12-07).
+  const seen = new Map();
+  for (const i of [...items].sort((a, b) => Number(worn.includes(b.prop)) - Number(worn.includes(a.prop)))) {
+    const k = String(i.name || i.prop).toLowerCase();
+    if (!seen.has(k)) seen.set(k, i);
+  }
+  items = [...seen.values()];
   const named = items.filter(i => i.words.some(w => said.includes(` ${w} `) || said.includes(` ${w}s `)));
   const best = (list) => {
     const exact = list.filter(i => i.words.some(w => w.split(' ').length > 1 && said.includes(` ${w} `)));
