@@ -407,10 +407,11 @@ export class StoreItems {
     const out = {};
     const hold = items.length ? await this.blasterHold() : BLASTER_HOLD;
     const state = items.length ? await call('GET', '/agent/v1/state').catch(() => null) : null;
-    const body = (state?.avatars || []).find(a => a?.id === state?.active)?.sha256 || '';
+    const active = (state?.avatars || []).find(a => a?.id === state?.active) || {};
+    const body = active.sha256 || '';
     for (const v of items) {
       const name = itemPropName(v, items);
-      const fitted = await this.fitted(v, body, call, sent[v.serial]?.fitted || {}).catch(e => { this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling not read: ${e.message}`); return null; });
+      const fitted = await this.fitted(v, body, call, sent[v.serial]?.fitted || {}, active.store || '').catch(e => { this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling not read: ${e.message}`); return null; });
       const attach = itemAttach(v, hold, fitted?.fits);
       const was = sent[v.serial];
       // The page holds the prop without the handling we sent (stored by a page older than 0.4.125, which dropped keys
@@ -513,9 +514,14 @@ export class StoreItems {
    * When current: each fitted clip goes to AvatarX for that body (&for=<sha>), and the fit's placements come back as
    * attach fits. → { fits, sent } | null
    */
-  async fitted(v, body, call, had = {}) {
+  async fitted(v, body, call, had = {}, store = '') {
     if (!body || !Object.keys(v.def?.clips || {}).length) return null;
-    const h = await this.p.api('get', `/api/account/items/${encodeURIComponent(v.serial)}/handling?avatar=${encodeURIComponent(`fit-${body}`)}`, { key: await this.key() });
+    // The body's own fit first; a wardrobe build (a page avatar with a store name) inherits its base product's fits
+    // (3910 #8634), so that is asked next — AvatarX's store plugin 0.29.10 does the same (2119 #807).
+    const k = await this.key();
+    const ask = (avatar) => this.p.api('get', `/api/account/items/${encodeURIComponent(v.serial)}/handling?avatar=${encodeURIComponent(avatar)}`, { key: k });
+    let h = await ask(`fit-${body}`);
+    if (h?.status !== 'current' && /^[a-z0-9-]+$/.test(String(store))) h = await ask(`vrm-${String(store).replace(/^vrm-/, '')}`).catch(() => h);
     if (h?.status !== 'current') return { fits: null, sent: had };
     const sent = {};
     const key = await this.key();

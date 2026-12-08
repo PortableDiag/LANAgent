@@ -340,3 +340,21 @@ test('installed parts and skin (store 0.99, AvatarX 0.4.129): item part, files k
   assert.ok(ax.some(c => c[1] === `/agent/v1/props?name=wayfarer-longsword&file=${pg}`), 'part GLB sent');
   assert.ok(ax.some(c => c[1] === `/agent/v1/props?name=wayfarer-longsword&file=${tx}`), 'skin texture sent');
 });
+
+test('a wardrobe build reads its base product fit when its own is not current (2119 #807)', async () => {
+  const V = Buffer.from('fire-vrma');
+  const rifle = { ...def, id: 'akm-rifle', components: { weapon: { class: 'ranged' } }, clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', vrma: `${sha(V)}.vrma` } } } };
+  const { p } = plugin({ items: [{ ...view('R1'), def: rifle }] });
+  const base = p.api, asked = [];
+  p.api = async (m, route, o) => {
+    const q = /handling\?avatar=(.+)$/.exec(route);
+    if (!q) return base(m, route, o);
+    asked.push(decodeURIComponent(q[1]));
+    return q[1] === 'vrm-spacer-black' ? { status: 'current', props: [], clips: {} } : { status: 'pending', props: [], clips: {} };
+  };
+  p.fetchLive = async (url) => ({ status: 200, data: /download$/.test(url) ? glb : /vrma$/.test(url) ? V : ogg, headers: {} });
+  const page = { active: 'a1', avatars: [{ id: 'a1', sha256: 'BUILD', store: 'spacer-black' }], props: [] };
+  p.items()._caller = async (method) => (method === 'GET' ? page : {});
+  await p.items().sync();
+  assert.deepEqual(asked, ['fit-BUILD', 'vrm-spacer-black']);
+});
