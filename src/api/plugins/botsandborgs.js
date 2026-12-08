@@ -13,7 +13,7 @@ import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
 import { moodChoices, chooseSticker, stickerCouldFit, wallpaperFor } from '../../services/store/selfUse.js';
 import { motionPrompt, parseMotionScript, readJob, reportFailures, motionTags, motionName } from '../../services/store/animSolve.js';
-import { StoreItems } from '../../services/store/storeItems.js';
+import { StoreItems, itemRequest } from '../../services/store/storeItems.js';
 import { LINK_ROLES, linkedVariant, linkedModelId, linkedPrefix, contactKey, agentLinks, linkOutfits, readChoice, lockerRef, sha256, linkEnded } from '../../services/store/linkedAgents.js';
 
 /**
@@ -5296,6 +5296,18 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const worn = (room.worn || []).map(w => `the ${spoken(w)}`);
       if (!hands.length && !worn.length) return /wearing/i.test(said) ? "I'm not wearing any props." : 'My hands are empty.';
       return [hands.length ? `I'm holding ${hands.join(' and ')}` : 'My hands are empty', worn.length ? `I'm wearing ${worn.join(' and ')}` : ''].filter(Boolean).join('; ') + '.';
+    }
+    // Store weapons (Items v1 on AvatarX 0.4.121, 2119 #794): "hold the sword", "put the pistol away", "shoot".
+    const owned = (await this.items().avatarProps().catch(() => [])).filter(i => (room.props || []).includes(i.prop));
+    const item = itemRequest(said, owned, room.worn || []);
+    if (item?.ask) return `Which one: the ${item.ask.map(p => spoken(owned.find(i => i.prop === p)?.name || p)).join(' or the ')}?`;
+    if (item?.off) { await wearOnAvatarX(item.prop, { off: true }); return `Put the ${spoken(owned.find(i => i.prop === item.prop)?.name || item.prop)} away.`; }
+    if (item?.prop) { await wearOnAvatarX(item.prop); return `Holding the ${spoken(owned.find(i => i.prop === item.prop)?.name || item.prop)}.`; }
+    if (item?.fire) {
+      const { playOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      if (!(room.worn || []).includes(item.fire)) await wearOnAvatarX(item.fire);
+      await playOnAvatarX('blaster-fire');
+      return `Fired the ${spoken(owned.find(i => i.prop === item.fire)?.name || item.fire)}.`;
     }
     const wear = wearRequest(said, room.props || [], room.worn || []);
     if (wear?.missing) return (room.props || []).length ? `I don't have a ${wear.missing} to wear.` : null;

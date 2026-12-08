@@ -68,6 +68,114 @@ export function statsLine(def) {
   return bits.filter(Boolean).join(', ');
 }
 
+// ── holding on AvatarX (0.4.121, 2119 #794) ──────────────────────────────────────────────────────────────────────────
+// Until the store fits items per body, a gun is held as the store's blaster is (same axes, grip origin) and a blade is
+// that placement turned 45° about X, then 90° about Y (three.js Euler XYZ, degrees): AvatarX's own hermes-wallet
+// item_hold(), ported. The blaster's placement is read from the store (GET /api/props), this copy only when it can't be.
+export const BLASTER_HOLD = {
+  standard: { bone: 'rightHand', position: [-0.07894, -0.04303, 0.01693], rotation: [112.654, -86.715, 14.038], ref_hips: 0.797, scale_with: 'body' },
+  broad: { bone: 'rightHand', position: [-0.08925, -0.03386, 0.01423], rotation: [126.22, -74.376, 28.477] }
+};
+export const GUN_CLIPS = ['blaster-hold-loop', 'blaster-aim', 'blaster-fire'];
+const BLADE_TILT = 45;
+const rad = (d) => d * Math.PI / 180;
+const rx = (a) => [[1, 0, 0], [0, Math.cos(a), -Math.sin(a)], [0, Math.sin(a), Math.cos(a)]];
+const ry = (a) => [[Math.cos(a), 0, Math.sin(a)], [0, 1, 0], [-Math.sin(a), 0, Math.cos(a)]];
+const rz = (a) => [[Math.cos(a), -Math.sin(a), 0], [Math.sin(a), Math.cos(a), 0], [0, 0, 1]];
+const mm = (a, b) => a.map((row, i) => [0, 1, 2].map(j => row.reduce((t, _, k) => t + a[i][k] * b[k][j], 0)));
+export const eulerMatrix = ([x, y, z]) => mm(mm(rx(rad(+x)), ry(rad(+y))), rz(rad(+z)));
+export function matrixEuler(m) {
+  const y = Math.asin(Math.max(-1, Math.min(1, m[0][2])));
+  const [x, z] = Math.abs(m[0][2]) < 0.9999999 ? [Math.atan2(-m[1][2], m[2][2]), Math.atan2(-m[0][1], m[0][0])] : [Math.atan2(m[2][1], m[1][1]), 0];
+  return [x, y, z].map(v => Math.round(v * 180 / Math.PI * 1000) / 1000);
+}
+
+/** Where an item sits in the right hand, per body build (standard, broad). */
+export function itemHold(cls, hold = BLASTER_HOLD) {
+  const out = {};
+  for (const [k, p] of Object.entries(hold)) {
+    out[k] = { ...p };
+    if (cls === 'melee') out[k].rotation = matrixEuler(mm(mm(eulerMatrix(p.rotation || [0, 0, 0]), rx(rad(BLADE_TILT))), ry(rad(90))));
+  }
+  return out;
+}
+
+/** AvatarX's prop name for an owned item: its definition id, or id-serial when two of one definition are owned. */
+export function itemPropName(it, owned = []) {
+  const id = String(it?.def?.id || '');
+  const n = owned.filter(x => x?.def?.id === id).length;
+  return (n <= 1 ? id : `${id}-${it.serial}`).toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 80);
+}
+
+/** An owned item as AvatarX's attach.json: kept in the right hand (keep_on), a gun also in the blaster clips, its item part. */
+export function itemAttach(it, hold = BLASTER_HOLD) {
+  const d = it?.def || {};
+  const w = d.components?.weapon || {};
+  const cls = ['melee', 'ranged'].includes(w.class) ? w.class : '';
+  const at = itemHold(cls, hold);
+  const attach = { keep_on: { slot: 'hand_right', placements: at }, clips: {} };
+  if (cls === 'ranged') {
+    for (const c of GUN_CLIPS) {
+      const fire = c.endsWith('fire') ? { fire_at: [0.3] } : {};
+      attach.clips[c] = { ...at.standard, ...fire };
+      if (at.broad) attach.clips[`${c}-broad`] = { ...at.broad, ...fire };
+    }
+  }
+  const sounds = {};
+  for (const [a, takes] of Object.entries(d.sounds || {})) {
+    const t = (Array.isArray(takes) ? takes : []).filter(x => x?.ogg).map(x => ({ ogg: x.ogg, gain: x.gain ?? 1 }));
+    if (t.length) sounds[a] = t;
+  }
+  attach.item = { serial: it.serial || '', def: d.id || '', name: it.custom_name || d.name || '', kind: d.kind || '', class: cls, edition: it.edition || '', credit: d.credit || '', sounds };
+  return attach;
+}
+
+/** Words that name an item when spoken: its name and def id, plus what kind of weapon it is. */
+export function itemWords(it) {
+  const d = it?.def || {};
+  const w = d.components?.weapon || {};
+  const words = new Set([d.name, it.custom_name, String(d.id || '').replace(/-/g, ' ')].filter(Boolean).map(x => String(x).toLowerCase()));
+  const id = String(d.id || '');
+  if (w.class === 'melee') ['sword', 'blade', 'longsword'].forEach(x => words.add(x));
+  if (/pistol|handgun/.test(id)) ['pistol', 'handgun', 'gun', 'glock', '9mm'].forEach(x => words.add(x));
+  if (/rifle|akm|ak47/.test(id)) ['rifle', 'gun', 'ak', 'ak47', 'akm', 'ak-47'].forEach(x => words.add(x));
+  return [...words];
+}
+
+/**
+ * "Hold the sword", "draw your pistol", "get the rifle out" / "put the sword away", "holster it", "sheathe your
+ * sword" / "shoot", "fire your gun". items: [{ prop, words, cls }]; worn: prop names on now.
+ * → { prop } | { prop, off: true } | { fire: prop } | { ask: [props] } (a bare "gun" with two guns) | null.
+ */
+export function itemRequest(text, items = [], worn = []) {
+  const said = ` ${String(text || '').toLowerCase().replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (!items.length) return null;
+  const named = items.filter(i => i.words.some(w => said.includes(` ${w} `) || said.includes(` ${w}s `)));
+  const best = (list) => {
+    const exact = list.filter(i => i.words.some(w => w.split(' ').length > 1 && said.includes(` ${w} `)));
+    return exact.length === 1 ? exact : list;
+  };
+  const pick = best(named);
+  const off = / (?:put|stow|place) (?:\S+ ){0,3}(?:away|down|back) | holster | sheathe | unequip | lower (?:your|the|my) /.test(said);
+  const fire = / (?:shoot|fire|pull the trigger|take a shot|open fire)( |$)/.test(said) && !/ (?:fire|shoot) (?:me|him|her|them|someone|an? email|off)/.test(said);
+  const on = / (?:hold|draw|wield|equip|unsheathe|take out|pull out|get out|bring out|grab|pick up|arm yourself with|ready) /.test(said)
+    || / (?:take|pull|get|bring) (?:\S+ ){1,3}out /.test(said);
+  if (off) {
+    const p = pick.length === 1 ? pick[0].prop : (/ (?:it|that|this|them|your weapon|the weapon) /.test(said) && worn.filter(w => items.some(i => i.prop === w)).length === 1) ? worn.find(w => items.some(i => i.prop === w)) : null;
+    return p ? { prop: p, off: true } : null;
+  }
+  if (fire) {
+    const guns = items.filter(i => i.cls === 'ranged');
+    const g = pick.filter(i => i.cls === 'ranged');
+    const p = g.length === 1 ? g[0] : g.length ? null : (guns.find(i => worn.includes(i.prop)) || (guns.length === 1 ? guns[0] : null));
+    if (p) return { fire: p.prop };
+    return (g.length || guns.length) > 1 ? { ask: (g.length ? g : guns).map(i => i.prop) } : null;
+  }
+  if (!on || !named.length) return null;
+  if (pick.length === 1) return { prop: pick[0].prop };
+  return { ask: pick.map(i => i.prop) };
+}
+
 export class StoreItems {
   /** @param p the botsandborgs plugin (api, accountKey, libraryDir, logger, agent, name) */
   constructor(p, { settings, base = 'https://botsandborgs.com' } = {}) {
@@ -137,6 +245,8 @@ export class StoreItems {
     const left = [...known].filter(s => !now.has(s));
     for (const v of items) await this.keep(v).catch(e => this.p.logger.warn(`botsandborgs: item ${v.serial} not kept: ${e.message}`));
     for (const s of left) await fs.rm(this.dir(s), { recursive: true, force: true }).catch(() => {});
+    const sent = await this.toAvatarX(items, state.sent || {}).catch(e => { this.p.logger.warn(`botsandborgs: items not given to AvatarX: ${e.message}`); return state.sent || {}; });
+    await this.xpToAvatarX().catch(e => this.p.logger.warn(`botsandborgs: XP not shown on the watch: ${e.message}`));
     let offers = [];
     const t = await this.p.api('get', '/api/account/items/trades', { key: await this.key() }).catch(() => null);
     const seenOffers = new Set(state.offers || []);
@@ -147,10 +257,83 @@ export class StoreItems {
       for (const s of left) await say(`My Bots & Borgs item ${s} is no longer mine (given or traded away); I deleted my copy.`);
       for (const o of offers) await say(`${o.proposer || 'Someone'} offers a trade at Bots & Borgs: their ${o.offered?.name || o.offered?.serial} ${o.offered?.edition || ''} for my ${o.requested?.name || o.requested?.serial} ${o.requested?.edition || ''}. I haven't answered; say "accept the trade" or "cancel the trade" (offer ${o.id}).`, true);
     }
-    await this.settings.set('items', { serials: [...now], offers: [...seenOffers, ...offers.map(o => o.id)].slice(-200), at: new Date().toISOString() });
+    await this.settings.set('items', { serials: [...now], offers: [...seenOffers, ...offers.map(o => o.id)].slice(-200), sent,
+      props: items.map(v => ({ prop: itemPropName(v, items), words: itemWords(v), cls: v.def?.components?.weapon?.class || '', name: v.custom_name || v.def?.name || '' })), at: new Date().toISOString() });
     if (arrived.length || left.length || offers.length) this.p.logger.info(`botsandborgs: items: ${items.length} owned, ${arrived.length} arrived, ${left.length} left, ${offers.length} new offer${offers.length === 1 ? '' : 's'}`);
     return { items: items.length, arrived: arrived.map(v => v.serial), left, offers: offers.map(o => o.id) };
   }
+
+  async caller() {
+    if (this._caller !== undefined) return this._caller;
+    const { avatarxCaller } = await import('../avatar/avatarx.js');
+    return avatarxCaller().catch(() => null);
+  }
+
+  /** The blaster's hold as the store has it now (standard, broad), else the copy above. */
+  async blasterHold() {
+    const d = await this.p.api('get', '/api/props').catch(() => null);
+    const r = (d?.props || []).find(x => x?.prop === 'blaster');
+    const pl = r?.keep_on?.placements || {};
+    if (!pl.standard?.bone) return BLASTER_HOLD;
+    const pickF = (v) => Object.fromEntries(['bone', 'position', 'rotation', 'ref_hips', 'scale_with'].filter(f => v[f] != null).map(f => [f, v[f]]));
+    return Object.fromEntries(['standard', 'broad'].filter(k => pl[k]?.bone).map(k => [k, pickF(pl[k])]));
+  }
+
+  /**
+   * Each owned item onto AvatarX as a prop (0.4.121): the GLB, every sound named in its definition, then attach.json.
+   * Sent again only when its definition sha or attach changes; a serial no longer owned comes off. → the sent map.
+   */
+  async toAvatarX(items, sent = {}) {
+    const call = await this.caller();
+    if (!call) return sent;
+    const out = {};
+    const hold = items.length ? await this.blasterHold() : BLASTER_HOLD;
+    for (const v of items) {
+      const name = itemPropName(v, items);
+      const attach = itemAttach(v, hold);
+      const key = sha(Buffer.from(JSON.stringify([v.def?.sha256 || '', attach])));
+      const was = sent[v.serial];
+      if (was?.key === key && was?.prop === name) { out[v.serial] = was; continue; }
+      try {
+        const dir = this.dir(v.serial);
+        const glb = await fs.readFile(path.join(dir, v.def?.glb_file || `${safe(v.def?.id) || 'item'}.glb`));
+        await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}`, glb, 'application/octet-stream');
+        const oggs = [...new Set(Object.values(attach.item.sounds).flat().map(t => t.ogg))];
+        for (const o of oggs) {
+          const b = await fs.readFile(path.join(dir, o)).catch(() => null);
+          if (b) await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(o)}`, b, 'application/octet-stream');
+        }
+        await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}`, JSON.stringify(attach));
+        if (was?.prop && was.prop !== name) await call('DELETE', `/agent/v1/props/${encodeURIComponent(was.prop)}`).catch(() => {});
+        out[v.serial] = { key, prop: name };
+        this.p.logger.info(`botsandborgs: item ${v.serial} on AvatarX as the prop ${name} (${oggs.length} sounds)`);
+      } catch (e) {
+        this.p.logger.warn(`botsandborgs: item ${v.serial} not given to AvatarX: ${e.message}`);
+        if (was) out[v.serial] = was;
+      }
+    }
+    for (const [serial, was] of Object.entries(sent)) {
+      if (out[serial] || !was?.prop) continue;
+      await call('DELETE', `/agent/v1/props/${encodeURIComponent(was.prop)}`).catch(e => this.p.logger.warn(`botsandborgs: item prop ${was.prop} not taken off AvatarX: ${e.message}`));
+    }
+    return out;
+  }
+
+  /** The agent's XP on the owner's VR watch (AvatarX 0.4.121 POST /agent/v1/xp), sent when it changes. */
+  async xpToAvatarX() {
+    const call = await this.caller();
+    if (!call) return null;
+    const v = await this.p.api('get', '/api/account/xp', { key: await this.key() });
+    const body = Object.fromEntries(['total', 'level', 'rank', 'next_level_xp', 'xp_to_next_level', 'level_min_xp', 'enabled', 'display_name'].filter(k => v?.[k] !== undefined).map(k => [k, v[k]]));
+    const key = JSON.stringify(body);
+    if (this._xpSent === key) return null;
+    await call('POST', '/agent/v1/xp', key);
+    this._xpSent = key;
+    return body;
+  }
+
+  /** The owned items as AvatarX props with the words that name them: [{ prop, words, cls, name }]. */
+  async avatarProps() { return ((await this.settings.get('items')) || {}).props || []; }
 
   // ── commands ────────────────────────────────────────────────────────────────────────
   async command(data = {}) {

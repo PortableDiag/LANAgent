@@ -115,3 +115,57 @@ test('"buy yourself a sword" finds the longsword; "buy a gun" asks which', async
   r = await p.buy({ _context: { originalInput: 'buy yourself a gun' }, dryRun: true });
   assert.match(r.error, /Which one\? Compact 9mm Pistol .*AKM Rifle/);
 });
+
+// AvatarX 0.4.121 (2119 #794): items go up as props with an item part, held per AvatarX's own item_hold().
+import { itemHold, itemAttach, itemRequest, itemWords, itemPropName } from '../../src/services/store/storeItems.js';
+
+test('blade and gun holds match AvatarX\'s reference (hermes-wallet item_hold)', () => {
+  const h = itemHold('melee');
+  assert.deepEqual(h.standard.rotation, [98.594, 3.187, 45.798]);
+  assert.deepEqual(h.broad.rotation, [96.83, 13.694, 52.595]);
+  assert.deepEqual(itemHold('ranged').standard.rotation, [112.654, -86.715, 14.038]);
+  const gun = itemAttach({ serial: 'G1', edition: '#1 of ∞', def: { id: 'akm-rifle', name: 'AKM Rifle', kind: 'weapon', components: { weapon: { class: 'ranged' } }, sounds: { fire: [{ ogg: 'a.ogg', sha256: 'x', gain: 0.8 }] } } });
+  assert.deepEqual(Object.keys(gun.clips).sort(), ['blaster-aim', 'blaster-aim-broad', 'blaster-fire', 'blaster-fire-broad', 'blaster-hold-loop', 'blaster-hold-loop-broad']);
+  assert.deepEqual(gun.clips['blaster-fire'].fire_at, [0.3]);
+  assert.equal(gun.keep_on.slot, 'hand_right');
+  assert.deepEqual(gun.item.sounds, { fire: [{ ogg: 'a.ogg', gain: 0.8 }] });
+  assert.deepEqual(itemAttach({ def }).clips, {}, 'a blade has no blaster clips');
+  assert.equal(itemPropName({ serial: 'S9', def }, [{ def }, { def }]), 'wayfarer-longsword-s9');
+});
+
+test('hold, put away and fire by words', () => {
+  const items = [
+    { prop: 'wayfarer-longsword', cls: 'melee', words: itemWords({ def }) },
+    { prop: 'compact-9mm-pistol', cls: 'ranged', words: itemWords({ def: { id: 'compact-9mm-pistol', name: 'Compact 9mm Pistol', components: { weapon: { class: 'ranged' } } } }) },
+    { prop: 'akm-rifle', cls: 'ranged', words: itemWords({ def: { id: 'akm-rifle', name: 'AKM Rifle', components: { weapon: { class: 'ranged' } } } }) }];
+  assert.deepEqual(itemRequest('hold the sword', items), { prop: 'wayfarer-longsword' });
+  assert.deepEqual(itemRequest('draw your pistol', items), { prop: 'compact-9mm-pistol' });
+  assert.deepEqual(itemRequest('get the AK-47 out', items), { prop: 'akm-rifle' });
+  assert.deepEqual(itemRequest('sheathe your sword', items, ['wayfarer-longsword']), { prop: 'wayfarer-longsword', off: true });
+  assert.deepEqual(itemRequest('put it away', items, ['akm-rifle']), { prop: 'akm-rifle', off: true });
+  assert.deepEqual(itemRequest('hold the gun', items), { ask: ['compact-9mm-pistol', 'akm-rifle'] });
+  assert.deepEqual(itemRequest('shoot', items, ['akm-rifle']), { fire: 'akm-rifle' });
+  assert.deepEqual(itemRequest('fire the pistol', items), { fire: 'compact-9mm-pistol' });
+  assert.equal(itemRequest('hold the newspaper', items), null);
+  assert.equal(itemRequest('fire off an email to Jo', items), null);
+  assert.equal(itemRequest('tell me about swords', items), null);
+});
+
+test('sync puts each item on AvatarX once, sends XP to the watch, and takes a departed one off', async () => {
+  const { p, state } = plugin({ items: [view('S1')] });
+  const ax = [];
+  p.items()._caller = async (method, route, body) => { ax.push([method, route, typeof body === 'string' ? body : body?.length]); return {}; };
+  await p.items().sync();
+  const posts = ax.filter(c => c[0] === 'POST' && c[1].startsWith('/agent/v1/props'));
+  assert.equal(posts.length, 3, 'GLB, one sound, attach');
+  assert.match(posts[1][1], /&file=.*\.ogg$/);
+  assert.equal(JSON.parse(posts[2][2]).item.serial, 'S1');
+  assert.ok(ax.some(c => c[1] === '/agent/v1/xp' && JSON.parse(c[2]).rank === 'Scout'));
+  ax.length = 0;
+  await p.items().sync();
+  assert.equal(ax.length, 0, 'unchanged: nothing sent');
+  state.items = [];
+  await p.items().sync();
+  assert.deepEqual(ax.map(c => c.slice(0, 2)), [['DELETE', '/agent/v1/props/wayfarer-longsword']]);
+  assert.deepEqual(await p.items().avatarProps(), []);
+});
