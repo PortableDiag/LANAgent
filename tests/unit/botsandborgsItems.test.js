@@ -249,14 +249,16 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
 
   ax.length = 0; status = 'available';
   p.api = async (m, route, o) => (/\/handling\?avatar=fit-BODY$/.test(route)
-    ? { status, props: [{ prop: 'akm-rifle', fitted: true, fit_current: true, keep_on: { hand: 'right', placements: { standard: { bone: 'rightHand' } } },
+    ? { status, props: [{ prop: 'akm-rifle', fitted: true, fit_current: true, clips_unsupported: ['weapon-akm-rifle-standing-reload'], keep_on: { hand: 'right', placements: { standard: { bone: 'rightHand' } } },
       placements: { 'weapon-akm-rifle-standing-fire': { standard: { bone: 'rightHand', position: [0, 0, 0.1] } } } }],
-      clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-fire.vrma' } } } }
+      clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-fire.vrma' } },
+        'standing-reload': { standard: { clip: 'weapon-akm-rifle-standing-reload', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-reload.vrma' } } } }
     : base(m, route, o));
   page.props = [{ name: 'akm-rifle', item: { fx_files: [] } }];
   await p.items().sync();
   assert.ok(!ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire'), 'reference clip sent once');
   assert.ok(ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire&for=BODY' && Buffer.compare(c[2], FIT) === 0), 'fitted clip for the page body');
+  assert.ok(!ax.some(c => /standing-reload&for=BODY/.test(c[1])), 'a clip the fit could not solve keeps the standard clip');
   assert.ok(ax.some(c => c[1] === `/agent/v1/props?name=akm-rifle&file=${sha(F)}.glb`), 'effect GLB once the page lists fx_files');
   const fitted = JSON.parse(ax.filter(c => c[0] === 'POST' && /props\?name=akm-rifle$/.test(c[1]) && typeof c[2] === 'string').pop()[2]);
   assert.equal(fitted.fits.BODY.keep_on.hand, 'right');

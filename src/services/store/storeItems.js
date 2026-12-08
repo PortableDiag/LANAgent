@@ -528,10 +528,12 @@ export class StoreItems {
     if (!usable(h)) return { fits: null, sent: had };
     const sent = {};
     const key = await this.key();
+    // Clips the fit could not solve 404 and keep the standard clip (AvatarX 2119 #810): not fetched.
+    const unsolved = new Set((h.props || []).flatMap(r => (Array.isArray(r?.clips_unsupported) ? r.clips_unsupported : [])).map(String));
     for (const c of Object.values(h.clips || {})) {
       const s = c?.standard;
       const u = String(s?.fitted_url || '');
-      if (!s?.clip || !u.startsWith(`/api/account/items/${encodeURIComponent(v.serial)}/handling/`)) continue;
+      if (!s?.clip || unsolved.has(s.clip) || !u.startsWith(`/api/account/items/${encodeURIComponent(v.serial)}/handling/`)) continue;
       // Sent once per body: not fetched again every sync.
       const id = `${s.clip}@${body}`;
       if (had[id]) { sent[id] = had[id]; continue; }
