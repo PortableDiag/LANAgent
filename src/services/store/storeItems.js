@@ -37,6 +37,7 @@ export function defAssets(def) {
   const w = def?.components?.weapon || {};
   for (const k of ['glb', 'cartridge_glb', 'tracer_glb']) if (w.projectile?.[k]) add(w.projectile[k]);
   if (w.casing?.glb) add(w.casing.glb);
+  if (w.magazine_round?.glb) add(w.magazine_round.glb);
   return [...out.values()];
 }
 
@@ -61,7 +62,7 @@ export function statsLine(def) {
   const w = def?.components?.weapon || {};
   const dmg = typeof w.damage === 'object' ? w.damage : { base: w.damage };
   const bits = [w.class, w.caliber, dmg?.base != null ? `${dmg.base} ${dmg.type || ''} damage`.trim() : null,
-    w.magazine_capacity || w.capacity ? `${w.magazine_capacity || w.capacity}-round magazine` : null,
+    Number(w.magazine || w.magazine_capacity || w.capacity) > 0 ? `${Number(w.magazine || w.magazine_capacity || w.capacity)}-round magazine` : null,
     w.effective_range_m || w.range_m ? `${w.effective_range_m || w.range_m} m range` : null,
     Array.isArray(w.melee) ? `${w.melee.map(m => m.name).join('/')}` : null];
   return bits.filter(Boolean).join(', ');

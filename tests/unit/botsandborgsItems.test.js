@@ -47,6 +47,9 @@ test('definition files and hold hint', () => {
   assert.equal(holdHint(def).forward, '+Y');
   assert.equal(holdHint({ components: { weapon: { class: 'ranged' } }, sockets: { grip_off: 'g' } }).forward, '+Z');
   assert.match(statsLine(def), /35 blade damage/);
+  const rifle = { components: { weapon: { class: 'ranged', magazine: 30, magazine_round: { glb: `${'a'.repeat(64)}.glb` }, casing: { glb: `${'b'.repeat(64)}.glb` } } } };
+  assert.match(statsLine(rifle), /30-round magazine/);
+  assert.deepEqual(defAssets(rifle).map(a => a.file).sort(), [`${'a'.repeat(64)}.glb`, `${'b'.repeat(64)}.glb`]);
 });
 
 test('sync keeps each serial with checked files; a second sync fetches nothing; first sync tells nothing', async () => {
