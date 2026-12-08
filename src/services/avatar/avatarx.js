@@ -588,7 +588,12 @@ export async function roomUsesOnAvatarX(opts = {}) {
   if (!call) return null;
   const state = await call('GET', '/agent/v1/state');
   const doc = (state.sets || []).find(x => x.id === state.background);
-  if (!doc) return { room: null, things: [] };
+  // Props, worn and held don't depend on a room: a store weapon is held with no room loaded too (2026-12-07).
+  if (!doc) {
+    return { room: null, things: [], grabbables: [], props: (state.props || []).map(p => p?.name).filter(Boolean),
+      worn: Array.isArray(state.worn) ? state.worn.map(w => w?.name || w).filter(Boolean) : [],
+      held: Array.isArray(state.held) ? state.held.filter(h => h?.thing).map(h => ({ hand: h.hand || '', thing: h.thing, from: h.from || '' })) : [] };
+  }
   const have = new Set(state.animations || []);
   const things = (doc.marks || []).filter(m => m?.uses?.clip).map(m => ({
     mark: m.id,

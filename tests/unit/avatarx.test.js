@@ -127,7 +127,10 @@ test('room things (AvatarX 0.4.48): read from the room showing, label from uses/
   await useOnAvatarX('chair', opts);
   const post = calls.find(c => /\/agent\/v1\/use$/.test(c.url));
   assert.deepEqual(JSON.parse(post.body), { mark: 'chair' });
-  assert.deepEqual(await roomUsesOnAvatarX(rig({ background: 'nebula', sets: [] }).opts), { room: null, things: [] });
+  assert.deepEqual(await roomUsesOnAvatarX(rig({ background: 'nebula', sets: [] }).opts), { room: null, things: [], grabbables: [], props: [], worn: [], held: [] });
+  // No room loaded: a store weapon can still be held, so props and worn are still read (2026-12-07).
+  const bare = await roomUsesOnAvatarX(rig({ background: 'nebula', sets: [], props: [{ name: 'akm-rifle' }], worn: [{ name: 'akm-rifle' }] }).opts);
+  assert.deepEqual([bare.props, bare.worn], [['akm-rifle'], ['akm-rifle']]);
 });
 
 test('places to stand (AvatarX 0.4.51): a later mark with stand and no clip; the first mark and main are not offered', async () => {
