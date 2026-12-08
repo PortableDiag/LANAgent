@@ -317,3 +317,26 @@ test('effective stats (store 0.99, AvatarX 0.4.128): numbers only ride in the it
   assert.deepEqual(at.item.stats, { magazine: 33, recoil_mult: 0.8 });
   assert.equal(itemAttach({ serial: 'G2', def }).item.stats, undefined);
 });
+
+test('installed parts and skin (store 0.99, AvatarX 0.4.129): item part, files kept and sent by sha', async () => {
+  const { itemParts, itemSkin, itemAttach } = await import('../../src/services/store/storeItems.js');
+  const PART = Buffer.from('red-dot-glb'), TEX = Buffer.from('desert-png');
+  const pg = `${sha(PART)}.glb`, tx = `${sha(TEX)}.png`;
+  const gun = view('G1', { attachments: [{ socket: 'rail_top', mount_node: 'rail_top_mount', serial: 'itm_p1', def: 'red-dot', name: 'Red Dot', glb_url: `/api/account/items/G1/assets/${pg}`, mods: { spread_mult: 0.9, label: 'x' } },
+    { socket: 'bad', mount_node: 'm', glb_url: 'https://elsewhere/x.glb' }],
+    skin: { def: 'desert', name: 'Desert', layer: 1, materials: { body: { base_color: `/api/account/items/G1/assets/${tx}`, bogus: `/api/account/items/G1/assets/${tx}` } } } });
+  assert.deepEqual(itemParts(gun), [{ socket: 'rail_top', mount_node: 'rail_top_mount', serial: 'itm_p1', def: 'red-dot', name: 'Red Dot', glb: pg, mods: { spread_mult: 0.9 } }]);
+  assert.deepEqual(itemSkin(gun), { def: 'desert', name: 'Desert', layer: 1, materials: { body: { base_color: tx } } });
+  const at = itemAttach(gun);
+  assert.equal(at.item.attachments[0].glb, pg);
+  assert.equal(at.item.skin.materials.body.base_color, tx);
+  const { p } = plugin({ items: [gun] });
+  p.fetchLive = async (url) => ({ status: 200, data: url.endsWith(pg) ? PART : url.endsWith(tx) ? TEX : /download$/.test(url) ? glb : ogg, headers: {} });
+  const ax = [];
+  const page = { active: 'a1', avatars: [{ id: 'a1', sha256: '' }], props: [{ name: 'wayfarer-longsword', item: { fx_files: [], tex_files: [] } }] };
+  p.items()._caller = async (method, route) => { ax.push([method, route]); return method === 'GET' ? page : {}; };
+  await p.items().sync();
+  assert.ok(fs.existsSync(path.join(p.libraryRoot, 'items', 'G1', pg)) && fs.existsSync(path.join(p.libraryRoot, 'items', 'G1', tx)));
+  assert.ok(ax.some(c => c[1] === `/agent/v1/props?name=wayfarer-longsword&file=${pg}`), 'part GLB sent');
+  assert.ok(ax.some(c => c[1] === `/agent/v1/props?name=wayfarer-longsword&file=${tx}`), 'skin texture sent');
+});

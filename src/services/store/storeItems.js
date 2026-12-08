@@ -59,6 +59,47 @@ export function weaponFx(def) {
   return [...out];
 }
 
+/** The <sha256>.<ext> file a store asset URL on a gun's serial names, else "" (AvatarX's _asset_name). */
+function assetName(url, exts) {
+  const m = new RegExp(`^/api/account/items/[A-Za-z0-9_-]+/assets/([0-9a-f]{64}\\.(?:${exts}))$`).exec(String(url || ''));
+  return m ? m[1] : '';
+}
+
+/** An owned gun's installed parts (store 0.99): { socket, mount_node, serial, def, name, glb, mods } (AvatarX item_parts). */
+export function itemParts(it) {
+  const out = [];
+  for (const a of Array.isArray(it?.attachments) ? it.attachments : []) {
+    if (!a || typeof a !== 'object') continue;
+    const glb = assetName(a.glb_url, 'glb');
+    if (!glb || typeof a.mount_node !== 'string') continue;
+    const one = Object.fromEntries(['socket', 'mount_node', 'serial', 'def', 'name'].filter(k => typeof a[k] === 'string').map(k => [k, a[k]]));
+    one.glb = glb;
+    if (a.mods && typeof a.mods === 'object') one.mods = Object.fromEntries(Object.entries(a.mods).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)));
+    out.push(one);
+  }
+  return out.slice(0, 16);
+}
+
+/** An owned gun's skin, top layer (store 0.99): { def, name, layer, materials: { slot: { role: <sha256>.png|jpg|webp } } }. */
+export function itemSkin(it) {
+  const sk = it?.skin;
+  if (!sk || typeof sk !== 'object') return null;
+  const mats = {};
+  for (const [slot, roles] of Object.entries(sk.materials && typeof sk.materials === 'object' ? sk.materials : {})) {
+    const r = Object.fromEntries(Object.entries(roles && typeof roles === 'object' ? roles : {})
+      .map(([role, u]) => [role, assetName(u, 'png|jpg|webp')])
+      .filter(([role, f]) => f && ['base_color', 'normal', 'metallic_roughness', 'emissive', 'occlusion'].includes(role)));
+    if (Object.keys(r).length) mats[slot] = r;
+  }
+  return Object.keys(mats).length ? { def: sk.def, name: sk.name, layer: sk.layer, materials: mats } : null;
+}
+
+/** The files an owned gun's parts and skin name (fetched on the gun's serial). */
+export function viewFiles(it) {
+  const skin = itemSkin(it);
+  return [...new Set([...itemParts(it).map(a => a.glb), ...(skin ? Object.values(skin.materials).flatMap(r => Object.values(r)) : [])])];
+}
+
 /** A v2 weapon's worn accessories (components.handling.accessories, a sword's scabbard and belt hanger on the hips),
  * as AvatarX's own store plugin sends them (item_accessories): { id, bone, fallback_bone, kind, glb, placement }. */
 export function itemAccessories(def) {
@@ -181,6 +222,9 @@ export function itemAttach(it, hold = BLASTER_HOLD, fits = null) {
   // Effective stats with installed parts (store 0.99, AvatarX 0.4.128): numbers only, as /api/account/items gives them.
   const stats = Object.fromEntries(Object.entries(it?.stats || {}).filter(([k, v]) => typeof k === 'string' && typeof v === 'number' && Number.isFinite(v)));
   if (Object.keys(stats).length) attach.item.stats = stats;
+  const parts = itemParts(it), skin = itemSkin(it);
+  if (parts.length) attach.item.attachments = parts;
+  if (skin) attach.item.skin = skin;
   if (fits && Object.keys(fits).length) attach.fits = fits;
   return attach;
 }
@@ -280,7 +324,9 @@ export class StoreItems {
     const def = view.def || {};
     let fetched = 0, kept = 0;
     const want = [{ route: `/api/account/items/${encodeURIComponent(view.serial)}/download`, file: def.glb_file || `${safe(def.id) || 'item'}.glb`, sha256: HEX.test(String(def.sha256 || '')) ? def.sha256 : null }]
-      .concat(defAssets(def).map(a => ({ route: `/api/account/items/${encodeURIComponent(view.serial)}/assets/${encodeURIComponent(a.file)}`, ...a })));
+      .concat(defAssets(def).map(a => ({ route: `/api/account/items/${encodeURIComponent(view.serial)}/assets/${encodeURIComponent(a.file)}`, ...a })))
+      // Installed parts and the skin's textures (store 0.99), named by their sha256.
+      .concat(viewFiles(view).map(f => ({ route: `/api/account/items/${encodeURIComponent(view.serial)}/assets/${encodeURIComponent(f)}`, file: f, sha256: f.replace(/\.[a-z]+$/, '') })));
     for (const f of want) {
       const at = path.join(dir, f.file);
       const have = await fs.readFile(at).catch(() => null);
@@ -434,7 +480,7 @@ export class StoreItems {
     const dir = this.dir(v.serial);
     const held = new Set(have.map(f => String(f).toLowerCase()));
     this._fxRefused ||= new Map();
-    for (const f of weaponFx(v.def)) {
+    for (const f of [...new Set([...weaponFx(v.def), ...itemParts(v).map(a => a.glb)])]) {
       // A file the page refused (the sword's 12.5 MB scabbard against 0.4.125's 8 MB limit, 2026-12-08) is not
       // uploaded again every sync, only after 6 hours: a page update may take it (0.4.126 did, at 24 MB).
       if (held.has(f) || Date.now() - (this._fxRefused.get(f) || 0) < 6 * 3600 * 1000) continue;
@@ -444,6 +490,19 @@ export class StoreItems {
       catch (e) {
         if (e.status === 400 || e.status === 413) this._fxRefused.set(f, Date.now());
         this.p.logger.warn(`botsandborgs: effect ${f} not given to AvatarX: ${e.message}`);
+      }
+    }
+    // The skin's textures (AvatarX 0.4.129): same route with their own extension, listed back in tex_files.
+    const skin = itemSkin(v);
+    const tex = new Set((Array.isArray(prop?.item?.tex_files) ? prop.item.tex_files : []).map(f => String(f).toLowerCase()));
+    for (const f of skin ? [...new Set(Object.values(skin.materials).flatMap(r => Object.values(r)))] : []) {
+      if (tex.has(f) || Date.now() - (this._fxRefused.get(f) || 0) < 6 * 3600 * 1000) continue;
+      const b = await fs.readFile(path.join(dir, f)).catch(() => null);
+      if (!b || `${sha(b)}${path.extname(f)}` !== f) continue;
+      try { await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(f)}`, b, 'application/octet-stream'); tex.add(f); }
+      catch (e) {
+        if (e.status === 400 || e.status === 413) this._fxRefused.set(f, Date.now());
+        this.p.logger.warn(`botsandborgs: skin texture ${f} not given to AvatarX: ${e.message}`);
       }
     }
     return [...held];
