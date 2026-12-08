@@ -59,6 +59,21 @@ export function weaponFx(def) {
   return [...out];
 }
 
+/** A v2 weapon's worn accessories (components.handling.accessories, a sword's scabbard and belt hanger on the hips),
+ * as AvatarX's own store plugin sends them (item_accessories): { id, bone, fallback_bone, kind, glb, placement }. */
+export function itemAccessories(def) {
+  const acc = def?.components?.handling?.accessories;
+  const out = [];
+  for (const a of Array.isArray(acc) ? acc : []) {
+    if (!a || typeof a !== 'object' || !/^[0-9a-f]{64}\.glb$/.test(String(a.glb || ''))) continue;
+    const one = Object.fromEntries(['id', 'bone', 'fallback_bone', 'kind', 'glb'].filter(k => typeof a[k] === 'string').map(k => [k, a[k]]));
+    const std = a.placement?.standard;
+    if (std && typeof std === 'object') one.placement = { standard: Object.fromEntries(['bone', 'position', 'rotation', 'scale'].filter(k => k in std).map(k => [k, std[k]])) };
+    out.push(one);
+  }
+  return out.slice(0, 8);
+}
+
 /** A weapon's handling for AvatarX (2119 #798): "<stance>-<action>" -> { clip, loop, duration_s, events }, standard. */
 export function handlingClips(def) {
   const out = {};
@@ -161,6 +176,8 @@ export function itemAttach(it, hold = BLASTER_HOLD, fits = null) {
   // Weapons v2 (store 0.98, AvatarX 0.4.125; older pages ignore these keys).
   const handling = handlingClips(d);
   if (Object.keys(handling).length) Object.assign(attach.item, { version: d.version, sockets: d.sockets || {}, weapon: w, handling });
+  const acc = itemAccessories(d);
+  if (acc.length) attach.item.accessories = acc;
   if (fits && Object.keys(fits).length) attach.fits = fits;
   return attach;
 }

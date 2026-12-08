@@ -286,3 +286,13 @@ test('a page that dropped the handling keys gets the attach again, at most every
   await p.items().sync();
   assert.equal(ax.filter(c => c[0] === 'POST' && /props/.test(c[1])).length, 0, 'not again within 6 hours');
 });
+
+test('worn accessories (AvatarX 0.4.127): the scabbard and its placement ride in the item part', async () => {
+  const { itemAttach, itemAccessories } = await import('../../src/services/store/storeItems.js');
+  const g = `${'c'.repeat(64)}.glb`;
+  const sword = { ...def, version: 8, clips: { 'standing-idle': { standard: { clip: 'weapon-wayfarer-longsword-standing-idle', vrma: `${'d'.repeat(64)}.vrma` } } },
+    components: { weapon: { class: 'melee' }, handling: { accessories: [{ id: 'wayfarer-scabbard', bone: 'hips', kind: 'worn', glb: g, license: 'x',
+      placement: { standard: { bone: 'hips', position: [0.22, 0.05, 0.26], rotation: [25, 90, 20], scale: 1 } } }, { id: 'bad', glb: 'not-a-sha.glb' }] } } };
+  assert.deepEqual(itemAccessories(sword), [{ id: 'wayfarer-scabbard', bone: 'hips', kind: 'worn', glb: g, placement: { standard: { bone: 'hips', position: [0.22, 0.05, 0.26], rotation: [25, 90, 20], scale: 1 } } }]);
+  assert.equal(itemAttach({ serial: 'S1', def: sword }).item.accessories[0].id, 'wayfarer-scabbard');
+});
