@@ -165,10 +165,10 @@ test('sync puts each item on AvatarX once, sends XP to the watch, and takes a de
   assert.ok(ax.some(c => c[1] === '/agent/v1/xp' && JSON.parse(c[2]).rank === 'Scout'));
   ax.length = 0;
   await p.items().sync();
-  assert.equal(ax.length, 0, 'unchanged: nothing sent');
+  assert.equal(ax.filter(c => c[0] !== 'GET').length, 0, 'unchanged: nothing sent');
   state.items = [];
   await p.items().sync();
-  assert.deepEqual(ax.map(c => c.slice(0, 2)), [['DELETE', '/agent/v1/props/wayfarer-longsword']]);
+  assert.deepEqual(ax.filter(c => c[0] !== 'GET').map(c => c.slice(0, 2)), [['DELETE', '/agent/v1/props/wayfarer-longsword']]);
   assert.deepEqual(await p.items().avatarProps(), []);
 });
 
@@ -209,4 +209,53 @@ test('a burned item is not held: its files and AvatarX prop go, told once as ret
   assert.ok(ax.some(c => c[0] === 'DELETE' && /wayfarer-longsword-s2$/.test(c[1])));
   const r = await p.execute({ action: 'items' });
   assert.ok(!/S2/.test(r.result));
+});
+
+test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects only to a page listing fx_files, fitted clips per body', async () => {
+  const { defAssets: assets, itemAttach, handlingClips, weaponFx } = await import('../../src/services/store/storeItems.js');
+  const V = Buffer.from('fire-vrma'), VB = Buffer.from('fire-broad'), F = Buffer.from('tracer-glb'), FIT = Buffer.from('fitted-fire');
+  const files = { [`${sha(V)}.vrma`]: V, [`${sha(VB)}.vrma`]: VB, [`${sha(F)}.glb`]: F, [def.glb_file]: glb, [`${sha(ogg)}.ogg`]: ogg };
+  const rifle = { ...def, id: 'akm-rifle', name: 'AKM Rifle', version: 4,
+    components: { weapon: { class: 'ranged', tracer: { glb: `${sha(F)}.glb` } }, handling: { class: 'rifle', stances: ['standing'] } },
+    clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', vrma: `${sha(V)}.vrma`, loop: false, duration_s: 0.45, events: [{ event: 'fire', sound_action: 'fire', t: 0 }] },
+      broad: { clip: 'weapon-akm-rifle-standing-fire-broad', vrma: `${sha(VB)}.vrma` } } } };
+  assert.deepEqual(weaponFx(rifle), [`${sha(F)}.glb`]);
+  assert.ok(assets(rifle).some(a => a.file === `${sha(V)}.vrma`) && !assets(rifle).some(a => a.file === `${sha(VB)}.vrma`), 'standard reference only');
+  assert.deepEqual(handlingClips(rifle)['standing-fire'], { clip: 'weapon-akm-rifle-standing-fire', loop: false, duration_s: 0.45, events: [{ event: 'fire', sound_action: 'fire', t: 0 }] });
+  const at = itemAttach({ serial: 'R1', def: rifle });
+  assert.deepEqual([at.item.version, at.item.weapon.tracer.glb, at.item.handling['standing-fire'].clip, at.item.sockets.grip_main], [4, `${sha(F)}.glb`, 'weapon-akm-rifle-standing-fire', 'grip_main']);
+  assert.ok(at.keep_on && at.clips['blaster-fire'], 'the v1 hold stays until a fit lands');
+
+  const { p, state } = plugin({ items: [{ ...view('R1'), def: rifle }] });
+  const base = p.api;
+  let status = 'pending';
+  p.api = async (m, route, o) => (/\/handling\?avatar=fit-BODY$/.test(route)
+    ? { status, props: status === 'current' ? [{ keep_on: { slot: 'hand_right', placements: { standard: { bone: 'rightHand' } } } }] : [],
+      clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-fire.vrma' } } } }
+    : base(m, route, o));
+  p.fetchLive = async (url) => ({ status: 200, data: /handling\//.test(url) ? FIT : /download$/.test(url) ? glb : files[decodeURIComponent(url.split('/').pop())] || ogg, headers: {} });
+  const ax = [];
+  const page = { active: 'a1', avatars: [{ id: 'a1', sha256: 'BODY' }], props: [] };
+  p.items()._caller = async (method, route, body) => { ax.push([method, route, body]); return method === 'GET' ? page : {}; };
+  await p.items().sync();
+  const anim = ax.filter(c => /\/agent\/v1\/animations/.test(c[1]));
+  assert.deepEqual(anim.map(c => c[1]), ['/agent/v1/animations?name=weapon-akm-rifle-standing-fire']);
+  assert.ok(!ax.some(c => /file=.*\.glb/.test(c[1])), 'no effect GLB to a page without fx_files');
+  const attach = JSON.parse(ax.filter(c => c[0] === 'POST' && /props\?name=akm-rifle$/.test(c[1]) && typeof c[2] === 'string').pop()[2]);
+  assert.equal(attach.item.handling['standing-fire'].clip, 'weapon-akm-rifle-standing-fire');
+  assert.equal(attach.fits, undefined, 'pending fit: no placements');
+  assert.equal((await p.items().avatarProps())[0].fire, 'weapon-akm-rifle-standing-fire');
+
+  ax.length = 0; status = 'current';
+  page.props = [{ name: 'akm-rifle', item: { fx_files: [] } }];
+  await p.items().sync();
+  assert.ok(!ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire'), 'reference clip sent once');
+  assert.ok(ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire&for=BODY' && Buffer.compare(c[2], FIT) === 0), 'fitted clip for the page body');
+  assert.ok(ax.some(c => c[1] === `/agent/v1/props?name=akm-rifle&file=${sha(F)}.glb`), 'effect GLB once the page lists fx_files');
+  const fitted = JSON.parse(ax.filter(c => c[0] === 'POST' && /props\?name=akm-rifle$/.test(c[1]) && typeof c[2] === 'string').pop()[2]);
+  assert.equal(fitted.fits.BODY.keep_on.slot, 'hand_right');
+  ax.length = 0; page.props = [{ name: 'akm-rifle', item: { fx_files: [`${sha(F)}.glb`] } }];
+  await p.items().sync();
+  assert.ok(!ax.some(c => /animations|file=/.test(c[1])), 'nothing sent twice');
+  void state;
 });

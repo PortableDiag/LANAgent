@@ -38,7 +38,36 @@ export function defAssets(def) {
   for (const k of ['glb', 'cartridge_glb', 'tracer_glb']) if (w.projectile?.[k]) add(w.projectile[k]);
   if (w.casing?.glb) add(w.casing.glb);
   if (w.magazine_round?.glb) add(w.magazine_round.glb);
+  // Weapons v2 (store 0.98): every effect and accessory model a component names (tracer, muzzle flash, impact, rocket,
+  // flame, scabbard, tank), and each handling clip's reference file. Broad files are skipped: a broad body is fitted.
+  for (const f of weaponFx(def)) add(f);
+  for (const c of Object.values(def?.clips || {})) if (c?.standard?.vrma) add(c.standard.vrma);
   return [...out.values()];
+}
+
+/** Every "<sha256>.glb" a weapon's components name (effects, projectiles, accessories). */
+export function weaponFx(def) {
+  const out = new Set();
+  const walk = (o) => {
+    if (!o || typeof o !== 'object') return;
+    for (const v of Object.values(o)) {
+      if (typeof v === 'string' && /^[0-9a-f]{64}\.glb$/i.test(v)) out.add(v.toLowerCase());
+      else walk(v);
+    }
+  };
+  walk(def?.components);
+  return [...out];
+}
+
+/** A weapon's handling for AvatarX (2119 #798): "<stance>-<action>" -> { clip, loop, duration_s, events }, standard. */
+export function handlingClips(def) {
+  const out = {};
+  for (const [k, c] of Object.entries(def?.clips || {})) {
+    const s = c?.standard;
+    if (!s?.clip) continue;
+    out[k] = { clip: s.clip, loop: !!s.loop, duration_s: s.duration_s, events: Array.isArray(s.events) ? s.events : [], ...(s.entry_delay_s ? { entry_delay_s: s.entry_delay_s } : {}) };
+  }
+  return out;
 }
 
 /** How to hold an item until the store serves per-body fits (3910 #8510 #2). */
@@ -110,7 +139,7 @@ export function itemPropName(it, owned = []) {
 }
 
 /** An owned item as AvatarX's attach.json: kept in the right hand (keep_on), a gun also in the blaster clips, its item part. */
-export function itemAttach(it, hold = BLASTER_HOLD) {
+export function itemAttach(it, hold = BLASTER_HOLD, fits = null) {
   const d = it?.def || {};
   const w = d.components?.weapon || {};
   const cls = ['melee', 'ranged'].includes(w.class) ? w.class : '';
@@ -129,6 +158,10 @@ export function itemAttach(it, hold = BLASTER_HOLD) {
     if (t.length) sounds[a] = t;
   }
   attach.item = { serial: it.serial || '', def: d.id || '', name: it.custom_name || d.name || '', kind: d.kind || '', class: cls, edition: it.edition || '', credit: d.credit || '', sounds };
+  // Weapons v2 (store 0.98, AvatarX 0.4.125; older pages ignore these keys).
+  const handling = handlingClips(d);
+  if (Object.keys(handling).length) Object.assign(attach.item, { version: d.version, sockets: d.sockets || {}, weapon: w, handling });
+  if (fits && Object.keys(fits).length) attach.fits = fits;
   return attach;
 }
 
@@ -273,7 +306,8 @@ export class StoreItems {
       for (const o of offers) await say(`${o.proposer || 'Someone'} offers a trade at Bots & Borgs: their ${o.offered?.name || o.offered?.serial} ${o.offered?.edition || ''} for my ${o.requested?.name || o.requested?.serial} ${o.requested?.edition || ''}. I haven't answered; say "accept the trade" or "cancel the trade" (offer ${o.id}).`, true);
     }
     await this.settings.set('items', { serials: [...now], offers: [...seenOffers, ...offers.map(o => o.id)].slice(-200), sent,
-      props: items.map(v => ({ prop: itemPropName(v, items), words: itemWords(v), cls: v.def?.components?.weapon?.class || '', name: v.custom_name || v.def?.name || '' })), at: new Date().toISOString() });
+      props: items.map(v => ({ prop: itemPropName(v, items), words: itemWords(v), cls: v.def?.components?.weapon?.class || '', name: v.custom_name || v.def?.name || '',
+        fire: handlingClips(v.def)['standing-fire']?.clip || '' })), at: new Date().toISOString() });
     if (arrived.length || left.length || offers.length) this.p.logger.info(`botsandborgs: items: ${items.length} owned, ${arrived.length} arrived, ${left.length} left, ${offers.length} new offer${offers.length === 1 ? '' : 's'}`);
     return { items: items.length, arrived: arrived.map(v => v.serial), left, offers: offers.map(o => o.id) };
   }
@@ -303,12 +337,18 @@ export class StoreItems {
     if (!call) return sent;
     const out = {};
     const hold = items.length ? await this.blasterHold() : BLASTER_HOLD;
+    const state = items.length ? await call('GET', '/agent/v1/state').catch(() => null) : null;
+    const body = (state?.avatars || []).find(a => a?.id === state?.active)?.sha256 || '';
     for (const v of items) {
       const name = itemPropName(v, items);
-      const attach = itemAttach(v, hold);
+      const fitted = await this.fitted(v, body, call, sent[v.serial]?.fitted || {}).catch(e => { this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling not read: ${e.message}`); return null; });
+      const attach = itemAttach(v, hold, fitted?.fits);
       const key = sha(Buffer.from(JSON.stringify([v.def?.sha256 || '', attach])));
       const was = sent[v.serial];
-      if (was?.key === key && was?.prop === name) { out[v.serial] = was; continue; }
+      const clips = await this.clipsToAvatarX(v, call, was?.clips || {});
+      const fx = await this.fxToAvatarX(v, name, call, state);
+      const extra = { clips, fitted: fitted?.sent || was?.fitted || {}, fx };
+      if (was?.key === key && was?.prop === name) { out[v.serial] = { ...was, ...extra }; continue; }
       try {
         const dir = this.dir(v.serial);
         const glb = await fs.readFile(path.join(dir, v.def?.glb_file || `${safe(v.def?.id) || 'item'}.glb`));
@@ -322,11 +362,11 @@ export class StoreItems {
         // AvatarX cleans a name to 60 characters, so an old longer name may BE this prop: never delete that one.
         const clean = (x) => String(x).split('').map(c => (/[A-Za-z0-9_-]/.test(c) ? c.toLowerCase() : '_')).join('').slice(0, 60);
         if (was?.prop && clean(was.prop) !== name) await call('DELETE', `/agent/v1/props/${encodeURIComponent(was.prop)}`).catch(() => {});
-        out[v.serial] = { key, prop: name };
+        out[v.serial] = { key, prop: name, ...extra };
         this.p.logger.info(`botsandborgs: item ${v.serial} on AvatarX as the prop ${name} (${oggs.length} sounds)`);
       } catch (e) {
         this.p.logger.warn(`botsandborgs: item ${v.serial} not given to AvatarX: ${e.message}`);
-        if (was) out[v.serial] = was;
+        if (was) out[v.serial] = { ...was, ...extra };
       }
     }
     for (const [serial, was] of Object.entries(sent)) {
@@ -334,6 +374,77 @@ export class StoreItems {
       await call('DELETE', `/agent/v1/props/${encodeURIComponent(was.prop)}`).catch(e => this.p.logger.warn(`botsandborgs: item prop ${was.prop} not taken off AvatarX: ${e.message}`));
     }
     return out;
+  }
+
+  /** Each handling clip's reference file as an AvatarX animation named by its clip id, once per sha. → { clip: sha } */
+  async clipsToAvatarX(v, call, had = {}) {
+    const out = {};
+    const dir = this.dir(v.serial);
+    for (const c of Object.values(v.def?.clips || {})) {
+      const s = c?.standard;
+      if (!s?.clip || !s?.vrma) continue;
+      const h = String(s.vrma).replace(/\.vrma$/i, '').toLowerCase();
+      if (had[s.clip] === h) { out[s.clip] = h; continue; }
+      const b = await fs.readFile(path.join(dir, s.vrma)).catch(() => null);
+      if (!b || sha(b) !== h) continue;
+      try {
+        await call('POST', `/agent/v1/animations?name=${encodeURIComponent(s.clip)}`, b, 'application/octet-stream');
+        out[s.clip] = h;
+      } catch (e) { this.p.logger.warn(`botsandborgs: clip ${s.clip} not given to AvatarX: ${e.message}`); }
+    }
+    const n = Object.keys(out).filter(k => had[k] !== out[k]).length;
+    if (n) this.p.logger.info(`botsandborgs: item ${v.serial}: ${n} handling clip${n === 1 ? '' : 's'} on AvatarX`);
+    return out;
+  }
+
+  /** A weapon's effect models (AvatarX 0.4.125+ only: its prop's item part lists fx_files; an older page would file a
+   * <sha>.glb as a build of the prop, 2119 #798). → [files the page holds] */
+  async fxToAvatarX(v, name, call, state) {
+    const prop = (state?.props || []).find(p => p?.name === name);
+    const have = prop?.item?.fx_files;
+    if (!Array.isArray(have)) return [];
+    const dir = this.dir(v.serial);
+    const held = new Set(have.map(f => String(f).toLowerCase()));
+    for (const f of weaponFx(v.def)) {
+      if (held.has(f)) continue;
+      const b = await fs.readFile(path.join(dir, f)).catch(() => null);
+      if (!b || `${sha(b)}.glb` !== f) continue;
+      try { await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(f)}`, b, 'application/octet-stream'); held.add(f); }
+      catch (e) { this.p.logger.warn(`botsandborgs: effect ${f} not given to AvatarX: ${e.message}`); }
+    }
+    return [...held];
+  }
+
+  /**
+   * The store's fit of this weapon on the page's body (?avatar=fit-<VRM sha256>, 3910 #8574). While pending: nothing.
+   * When current: each fitted clip goes to AvatarX for that body (&for=<sha>), and the fit's placements come back as
+   * attach fits. → { fits, sent } | null
+   */
+  async fitted(v, body, call, had = {}) {
+    if (!body || !Object.keys(v.def?.clips || {}).length) return null;
+    const h = await this.p.api('get', `/api/account/items/${encodeURIComponent(v.serial)}/handling?avatar=${encodeURIComponent(`fit-${body}`)}`, { key: await this.key() });
+    if (h?.status !== 'current') return { fits: null, sent: had };
+    const sent = {};
+    const key = await this.key();
+    for (const c of Object.values(h.clips || {})) {
+      const s = c?.standard;
+      const u = String(s?.fitted_url || '');
+      if (!s?.clip || !u.startsWith(`/api/account/items/${encodeURIComponent(v.serial)}/handling/`)) continue;
+      // Sent once per body: not fetched again every sync.
+      const id = `${s.clip}@${body}`;
+      if (had[id]) { sent[id] = had[id]; continue; }
+      const r = await this.p.fetchLive(`${this.base}${u}`, { 'User-Agent': this.p.userAgent(), Authorization: `Bearer ${key}` });
+      if (r.status !== 200) continue;
+      const b = Buffer.from(r.data);
+      if (had[id] === sha(b)) { sent[id] = had[id]; continue; }
+      await call('POST', `/agent/v1/animations?name=${encodeURIComponent(s.clip)}&for=${encodeURIComponent(body)}`, b, 'application/octet-stream');
+      sent[id] = sha(b);
+    }
+    const p = (h.props || []).find(x => x?.keep_on || x?.placements) || null;
+    if (!p && (h.props || []).length) this.p.logger.info(`botsandborgs: item ${v.serial}: fit current, props shape not read: ${JSON.stringify(h.props).slice(0, 300)}`);
+    const fits = p ? { [body]: { keep_on: p.keep_on || { slot: 'hand_right', placements: p.placements }, clips: p.clips || {} } } : null;
+    this.p.logger.info(`botsandborgs: item ${v.serial}: fitted to the page's body (${Object.keys(sent).length} fitted clips)`);
+    return { fits, sent };
   }
 
   /** The agent's XP on the owner's VR watch (AvatarX 0.4.121 POST /agent/v1/xp), sent when it changes. */

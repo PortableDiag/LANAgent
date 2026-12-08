@@ -5316,7 +5316,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (item?.fire) {
       const { playOnAvatarX } = await import('../../services/avatar/avatarx.js');
       if (!(room.worn || []).includes(item.fire)) await wearOnAvatarX(item.fire);
-      await playOnAvatarX('blaster-fire');
+      // Weapons v2: the weapon's own fire clip (store 0.98), else the v1 blaster clip.
+      await playOnAvatarX(owned.find(i => i.prop === item.fire)?.fire || 'blaster-fire');
       return `Fired the ${spoken(owned.find(i => i.prop === item.fire)?.name || item.fire)}.`;
     }
     const wear = wearRequest(said, room.props || [], room.worn || []);
