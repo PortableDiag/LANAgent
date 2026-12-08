@@ -46,3 +46,36 @@ test('live pictures: kept per pass, fetched once by sha256, dropped when the sto
   assert.deepEqual(after.files.map(f => f.name), ['Emoji__cool.png', 'Racer Blue cool.png']);
   assert.equal(fs.existsSync(path.join(p.libraryRoot, 'live-media-vrm-racer-blue', 'portrait-1024.png')), false);
 });
+
+test('live pictures: a name listed twice keeps the larger, once; a 429 stops picture fetches until the next UTC day', async () => {
+  const store = { library: { items: [] } };
+  PluginSettings.getCached = async (_p, k) => store[k] ?? null;
+  PluginSettings.setCached = async (_p, k, v) => { store[k] = v; };
+  const p = new BotsAndBorgsPlugin({ agentModel: {} });
+  p.libraryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'livemedia-'));
+  const small = Buffer.from('small'), big = Buffer.from('big-angry-png');
+  const listing = [{ name: 'png128/angry.png', size: 5, sha256: sha(small), url: '/m/small' }, { name: 'png128/angry.png', size: 13, sha256: sha(big), url: '/m/big' }];
+  const gets = [];
+  let answer = 200;
+  p.fetchLive = async (url) => {
+    if (/\/media$/.test(url)) return { status: 200, data: Buffer.from(JSON.stringify({ files: listing })) };
+    gets.push(url);
+    return answer === 200 ? { status: 200, data: /big/.test(url) ? big : small, headers: {} } : { status: answer, data: Buffer.alloc(0), headers: {} };
+  };
+  const pass = { slug: 'vrm-spacer-black-live30', key: encrypt('bnbl_x'), state: 'active' };
+  await p.syncLiveMedia([pass]);
+  assert.equal(gets.length, 1, 'the name listed twice is fetched once');
+  assert.match(gets[0], /\/m\/big$/, 'the larger copy');
+  await p.syncLiveMedia([pass]);
+  assert.equal(gets.length, 1, 'the second check fetches nothing');
+  // The store changes both pictures and its cap is used up: one 429, then nothing more today.
+  listing.push({ name: 'png128/happy.png', size: 9, sha256: sha(Buffer.from('h')), url: '/m/happy' });
+  listing[1].sha256 = sha(Buffer.from('new'));
+  answer = 429;
+  await p.syncLiveMedia([pass]);
+  assert.equal(gets.length, 2, 'stops at the first 429');
+  await p.syncLiveMedia([pass]);
+  assert.equal(gets.length, 2, 'held until the next UTC day');
+  const item = store.library.items.find(i => i.variant === 'live-media-vrm-spacer-black');
+  assert.deepEqual(item.files.map(f => f.name), ['png128__angry.png'], 'what was held is kept');
+});

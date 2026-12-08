@@ -1444,7 +1444,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       if (r.status === 403 || r.status === 404) continue;
       if (r.status !== 200) { this.logger.info(`botsandborgs: live pictures for ${pass.slug} answered ${r.status || r.error}`); continue; }
       let d; try { d = JSON.parse(Buffer.from(r.data).toString('utf8')); } catch { continue; }
-      const files = (Array.isArray(d) ? d : d.files || []).filter(f => f && f.name && f.url);
+      // One entry per stored name: a listing can carry the same name twice (Spacer Black: png128/angry.png and a larger
+      // copy, 2951 #335). Both kept under one name overwrote each other and refetched every check; keep the larger.
+      const flat = (n) => String(n).split(/[\\/]+/).filter(x => x && x !== '..' && x !== '.').join('__');
+      const byName = new Map();
+      for (const f of (Array.isArray(d) ? d : d.files || []).filter(f => f && f.name && f.url)) {
+        const n = flat(f.name), had = byName.get(n);
+        if (!had || (Number(f.size) || 0) > (Number(had.size) || 0)) byName.set(n, f);
+      }
+      const files = [...byName.values()];
       const base = this.productBase(pass.slug);
       const variant = `live-media-${base}`;
       const dir = path.join(this.libraryDir(), safeName(variant));
@@ -1455,14 +1463,29 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const kindOf = (k, n) => { const x = String(k || '').toLowerCase(); return x.includes('sticker') ? 'sticker' : x.includes('emoji') ? 'emoji' : x.includes('portrait') || x.includes('2d') || x.includes('art') ? 'portrait' : moodOf(n, 'sticker') ? 'sticker' : 'portrait'; };
       const keep = [];
       let fetched = 0;
+      // A 429 (the store's daily picture cap) stops this pass's picture fetches until the next UTC day (2951 #335).
+      this._liveMediaHold ||= new Map();
+      const hold = this._liveMediaHold.get(pass.slug);
+      let held = !!(hold && hold > Date.now());
       for (const f of files) {
         // The folder stays in the name (Stickers/angry.png and Emoji/angry.png are two files), flattened to one level.
-        const name = String(f.name).split(/[\\/]+/).filter(x => x && x !== '..' && x !== '.').join('__');
+        const name = flat(f.name);
         if (!name) continue;
         const sha256 = f.sha256 ? String(f.sha256).toLowerCase() : null;
         const prev = old.get(name);
         if (prev && sha256 && prev.sha256 === sha256) { keep.push(prev); continue; }
-        const g = await this.fetchLive(/^https?:/.test(f.url) ? f.url : `${BASE}${f.url}`, { 'User-Agent': this.userAgent(), 'X-Live-Key': key, ...(prev?.sha256 ? { 'If-None-Match': `"${prev.sha256}"` } : {}) });
+        if (held) { if (prev) keep.push(prev); continue; }
+        // If-None-Match with what we hold (never the listed sha256: a 304 would then leave a file we don't have).
+        const etag = prev?.sha256;
+        const g = await this.fetchLive(/^https?:/.test(f.url) ? f.url : `${BASE}${f.url}`, { 'User-Agent': this.userAgent(), 'X-Live-Key': key, ...(etag ? { 'If-None-Match': `"${etag}"` } : {}) });
+        if (g.status === 429) {
+          const t = new Date(); const next = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() + 1);
+          this._liveMediaHold.set(pass.slug, next);
+          held = true;
+          this.logger.warn(`botsandborgs: live pictures for ${pass.slug}: the store's picture cap answered 429; no more picture fetches until ${new Date(next).toISOString()}`);
+          if (prev) keep.push(prev);
+          continue;
+        }
         if (g.status === 304 && prev) { keep.push(prev); continue; }
         if (g.status !== 200) { if (prev) keep.push(prev); continue; }
         const buffer = Buffer.from(g.data);
