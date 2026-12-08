@@ -4915,10 +4915,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!model?.file) return { success: false, error: "I'm not wearing a 3D model, so there's nothing to film." };
     if (model.id !== this.agent?.agentModel?.activeVRMModel) this.logger.info(`botsandborgs: filming as ${model.role}: ${model.name || model.id} (to ${to})`);
     const moves = words ? moveWords(asked) : asked;
-    const picked = await this.chooseClip({ item, clip, asked: moves, speaking: !!words, modelId: model.id });
-    if (picked.error) return { success: false, error: picked.error };
-    const { choice, entry, rel } = picked;
-    const label = entry.label || choice.file.label;
+    // An owned weapon named in the request is filmed in its own move, held (2026-12-08: "your new glock" played a bought
+    // hold move with nothing in hand). A move or item picked by name keeps the old path.
+    const weapon = !item && !clip ? await this.items().weaponForVideo(moves).catch(e => { this.logger.warn(`botsandborgs: weapon for the video: ${e.message}`); return null; }) : null;
+    const picked = weapon ? null : await this.chooseClip({ item, clip, asked: moves, speaking: !!words, modelId: model.id });
+    if (picked?.error) return { success: false, error: picked.error };
+    const { choice, entry, rel } = picked || { entry: { label: weapon.name, loop: weapon.loop } };
+    const label = weapon ? weapon.name : entry.label || choice.file.label;
+    if (weapon) this.logger.info(`botsandborgs: filming ${weapon.name} in hand (${weapon.clip})`);
     const job = (async () => {
       const { renderClipVideo } = await import('../../services/avatar/clipVideo.js');
       let voice = null;
@@ -4939,8 +4943,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const scene = set ? null : await this.backgroundFor(asked, camera ? { namedOnly: true, wide: true } : {});
       if (camera) this.logger.info(`botsandborgs: filming with the camera move ${camera.id}`);
       if (scene) this.logger.info(`botsandborgs: filming in front of ${path.basename(scene)}${framing !== 'full' ? `, ${framing} framing` : ''}`);
-      const v = await (this.renderVideo || renderClipVideo)({ modelPath: path.join(this.vrmDir(), model.file), look: model.look || (await this.avatarLooks().catch(() => ({})))[model.id] || null, clipPath: await this.clipFileFor(model.id, rel),
-        loop: !!entry.loop, prop: entry.prop || null, props: this.propPaths(await this.propsForBody(entry.props, { asked, scene, modelId: model.id })), framing, ...(camera ? { camera } : {}), ...(voice ? { voice } : {}), ...(set || {}), ...(scene ? { backgroundPath: scene } : {}) });
+      const v = await (this.renderVideo || renderClipVideo)({ modelPath: path.join(this.vrmDir(), model.file), look: model.look || (await this.avatarLooks().catch(() => ({})))[model.id] || null,
+        clipPath: weapon ? weapon.clipPath : await this.clipFileFor(model.id, rel),
+        loop: !!entry.loop, prop: weapon ? null : entry.prop || null, props: weapon ? [weapon.holding] : this.propPaths(await this.propsForBody(entry.props, { asked, scene, modelId: model.id })), framing, ...(camera ? { camera } : {}), ...(voice ? { voice } : {}), ...(set || {}), ...(scene ? { backgroundPath: scene } : {}) });
       const filename = `${String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.mp4`;
       if (/^(me|owner|myself)$/i.test(to)) {
         const tg = this.agent?.interfaces?.get?.('telegram');
@@ -4962,14 +4967,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (wait === true || wait === 'true') {
       const v = await job.catch(e => ({ error: e.message }));
       if (v.error) return { success: false, error: `The video of ${label} failed: ${v.error}` };
-      return { success: true, clip: label, seconds: v.seconds, voice: !!v.voice, result: `Sent ${who} a ${Math.round(v.seconds)}-second video of me doing ${label}${words ? ', saying it in my voice' : ''}.` };
+      if (weapon && !(v.props || []).length) return { success: false, error: `The video went out, but my ${label} didn't show in my hand.` };
+      return { success: true, clip: label, seconds: v.seconds, voice: !!v.voice, result: `Sent ${who} a ${Math.round(v.seconds)}-second video of me ${weapon ? `holding my ${label}` : `doing ${label}`}${words ? ', saying it in my voice' : ''}.` };
     }
     job.catch(async (e) => {
       this.logger.warn(`botsandborgs: video of ${label} failed: ${e.message}`);
       const tg = this.agent?.interfaces?.get?.('telegram');
       await tg?.sendNotification?.(`The video of ${label} didn't work: ${e.message}`).catch(() => {});
     });
-    return { success: true, clip: label, result: `Filming me doing ${label}${words ? ' with my voice over it' : ''}; I'll send ${who} the video in a minute or so.` };
+    return { success: true, clip: label, result: `Filming me ${weapon ? `holding my ${label}` : `doing ${label}`}${words ? ' with my voice over it' : ''}; I'll send ${who} the video in a minute or so.` };
   }
 
   /** Every open 3D page of this agent gets the clip. 0 when the web interface isn't running. */

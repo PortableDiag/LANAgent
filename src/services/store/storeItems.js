@@ -572,6 +572,47 @@ export class StoreItems {
     return body;
   }
 
+  /**
+   * An owned weapon a video request names ("a video of you with your new glock"), filmed in its own move with its model
+   * in the right hand: { prop, name, clip, clipPath, loop, holding: { prop, bone, position, rotation, path } } or null.
+   * The move follows the words (fire, aim, reload, draw; else the idle hold), stance standing. The hand placement is
+   * the store's for that clip (GET /api/props, the weapons' rows since 3910 #8670), else its keep_on, else the
+   * blaster-derived hold. Before this, "new glock" picked the bought Blaster Hold Loop and the video had nothing in hand.
+   */
+  async weaponForVideo(words) {
+    const said = ` ${String(words || '').toLowerCase().replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
+    const items = (await this.avatarProps()).filter(i => i.cls);
+    const hit = (w) => said.includes(` ${w} `) || said.includes(` ${w}s `);
+    const named = items.map(i => ({ i, len: Math.max(0, ...i.words.filter(hit).map(w => w.length)) })).filter(x => x.len)
+      .sort((a, b) => b.len - a.len);
+    if (!named.length) return null;
+    const want = named[0].i;
+    // The kept copy: the serial folder whose definition is this prop's.
+    const root = path.join(this.p.libraryDir(), 'items');
+    let dir = null, def = null;
+    for (const f of await fs.readdir(root).catch(() => [])) {
+      const d = await fs.readFile(path.join(root, f, 'def.json'), 'utf8').then(JSON.parse).catch(() => null);
+      if (d && (want.prop === String(d.id).toLowerCase() || want.prop.startsWith(`${String(d.id).toLowerCase()}-`) && want.prop.endsWith(f.toLowerCase()))) { dir = path.join(root, f); def = d; break; }
+    }
+    if (!def) return null;
+    const action = / (?:shoot|shooting|fire|firing) /.test(said) ? 'fire' : / (?:aim|aiming|point|pointing) /.test(said) ? 'aim'
+      : / (?:reload|reloading) /.test(said) ? 'reload' : / (?:draw|drawing|unsheathe) /.test(said) ? 'draw' : 'idle';
+    const std = (k) => def.clips?.[k]?.standard;
+    const c = std(`standing-${action}`) || std('standing-idle') || Object.values(def.clips || {}).map(x => x?.standard).find(x => x?.vrma);
+    if (!c?.vrma) return null;
+    const clipPath = path.join(dir, c.vrma), glb = path.join(dir, def.glb_file || `${safe(def.id)}.glb`);
+    if (!(await fs.stat(clipPath).catch(() => null)) || !(await fs.stat(glb).catch(() => null))) return null;
+    if (!this._catalog || Date.now() - this._catalog.at > 3600 * 1000) {
+      const r = await this.p.api('get', '/api/props', { key: await this.key() }).catch(() => null);
+      if (Array.isArray(r?.props)) this._catalog = { at: Date.now(), rows: r.props };
+    }
+    const row = (this._catalog?.rows || []).find(r => r?.prop === def.id || (def.sha256 && r?.weapon_sha256 === def.sha256));
+    const fromClip = (Array.isArray(row?.clips) ? row.clips : []).find(x => x?.clip === c.clip)?.placements?.standard;
+    const pl = fromClip || row?.keep_on?.placements?.standard || itemHold(want.cls === 'melee' ? 'melee' : 'ranged').standard;
+    return { prop: want.prop, name: want.name || def.name, clip: c.clip, clipPath, loop: !!c.loop,
+      holding: { prop: want.prop, bone: pl.bone || 'rightHand', position: pl.position, rotation: pl.rotation, path: glb } };
+  }
+
   /** The owned items as AvatarX props with the words that name them: [{ prop, words, cls, name }]. */
   async avatarProps() { return ((await this.settings.get('items')) || {}).props || []; }
 

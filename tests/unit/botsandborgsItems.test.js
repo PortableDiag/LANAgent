@@ -367,3 +367,28 @@ test('a wardrobe build reads its base product fit when its own is not current (2
   await p.items().sync();
   assert.deepEqual(asked, ['fit-BUILD', 'vrm-spacer-black']);
 });
+
+test('a video naming an owned weapon films its own move with the gun in hand at the store placement (2026-12-08)', async () => {
+  const { p } = plugin();
+  const dir = path.join(p.libraryRoot, 'items', 'itm_P1');
+  fs.mkdirSync(dir, { recursive: true });
+  const pistol = { id: 'compact-9mm-pistol', name: 'Compact 9mm Pistol', glb_file: 'pistol.glb', sha256: 'abc', components: { weapon: { class: 'ranged' } },
+    clips: { 'standing-idle': { standard: { clip: 'weapon-compact-9mm-pistol-standing-idle', vrma: 'idle.vrma', loop: true } },
+      'standing-fire': { standard: { clip: 'weapon-compact-9mm-pistol-standing-fire', vrma: 'fire.vrma' } } } };
+  fs.writeFileSync(path.join(dir, 'def.json'), JSON.stringify(pistol));
+  for (const f of ['pistol.glb', 'idle.vrma', 'fire.vrma']) fs.writeFileSync(path.join(dir, f), 'x');
+  const it = p.items();
+  await it.settings.set('items', { props: [{ prop: 'compact-9mm-pistol', words: ['compact 9mm pistol', 'pistol', 'glock', 'gun'], cls: 'ranged', name: 'Compact 9mm Pistol' },
+    { prop: 'wayfarer-longsword', words: ['sword'], cls: 'melee', name: 'Wayfarer Longsword' }] });
+  const base = p.api;
+  p.api = async (m, route, o) => (route === '/api/props' ? { props: [{ prop: 'compact-9mm-pistol', keep_on: { placements: { standard: { bone: 'rightHand', position: [9, 9, 9], rotation: [0, 0, 0] } } },
+    clips: [{ clip: 'weapon-compact-9mm-pistol-standing-idle', placements: { standard: { bone: 'rightHand', position: [1, 2, 3], rotation: [4, 5, 6] } } }] }] } : base(m, route, o));
+  const w = await it.weaponForVideo('send me a video of you with your new glock');
+  assert.equal(w.clip, 'weapon-compact-9mm-pistol-standing-idle');
+  assert.equal(w.clipPath, path.join(dir, 'idle.vrma'));
+  assert.deepEqual(w.holding, { prop: 'compact-9mm-pistol', bone: 'rightHand', position: [1, 2, 3], rotation: [4, 5, 6], path: path.join(dir, 'pistol.glb') });
+  const f = await it.weaponForVideo('video of you firing your pistol');
+  assert.equal(f.clip, 'weapon-compact-9mm-pistol-standing-fire');
+  assert.deepEqual(f.holding.position, [9, 9, 9], 'no per-clip placement: its keep_on');
+  assert.equal(await it.weaponForVideo('send me a video of you dancing'), null);
+});
