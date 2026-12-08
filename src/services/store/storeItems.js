@@ -285,6 +285,16 @@ export function itemRequest(text, items = [], worn = []) {
   return { ask: pick.map(i => i.prop) };
 }
 
+/** A gun's compatible owned parts and skins (store 0.100, v.compatible), named from the owned list. */
+export function compatible(v, all = []) {
+  const name = (serial) => { const o = all.find(x => x?.serial === serial); return o?.custom_name || o?.def?.name || serial; };
+  const c = v?.compatible && typeof v.compatible === 'object' ? v.compatible : {};
+  const parts = Object.entries(c.sockets && typeof c.sockets === 'object' ? c.sockets : {})
+    .flatMap(([socket, list]) => (Array.isArray(list) ? list : []).filter(x => typeof x === 'string').map(serial => ({ socket, serial, name: name(serial) })));
+  const skins = (Array.isArray(c.skins) ? c.skins : []).filter(x => typeof x === 'string').map(serial => ({ serial, name: name(serial) }));
+  return { parts, skins };
+}
+
 export class StoreItems {
   /** @param p the botsandborgs plugin (api, accountKey, libraryDir, logger, agent, name) */
   constructor(p, { settings, base = 'https://botsandborgs.com' } = {}) {
@@ -682,14 +692,21 @@ export class StoreItems {
       return mode === 'log' ? this.log(v, data) : { success: true, result: this.describe(v) };
     }
     if (!mine) return { success: false, error: words ? `I don't own an item like "${words}".` : 'Which item? Name it or give its serial.' };
-    if (mode === 'show') return { success: true, serial: mine.serial, result: this.describe(mine) };
+    if (mode === 'show') return { success: true, serial: mine.serial, result: this.describe(mine, await this.owned().catch(() => [])) };
     // Gun attachments and skins (store 0.99.0, 3910 #8603). install {socket, part: owned part serial}; remove {socket};
     // skin {skin: owned skin serial}: a skin is used up and bound to the gun forever, so it needs the owner's yes.
     if (['install', 'remove', 'skin'].includes(mode)) {
       const route = `/api/account/items/${encodeURIComponent(mine.serial)}/${mode}`;
-      const socket = String(data.socket || (typeof data.remove === 'string' ? data.remove : '')).trim();
-      const part = String(data.part || (typeof data.install === 'string' ? data.install : '')).trim();
-      const skin = String(typeof data.skin === 'string' ? data.skin : data.skinSerial || '').trim();
+      let socket = String(data.socket || (typeof data.remove === 'string' ? data.remove : '')).trim();
+      let part = String(data.part || (typeof data.install === 'string' ? data.install : '')).trim();
+      let skin = String(typeof data.skin === 'string' ? data.skin : data.skinSerial || '').trim();
+      // A part or skin named in words ("the red dot") is one of the gun's compatible owned items (store 0.100, 3910
+      // #8678: compatible.sockets / compatible.skins, bare serials of free owned items); the socket follows the part.
+      const fits = compatible(mine, await this.owned().catch(() => []));
+      const byName = (list, w) => { const t = String(w).toLowerCase().replace(/\b(?:the|my|your|a|an|that|this)\b/g, ' ').replace(/\s+/g, ' ').trim(); const h = list.filter(x => x.serial === w || x.name.toLowerCase().includes(t) || t.includes(x.name.toLowerCase())); return h.length === 1 ? h[0] : null; };
+      if (mode === 'install' && part && !/^itm_/.test(part)) { const h = byName(fits.parts.filter(x => !socket || x.socket === socket), part); if (h) { part = h.serial; socket = socket || h.socket; } }
+      if (mode === 'install' && part && !socket) socket = fits.parts.find(x => x.serial === part)?.socket || '';
+      if (mode === 'skin' && skin && !/^itm_/.test(skin)) { const h = byName(fits.skins, skin); if (h) skin = h.serial; }
       if (mode === 'install' && (!socket || !part)) return { success: false, error: 'Which part goes on which socket (socket + part serial)?' };
       if (mode === 'remove' && !socket) return { success: false, error: 'Which socket should I take the part off?' };
       if (mode === 'skin') {
@@ -721,15 +738,17 @@ export class StoreItems {
     return { success: false, error: `Unknown items step ${mode}` };
   }
 
-  describe(v) {
+  describe(v, all = []) {
     const d = v.def || {};
+    const fits = compatible(v, all);
+    const free = [...fits.parts.map(x => `${x.name} (${x.socket})`), ...fits.skins.map(x => `${x.name} (skin)`)].join(', ');
     const c = v.counters || {};
     const chain = (v.owners || []).map(o => `${o.display_name} (${o.how})`).join(' → ');
     const tally = [`${c.kills || 0} kills`, `${c.assists || 0} assists`, `${c.hits || 0} hits`, `${c.deaths || 0} deaths`,
       c.longest_distance_m ? `longest ${c.longest_distance_m} m` : null, c.streak_max ? `best streak ${c.streak_max}` : null].filter(Boolean).join(', ');
     const parts = (v.attachments || []).map(a => `${a.def?.name || a.def?.id || a.def || a.serial} on ${a.socket}`).join(', ');
     const skin = v.skin ? `skin ${v.skin.def?.name || v.skin.def?.id || v.skin.def || v.skin.serial}` : '';
-    return `${itemLine(v)}. ${d.name}: ${statsLine(d)}.${parts ? ` Attachments: ${parts}.` : ''}${skin ? ` Wears ${skin}.` : ''} Owner ${v.owner}${chain ? `; history: ${chain}` : ''}. Record: ${tally}.${v.custom_desc ? ` Note: ${v.custom_desc}` : ''} Public log: https://botsandborgs.com/api/items/${v.serial}/log`;
+    return `${itemLine(v)}. ${d.name}: ${statsLine(d)}.${parts ? ` Attachments: ${parts}.` : ''}${skin ? ` Wears ${skin}.` : ''}${free ? ` My parts and skins that fit it: ${free}.` : ''} Owner ${v.owner}${chain ? `; history: ${chain}` : ''}. Record: ${tally}.${v.custom_desc ? ` Note: ${v.custom_desc}` : ''} Public log: https://botsandborgs.com/api/items/${v.serial}/log`;
   }
 
   async log(v, data = {}) {

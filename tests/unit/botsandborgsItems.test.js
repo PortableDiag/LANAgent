@@ -392,3 +392,19 @@ test('a video naming an owned weapon films its own move with the gun in hand at 
   assert.deepEqual(f.holding.position, [9, 9, 9], 'no per-clip placement: its keep_on');
   assert.equal(await it.weaponForVideo('send me a video of you dancing'), null);
 });
+
+test('compatible parts and skins (store 0.100): named in show, installed and painted by name', async () => {
+  const gun = { ...view('G1'), def: { ...def, id: 'akm-rifle', name: 'AKM Rifle', components: { weapon: { class: 'ranged' } } },
+    compatible: { sockets: { sight: ['itm_dot'], muzzle: [] }, skins: ['itm_desert'] } };
+  const dot = { ...view('itm_dot'), def: { ...def, id: 'red-dot', name: 'Red Dot Sight', kind: 'part' } };
+  const desert = { ...view('itm_desert'), def: { ...def, id: 'desert', name: 'Desert Camo', kind: 'skin' } };
+  const { p, calls } = plugin({ items: [gun, dot, desert] });
+  const shown = await p.items().command({ mode: 'show', item: 'akm' });
+  assert.match(shown.result, /fit it: Red Dot Sight \(sight\), Desert Camo \(skin\)/);
+  const inst = await p.items().command({ mode: 'install', item: 'akm', part: 'the red dot' });
+  assert.equal(inst.error, undefined, inst.error);
+  assert.deepEqual(calls.find(c => /\/install$/.test(c[1]))?.[2], { socket: 'sight', part: 'itm_dot' });
+  const ask = await p.items().command({ mode: 'skin', item: 'akm', skin: 'desert camo' });
+  assert.match(ask.result, /itm_desert.*Say yes/);
+  assert.ok(!calls.some(c => /\/skin$/.test(c[1])), 'no paint without the yes');
+});
