@@ -346,15 +346,17 @@ export class StoreItems {
       const name = itemPropName(v, items);
       const fitted = await this.fitted(v, body, call, sent[v.serial]?.fitted || {}).catch(e => { this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling not read: ${e.message}`); return null; });
       const attach = itemAttach(v, hold, fitted?.fits);
-      // A page that reads weapons v2 (0.4.125+, its prop lists fx_files) gets the attach again once: an older page
-      // dropped the handling keys it didn't know.
-      const v2page = Array.isArray((state?.props || []).find(p => p?.name === name)?.item?.fx_files);
-      const key = sha(Buffer.from(JSON.stringify([v.def?.sha256 || '', attach, v2page])));
       const was = sent[v.serial];
+      // The page holds the prop without the handling we sent (stored by a page older than 0.4.125, which dropped keys
+      // it didn't know): send it again, at most every 6 hours so an old page isn't re-sent the GLB every sync.
+      const pageItem = (state?.props || []).find(p => p?.name === name)?.item;
+      const stale = !!attach.item.handling && pageItem && !pageItem.handling && Date.now() - Number(was?.resentAt || 0) > 6 * 3600 * 1000;
+      const key = sha(Buffer.from(JSON.stringify([v.def?.sha256 || '', attach])));
       const clips = await this.clipsToAvatarX(v, call, was?.clips || {});
       const fx = await this.fxToAvatarX(v, name, call, state);
-      const extra = { clips, fitted: fitted?.sent || was?.fitted || {}, fx };
-      if (was?.key === key && was?.prop === name) { out[v.serial] = { ...was, ...extra }; continue; }
+      const extra = { clips, fitted: fitted?.sent || was?.fitted || {}, fx, ...(was?.resentAt ? { resentAt: was.resentAt } : {}) };
+      if (was?.key === key && was?.prop === name && !stale) { out[v.serial] = { ...was, ...extra }; continue; }
+      if (stale) extra.resentAt = Date.now();
       try {
         const dir = this.dir(v.serial);
         const glb = await fs.readFile(path.join(dir, v.def?.glb_file || `${safe(v.def?.id) || 'item'}.glb`));

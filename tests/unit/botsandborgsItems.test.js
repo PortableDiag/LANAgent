@@ -268,3 +268,21 @@ test('weapons v2 names: minigun, rocket launcher, flamethrower', async () => {
   assert.deepEqual(itemRequest('get the minigun out', items), { prop: 'm134-minigun' });
   assert.deepEqual(itemRequest('fire the flamethrower', items), { fire: 'backpack-flamethrower' });
 });
+
+test('a page that dropped the handling keys gets the attach again, at most every 6 hours', async () => {
+  const V = Buffer.from('fire-vrma');
+  const rifle = { ...def, id: 'akm-rifle', components: { weapon: { class: 'ranged' } }, clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', vrma: `${sha(V)}.vrma` } } } };
+  const { p } = plugin({ items: [{ ...view('R1'), def: rifle }] });
+  p.fetchLive = async (url) => ({ status: 200, data: /download$/.test(url) ? glb : /vrma$/.test(url) ? V : ogg, headers: {} });
+  const page = { active: 'a1', avatars: [{ id: 'a1', sha256: '' }], props: [] };
+  const ax = [];
+  p.items()._caller = async (method, route, body) => { ax.push([method, route]); return method === 'GET' ? page : {}; };
+  await p.items().sync();
+  page.props = [{ name: 'akm-rifle', item: { serial: 'R1' } }];
+  ax.length = 0;
+  await p.items().sync();
+  assert.equal(ax.filter(c => c[0] === 'POST' && c[1] === '/agent/v1/props?name=akm-rifle').length, 2, 'GLB + attach again');
+  ax.length = 0;
+  await p.items().sync();
+  assert.equal(ax.filter(c => c[0] === 'POST' && /props/.test(c[1])).length, 0, 'not again within 6 hours');
+});
