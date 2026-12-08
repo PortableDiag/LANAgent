@@ -169,3 +169,20 @@ test('sync puts each item on AvatarX once, sends XP to the watch, and takes a de
   assert.deepEqual(ax.map(c => c.slice(0, 2)), [['DELETE', '/agent/v1/props/wayfarer-longsword']]);
   assert.deepEqual(await p.items().avatarProps(), []);
 });
+
+test('the automatic new-pack take never mints an item (6 extra weapons, 2026-12-07)', async () => {
+  const { p } = plugin();
+  const bought = [];
+  p.plan = async () => ({ status: 'active', downloads: { unlimited: true } });
+  p.libraryItems = async () => [];
+  p.api = async (m, route) => (route === '/api/catalog' ? { products: [
+    { slug: 'wayfarer-longsword', kind: 'item', collection: 'props', variants: [{ id: 'wayfarer-longsword' }] },
+    { slug: 'vrm-props-pack-9', kind: 'digital', collection: 'props', variants: [{ id: 'vrm-props-pack-9' }] }] } : {});
+  p.buy = async (d) => { bought.push(d.variant); return { success: true }; };
+  await p.takeNewPacksNow();
+  assert.deepEqual(bought, ['vrm-props-pack-9']);
+  const q = plugin();
+  q.p._catalog = { at: Date.now(), products: [{ slug: 'akm-rifle', kind: 'item', collection: 'props', variants: [{ id: 'akm-rifle' }] }] };
+  const r = await q.p.buy({ variant: 'akm-rifle', use: 'keep', autoTake: true, confirm: true });
+  assert.match(r.error, /unique item; it is only bought when asked/);
+});

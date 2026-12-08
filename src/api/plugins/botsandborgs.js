@@ -3207,6 +3207,10 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       if (pool.length === 1) data = { ...data, variant: pool[0].id };
       else if (pool.length > 1) return { success: false, error: `Which one? ${pool.map(d => `${d.name} (${d.id})`).join(', ')}; $5 each.` };
     }
+    // A unique item is never taken by itself: each order mints another serial (2026-12-07: 6 extra weapons in 30 min).
+    if (data.autoTake && data.variant && !/^(?:agent|vrm|bg|mech|bot|call|set|bnb|kit)-/.test(String(data.variant)) && (await this.productOf(String(data.variant)).catch(() => null))?.kind === 'item') {
+      return { success: false, error: `${data.variant} is a unique item; it is only bought when asked` };
+    }
     // A unique item (store 0.97): kept by serial, never installed like a props pack. Its slug reads like anything.
     if (data.variant && !/^(?:agent|vrm|bg|mech|bot|call|set|bnb|kit)-/.test(String(data.variant)) && (await this.productOf(String(data.variant)).catch(() => null))?.kind === 'item') { named = 'item'; data = { ...data, use: 'keep' }; }
     const buying = named || wantKind;
@@ -3945,7 +3949,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // Winter Props Pack (in season 12-01..01-02) waited for a renewal two weeks into its season (2026-12-01). An
     // in-season pack may use the reserve, since after the season it cannot be had at all.
     const rank = p => (p.season?.in_season ? 0 : p.collection === 'sets' ? 2 : 1);
-    const want = (catalog?.products || []).filter(p => collections.includes(p.collection))
+    // Unique items (kind item, collection props) are minted anew on every order: never in the library, so an automatic
+    // take re-minted all three weapons every 15 minutes once All-Access covered them (store 0.97.2, 2026-12-07).
+    const want = (catalog?.products || []).filter(p => collections.includes(p.collection) && p.kind !== 'item')
       .sort((a, b) => rank(a) - rank(b))
       // The pack itself: the variant named like the product, else its first (singles carry a clip suffix).
       .map(p => ({ variant: (p.variants || []).find(v => v.id === p.id || v.id === p.slug)?.id || (p.variants || [])[0]?.id, seasonal: !!p.season?.in_season }))
