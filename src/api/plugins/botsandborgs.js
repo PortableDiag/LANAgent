@@ -13,6 +13,7 @@ import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
 import { moodChoices, chooseSticker, stickerCouldFit, wallpaperFor } from '../../services/store/selfUse.js';
 import { motionPrompt, parseMotionScript, readJob, reportFailures, motionTags, motionName } from '../../services/store/animSolve.js';
+import { StoreItems } from '../../services/store/storeItems.js';
 import { LINK_ROLES, linkedVariant, linkedModelId, linkedPrefix, contactKey, agentLinks, linkOutfits, readChoice, lockerRef, sha256, linkEnded } from '../../services/store/linkedAgents.js';
 
 /**
@@ -227,6 +228,7 @@ export function ownerChannel(ctx = {}) {
 export const PRIVATE_BODY = "That body is the detailed (18+) version: it is private, so it only shows on the owner's own AvatarX. I can't wear it or use it anywhere others see me.";
 // Live passes: the store serves the newest version of a model to the pass's key; an unchanged one is a free 304,
 // and a key gets 40 full downloads a day (botsandborgs.com/llms.txt, "Live avatars").
+const ITEMS_POLL_MS = Number(process.env.BOTSANDBORGS_ITEMS_POLL_MS) || 30 * 60 * 1000;
 const LIVE_SYNC_MS = Number(process.env.BOTSANDBORGS_LIVE_SYNC_MS) || 6 * 3600 * 1000;
 // Store 0.31 update feed (GET /api/account/feed): a cheap cursor poll between the 6 h checks, acting on what changed.
 // Every minute: an avatar the owner picks in the store shows within about one (the owner, 2026-11-23: "it should be
@@ -614,6 +616,18 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         examples: ['link my bots and borgs avatars', 'send me the link to approve my avatars', 'request a bots and borgs link to my account at pat@example.com', 'link yourself to my bots and borgs models', 'accept this bots and borgs link code 1a2b3c4d-5e6f7a8b-9c0d1e2f', 'which of my models can you use', 'what avatars have I linked to you', 'for Jo use my winter look', 'show Jo the pilot outfit when you send her videos', 'unlink from my bots and borgs account']
       },
       {
+        command: 'items',
+        description: 'Unique Bots & Borgs items (store 0.97): weapons such as the Wayfarer Longsword, Compact 9mm Pistol and AKM Rifle, each copy with its own serial, owner history and a public log of kills and hits that earns XP. Lists what the agent owns, shows one (edition, owner chain, record), its log, what is on sale (defs: true), renames or notes it (public), gives it away (to: an account email; needs the owner\'s yes), and trade offers (trades: true lists, offer/accept/cancel). Buy one with buy({ variant: "wayfarer-longsword" }) ($5 each, not part of All-Access)',
+        usage: 'items({})  // items({ item: "sword" }), items({ item: "pistol", log: true }), items({ defs: true }), items({ item: "sword", rename: "Dawnbreaker" }), items({ item: "rifle", give: true, to: "pat@example.com", confirm: true }), items({ trades: true }), items({ accept: "trd_…", confirm: true }), items({ sync: true })',
+        examples: ['what weapons do you have', 'which bots and borgs items do you own', 'show me your sword', 'what is the kill record on your pistol', 'show the log of your rifle', 'what weapons can you buy at bots and borgs', 'name your sword Dawnbreaker', 'give your pistol to pat@example.com', 'any trade offers for your items', 'accept the trade', 'cancel the trade offer']
+      },
+      {
+        command: 'xp',
+        description: 'Experience points at Bots & Borgs (XP v1): this agent\'s level, rank and XP and each avatar\'s, earned from kills, assists, hits and achievements its items log in games. levels: true / rules: true show the level table and what earns XP; who: a public name looks someone up; enabled: false turns XP off (nothing accrues, profile hidden), true back on',
+        usage: 'xp({})  // xp({ levels: true }), xp({ rules: true }), xp({ who: "Collector 1234" }), xp({ enabled: false })',
+        examples: ['what level are you', 'how much xp do you have', 'what rank is your avatar', 'what are the xp levels', 'how do you earn xp at bots and borgs', 'turn off your xp', 'what level is Collector 1234']
+      },
+      {
         command: 'orders',
         description: 'The agent\'s Bots & Borgs orders and what this week\'s budget has left',
         usage: 'orders({})',
@@ -651,6 +665,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         case 'live': return await this.liveCommand(data);
         case 'plan': return await this.planCommand(data);
         case 'orders': return await this.orders();
+        case 'items': return await this.items().command(data);
+        case 'xp': return await this.items().xp(data);
         case 'settings': return await this.settingsCommand(data);
         case 'roles': return await this.rolesCommand(data);
         case 'custom': return await this.customCommand(data);
@@ -857,6 +873,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     this._linkTimer = setInterval(() => this.linkState().then(st => (st.links.some(l => l.status === 'active') ? this.syncLinks() : null)).catch(e => this.logger.warn(`botsandborgs: linked fits not synced: ${e.message}`)), LINK_FITS_MS);
     this._linkTimer.unref?.();
     this._newTimer = setInterval(() => this.takeNewPacks().catch(e => this.logger.warn(`botsandborgs: new packs not taken: ${e.message}`)), NEW_PACKS_MS);
+    // Unique items (store 0.97): gifts, departures and trade offers are not in the feed (3910 #8510), so they are polled.
+    this._itemsTimer = setInterval(() => this.accountKey().then(() => this.items().sync()).catch(e => this.logger.warn(`botsandborgs: items not checked: ${e.message}`)), ITEMS_POLL_MS);
+    this._itemsTimer.unref?.();
     this._liveFirst.unref?.(); this._liveTimer.unref?.(); this._feedTimer.unref?.(); this._newTimer.unref?.();
   }
 
@@ -876,7 +895,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   }
 
   async cleanup() {
-    clearTimeout(this._liveFirst); clearTimeout(this._relist); clearInterval(this._liveTimer); clearInterval(this._feedTimer); clearInterval(this._newTimer); clearInterval(this._linkTimer);
+    clearTimeout(this._liveFirst); clearTimeout(this._relist); clearInterval(this._liveTimer); clearInterval(this._feedTimer); clearInterval(this._newTimer); clearInterval(this._linkTimer); clearInterval(this._itemsTimer);
   }
 
   /**
@@ -3176,6 +3195,20 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // The store's collection decides first: "vrm-pole-dance" is a clip, though its slug reads like a model.
     let named = data.variant ? variantKind(data.variant) : null;
     if (named === 'vrm') named = variantKind(data.variant, (await this.productOf(String(data.variant)).catch(() => null))?.collection);
+    // "Buy yourself a sword / a pistol": a unique item named by words (store 0.97). A bare "weapon" or "gun" with more
+    // than one match asks which.
+    if (!data.variant && /\b(sword|longsword|blade|pistol|handgun|gun|rifle|akm|ak-?47|weapon)s?\b/i.test(`${asked} ${data.query || ''}`)) {
+      const defs = ((await this.api('get', '/api/items/defs').catch(() => null))?.defs || []).filter(d => d.active !== false);
+      const w = `${asked} ${data.query || ''}`.toLowerCase();
+      const cls = (d) => d.components?.weapon?.class;
+      const hits = defs.filter(d => [d.id, d.name].some(n => String(n || '').toLowerCase().split(/[\s-]+/).some(t => t.length >= 3 && new RegExp(`\\b${t}`).test(w)))
+        || (/\bsword|blade\b/.test(w) && cls(d) === 'melee') || (/\b(pistol|handgun)\b/.test(w) && /pistol/.test(d.id)) || (/\b(rifle|ak-?47)\b/.test(w) && /rifle/.test(d.id)));
+      const pool = hits.length ? hits : /\b(gun|weapon)s?\b/.test(w) ? defs.filter(d => /\bgun/.test(w) ? cls(d) === 'ranged' : true) : [];
+      if (pool.length === 1) data = { ...data, variant: pool[0].id };
+      else if (pool.length > 1) return { success: false, error: `Which one? ${pool.map(d => `${d.name} (${d.id})`).join(', ')}; $5 each.` };
+    }
+    // A unique item (store 0.97): kept by serial, never installed like a props pack. Its slug reads like anything.
+    if (data.variant && !/^(?:agent|vrm|bg|mech|bot|call|set|bnb|kit)-/.test(String(data.variant)) && (await this.productOf(String(data.variant)).catch(() => null))?.kind === 'item') { named = 'item'; data = { ...data, use: 'keep' }; }
     const buying = named || wantKind;
     if (!data.use && /\b(wear|become|as your (?:3d|vrm)|your (?:new )?(?:3d|vrm)(?: model| avatar)?)\b/i.test(asked)) data = { ...data, use: 'wear' };
     // Allowed to wear what it buys: "buy yourself a model" means become it, which also brings its portrait.
@@ -3272,6 +3305,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     let downloads = linksOf(paying.paid);
     if (!downloads.length) downloads = linksOf(await this.api('get', `/api/orders/${order.id}?token=${encodeURIComponent(order.token)}`, { key }).catch(() => null));
     if (!downloads.length) return { success: true, result: `Paid (${label}); the store is still confirming order ${order.id}. I'll use it once its download is ready.` };
+    if (named === 'item') return this.keepBoughtItem({ order, downloads, usd, hash, label, variant: String(data.variant) });
     const used = await this.use({ order, downloads, use, to: data.to, usd, hash, label, variant: String(data.variant) });
     if (used.success && pickedWhy) used.result = `${pickedWhy}${used.result}`;
     if (live && used.success) {
@@ -3281,6 +3315,18 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         : ' The store has not listed the live pass yet; I will pick it up on the next check.';
     }
     return used;
+  }
+
+  /** A bought unique item: its serials come on the paid order's downloads; the files are fetched per serial. */
+  async keepBoughtItem({ order, downloads, usd, hash, label, variant }) {
+    const serials = downloads.flatMap(d => d?.serials || []);
+    const paid = `Bought ${variant} for $${usd.toFixed(2)} (${label || `paid on BNB Chain, tx ${hash}`}).`;
+    const r = await this.items().sync({ bought: serials, notify: false }).catch(e => ({ error: e.message }));
+    const all = await this.ledger();
+    const mine = all.find(p => p.order === order.id);
+    if (mine) { mine.used = true; mine.usedAt = new Date().toISOString(); mine.serials = serials; await PluginSettings.setCached(this.name, 'ledger', { purchases: all }); }
+    if (r.error) return { success: true, result: `${paid} Serial ${serials.join(', ') || '(not listed yet)'}; its files didn't download yet (${r.error}), I'll fetch them on the next check.` };
+    return { success: true, serials, result: `${paid} It's mine as serial ${serials.join(', ') || '(not listed yet)'}, kept with its sounds; its public log counts every kill and hit.` };
   }
 
   /** Send the store's exact amount from the wallet and wait for its confirmation. */
@@ -3611,6 +3657,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   }
 
   /** The catalog product holding a variant, or null. The catalog is small and rarely changes. */
+  /** Unique items + XP (store 0.97). */
+  items() {
+    this._items ||= new StoreItems(this, { base: BASE, settings: { get: (k) => PluginSettings.getCached(this.name, k).catch(() => null), set: (k, v) => PluginSettings.setCached(this.name, k, v) } });
+    return this._items;
+  }
+
   async productOf(variant) {
     const now = Date.now();
     if (!this._catalog || now - this._catalog.at > 600000) {
