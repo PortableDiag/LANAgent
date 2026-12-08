@@ -520,9 +520,12 @@ export class StoreItems {
     // (3910 #8634), so that is asked next — AvatarX's store plugin 0.29.10 does the same (2119 #807).
     const k = await this.key();
     const ask = (avatar) => this.p.api('get', `/api/account/items/${encodeURIComponent(v.serial)}/handling?avatar=${encodeURIComponent(avatar)}`, { key: k });
+    // A usable fit: status current/fitted/ready, or "available" (what the store answers today, 3910 #8670) with a
+    // prop marked fitted — "available" alone is also what an unfitted weapon answers.
+    const usable = (x) => ['current', 'fitted', 'ready'].includes(x?.status) || (x?.status === 'available' && (x.props || []).some(r => r?.fitted || r?.fit_current));
     let h = await ask(`fit-${body}`);
-    if (h?.status !== 'current' && /^[a-z0-9-]+$/.test(String(store))) h = await ask(`vrm-${String(store).replace(/^vrm-/, '')}`).catch(() => h);
-    if (h?.status !== 'current') return { fits: null, sent: had };
+    if (!usable(h) && /^[a-z0-9-]+$/.test(String(store))) h = await ask(`vrm-${String(store).replace(/^vrm-/, '')}`).catch(() => h);
+    if (!usable(h)) return { fits: null, sent: had };
     const sent = {};
     const key = await this.key();
     for (const c of Object.values(h.clips || {})) {
@@ -539,9 +542,17 @@ export class StoreItems {
       await call('POST', `/agent/v1/animations?name=${encodeURIComponent(s.clip)}&for=${encodeURIComponent(body)}`, b, 'application/octet-stream');
       sent[id] = sha(b);
     }
-    const p = (h.props || []).find(x => x?.keep_on || x?.placements) || null;
-    if (!p && (h.props || []).length) this.p.logger.info(`botsandborgs: item ${v.serial}: fit current, props shape not read: ${JSON.stringify(h.props).slice(0, 300)}`);
-    const fits = p ? { [body]: { keep_on: p.keep_on || { slot: 'hand_right', placements: p.placements }, clips: p.clips || {} } } : null;
+    // The fitted placements, as AvatarX's fit_entries reads them: { clip: placement } (the standard version), plus keep_on.
+    const p = (h.props || []).find(x => x?.fitted && (x.placements || x.keep_on)) || null;
+    if (!p && (h.props || []).length) this.p.logger.info(`botsandborgs: item ${v.serial}: fit usable, props shape not read: ${JSON.stringify(h.props).slice(0, 300)}`);
+    const clips = {};
+    for (const [clip, pl] of Object.entries(p?.placements && typeof p.placements === 'object' ? p.placements : {})) {
+      if (!pl || typeof pl !== 'object') continue;
+      if (['bone', 'position', 'rotation', 'quaternion', 'file'].some(k => k in pl)) clips[clip] = pl;
+      else if (pl.standard && typeof pl.standard === 'object') clips[clip] = pl.standard;
+      else { const one = Object.values(pl).find(x => x && typeof x === 'object'); if (one) clips[clip] = one; }
+    }
+    const fits = p ? { [body]: { clips, ...(p.keep_on && typeof p.keep_on === 'object' ? { keep_on: p.keep_on } : {}) } } : null;
     this.p.logger.info(`botsandborgs: item ${v.serial}: fitted to the page's body (${Object.keys(sent).length} fitted clips)`);
     return { fits, sent };
   }

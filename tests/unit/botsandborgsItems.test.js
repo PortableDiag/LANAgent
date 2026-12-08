@@ -228,9 +228,10 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
 
   const { p, state } = plugin({ items: [{ ...view('R1'), def: rifle }] });
   const base = p.api;
-  let status = 'pending';
+  let status = 'available';
   p.api = async (m, route, o) => (/\/handling\?avatar=fit-BODY$/.test(route)
-    ? { status, props: status === 'current' ? [{ keep_on: { slot: 'hand_right', placements: { standard: { bone: 'rightHand' } } } }] : [],
+    // The store's real answer for a fitted body (3910 #8670): status "available", the prop marked fitted.
+    ? { status, props: [{ prop: 'akm-rifle', fitted: false }],
       clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-fire.vrma' } } } }
     : base(m, route, o));
   p.fetchLive = async (url) => ({ status: 200, data: /handling\//.test(url) ? FIT : /download$/.test(url) ? glb : files[decodeURIComponent(url.split('/').pop())] || ogg, headers: {} });
@@ -246,14 +247,20 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   assert.equal(attach.fits, undefined, 'pending fit: no placements');
   assert.equal((await p.items().avatarProps())[0].fire, 'weapon-akm-rifle-standing-fire');
 
-  ax.length = 0; status = 'current';
+  ax.length = 0; status = 'available';
+  p.api = async (m, route, o) => (/\/handling\?avatar=fit-BODY$/.test(route)
+    ? { status, props: [{ prop: 'akm-rifle', fitted: true, fit_current: true, keep_on: { hand: 'right', placements: { standard: { bone: 'rightHand' } } },
+      placements: { 'weapon-akm-rifle-standing-fire': { standard: { bone: 'rightHand', position: [0, 0, 0.1] } } } }],
+      clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-fire.vrma' } } } }
+    : base(m, route, o));
   page.props = [{ name: 'akm-rifle', item: { fx_files: [] } }];
   await p.items().sync();
   assert.ok(!ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire'), 'reference clip sent once');
   assert.ok(ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire&for=BODY' && Buffer.compare(c[2], FIT) === 0), 'fitted clip for the page body');
   assert.ok(ax.some(c => c[1] === `/agent/v1/props?name=akm-rifle&file=${sha(F)}.glb`), 'effect GLB once the page lists fx_files');
   const fitted = JSON.parse(ax.filter(c => c[0] === 'POST' && /props\?name=akm-rifle$/.test(c[1]) && typeof c[2] === 'string').pop()[2]);
-  assert.equal(fitted.fits.BODY.keep_on.slot, 'hand_right');
+  assert.equal(fitted.fits.BODY.keep_on.hand, 'right');
+  assert.deepEqual(fitted.fits.BODY.clips['weapon-akm-rifle-standing-fire'], { bone: 'rightHand', position: [0, 0, 0.1] });
   ax.length = 0; page.props = [{ name: 'akm-rifle', item: { fx_files: [`${sha(F)}.glb`] } }];
   await p.items().sync();
   assert.ok(!ax.some(c => /animations|file=/.test(c[1])), 'nothing sent twice');
@@ -350,7 +357,7 @@ test('a wardrobe build reads its base product fit when its own is not current (2
     const q = /handling\?avatar=(.+)$/.exec(route);
     if (!q) return base(m, route, o);
     asked.push(decodeURIComponent(q[1]));
-    return q[1] === 'vrm-spacer-black' ? { status: 'current', props: [], clips: {} } : { status: 'pending', props: [], clips: {} };
+    return q[1] === 'vrm-spacer-black' ? { status: 'available', props: [{ fitted: true, placements: {} }], clips: {} } : { status: 'available', props: [{ fitted: false }], clips: {} };
   };
   p.fetchLive = async (url) => ({ status: 200, data: /download$/.test(url) ? glb : /vrma$/.test(url) ? V : ogg, headers: {} });
   const page = { active: 'a1', avatars: [{ id: 'a1', sha256: 'BUILD', store: 'spacer-black' }], props: [] };
