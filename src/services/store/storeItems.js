@@ -178,6 +178,9 @@ export function itemAttach(it, hold = BLASTER_HOLD, fits = null) {
   if (Object.keys(handling).length) Object.assign(attach.item, { version: d.version, sockets: d.sockets || {}, weapon: w, handling });
   const acc = itemAccessories(d);
   if (acc.length) attach.item.accessories = acc;
+  // Effective stats with installed parts (store 0.99, AvatarX 0.4.128): numbers only, as /api/account/items gives them.
+  const stats = Object.fromEntries(Object.entries(it?.stats || {}).filter(([k, v]) => typeof k === 'string' && typeof v === 'number' && Number.isFinite(v)));
+  if (Object.keys(stats).length) attach.item.stats = stats;
   if (fits && Object.keys(fits).length) attach.fits = fits;
   return attach;
 }

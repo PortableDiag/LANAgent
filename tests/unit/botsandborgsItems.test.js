@@ -310,3 +310,10 @@ test('gun attachments and skins (store 0.99.0): install/remove post, a skin wait
   r = await p.execute({ action: 'items', item: 'G1' });
   assert.match(r.result, /Attachments: Red Dot on rail_top\. Wears skin Desert\./);
 });
+
+test('effective stats (store 0.99, AvatarX 0.4.128): numbers only ride in the item part', async () => {
+  const { itemAttach } = await import('../../src/services/store/storeItems.js');
+  const at = itemAttach({ serial: 'G1', def, stats: { magazine: 33, recoil_mult: 0.8, label: 'x', on: true, bad: NaN } });
+  assert.deepEqual(at.item.stats, { magazine: 33, recoil_mult: 0.8 });
+  assert.equal(itemAttach({ serial: 'G2', def }).item.stats, undefined);
+});
