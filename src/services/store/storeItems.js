@@ -364,7 +364,15 @@ export class StoreItems {
       const d = await this.p.api('get', '/api/items/defs');
       const defs = (d?.defs || []).filter(x => x.active !== false);
       if (!defs.length) return { success: true, result: 'Bots & Borgs has no items on sale right now.' };
-      return { success: true, defs: defs.map(x => x.id), result: `Unique items at Bots & Borgs ($5 each, not part of All-Access; each copy has its own serial and public log):\n${defs.map(x => `- ${x.name} (${x.id}): ${statsLine(x)}${x.edition_cap ? `, only ${x.edition_cap} made` : ''}`).join('\n')}` };
+      return { success: true, defs: defs.map(x => x.id), result: `Unique items at Bots & Borgs (each copy has its own serial and public log):\n${defs.map(x => `- ${x.name} (${x.id}): ${statsLine(x)}${x.edition_cap ? `, only ${x.edition_cap} made` : ''}`).join('\n')}` };
+    }
+    // Weapons v2 (store 0.98.0): the owner's fitted handling for one item on one avatar. Read-only.
+    if (mode === 'handling') {
+      const mine = await this.find(words);
+      if (!mine) return { success: false, error: `I don't own a Bots & Borgs item matching "${words}".` };
+      const q = data.avatar ? `?avatar=${encodeURIComponent(String(data.avatar))}` : '';
+      const r = await this.p.api('get', `/api/account/items/${encodeURIComponent(mine.serial)}/handling${q}`, { key: await this.key() }).catch(e => ({ error: e.message, status: e.status }));
+      return { success: !r?.error, serial: mine.serial, handling: r, result: JSON.stringify(r).slice(0, 3000) };
     }
     if (mode === 'sync') {
       const r = await this.sync({ notify: false });
