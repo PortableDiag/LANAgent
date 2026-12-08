@@ -500,7 +500,7 @@ export class StoreItems {
     const confirmed = data.confirm === true || data.confirm === 'true';
     const mode = String(data.mode || (data.defs || data.shop ? 'defs' : data.sync ? 'sync' : data.trades ? 'trades' : data.offer ? 'offer'
       : data.accept ? 'accept' : data.cancel ? 'cancel' : data.give || data.to ? 'give' : data.rename != null ? 'rename' : data.note != null ? 'note'
-        : data.log ? 'log' : words ? 'show' : 'list')).toLowerCase();
+        : data.log ? 'log' : data.install ? 'install' : data.remove ? 'remove' : data.skin ? 'skin' : words ? 'show' : 'list')).toLowerCase();
 
     if (mode === 'defs') {
       const d = await this.p.api('get', '/api/items/defs');
@@ -561,6 +561,24 @@ export class StoreItems {
     }
     if (!mine) return { success: false, error: words ? `I don't own an item like "${words}".` : 'Which item? Name it or give its serial.' };
     if (mode === 'show') return { success: true, serial: mine.serial, result: this.describe(mine) };
+    // Gun attachments and skins (store 0.99.0, 3910 #8603). install {socket, part: owned part serial}; remove {socket};
+    // skin {skin: owned skin serial}: a skin is used up and bound to the gun forever, so it needs the owner's yes.
+    if (['install', 'remove', 'skin'].includes(mode)) {
+      const route = `/api/account/items/${encodeURIComponent(mine.serial)}/${mode}`;
+      const socket = String(data.socket || (typeof data.remove === 'string' ? data.remove : '')).trim();
+      const part = String(data.part || (typeof data.install === 'string' ? data.install : '')).trim();
+      const skin = String(typeof data.skin === 'string' ? data.skin : data.skinSerial || '').trim();
+      if (mode === 'install' && (!socket || !part)) return { success: false, error: 'Which part goes on which socket (socket + part serial)?' };
+      if (mode === 'remove' && !socket) return { success: false, error: 'Which socket should I take the part off?' };
+      if (mode === 'skin') {
+        if (!skin) return { success: false, error: 'Which skin (its serial)?' };
+        if (!confirmed) return { success: true, result: `Putting skin ${skin} on my ${mine.def?.name} uses it up and binds it to that gun for good. Say yes and I'll apply it.` };
+      }
+      const body = mode === 'install' ? { socket, part } : mode === 'remove' ? { socket } : { skin };
+      const r = await this.p.api('post', route, { key: await this.key(), body });
+      await this.sync({ notify: false }).catch(() => {});
+      return { success: true, result: mode === 'install' ? `Installed ${part} on my ${mine.def?.name}'s ${socket}.` : mode === 'remove' ? `Took the part off my ${mine.def?.name}'s ${socket}.` : `My ${mine.def?.name} now wears skin ${skin}.`, item: r };
+    }
     if (mode === 'log') return this.log(mine, data);
     if (mode === 'rename' || mode === 'note') {
       const text = String(mode === 'rename' ? data.rename : data.note).trim();
@@ -587,7 +605,9 @@ export class StoreItems {
     const chain = (v.owners || []).map(o => `${o.display_name} (${o.how})`).join(' → ');
     const tally = [`${c.kills || 0} kills`, `${c.assists || 0} assists`, `${c.hits || 0} hits`, `${c.deaths || 0} deaths`,
       c.longest_distance_m ? `longest ${c.longest_distance_m} m` : null, c.streak_max ? `best streak ${c.streak_max}` : null].filter(Boolean).join(', ');
-    return `${itemLine(v)}. ${d.name}: ${statsLine(d)}. Owner ${v.owner}${chain ? `; history: ${chain}` : ''}. Record: ${tally}.${v.custom_desc ? ` Note: ${v.custom_desc}` : ''} Public log: https://botsandborgs.com/api/items/${v.serial}/log`;
+    const parts = (v.attachments || []).map(a => `${a.def?.name || a.def?.id || a.def || a.serial} on ${a.socket}`).join(', ');
+    const skin = v.skin ? `skin ${v.skin.def?.name || v.skin.def?.id || v.skin.def || v.skin.serial}` : '';
+    return `${itemLine(v)}. ${d.name}: ${statsLine(d)}.${parts ? ` Attachments: ${parts}.` : ''}${skin ? ` Wears ${skin}.` : ''} Owner ${v.owner}${chain ? `; history: ${chain}` : ''}. Record: ${tally}.${v.custom_desc ? ` Note: ${v.custom_desc}` : ''} Public log: https://botsandborgs.com/api/items/${v.serial}/log`;
   }
 
   async log(v, data = {}) {

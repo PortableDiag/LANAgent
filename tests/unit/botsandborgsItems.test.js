@@ -296,3 +296,17 @@ test('worn accessories (AvatarX 0.4.127): the scabbard and its placement ride in
   assert.deepEqual(itemAccessories(sword), [{ id: 'wayfarer-scabbard', bone: 'hips', kind: 'worn', glb: g, placement: { standard: { bone: 'hips', position: [0.22, 0.05, 0.26], rotation: [25, 90, 20], scale: 1 } } }]);
   assert.equal(itemAttach({ serial: 'S1', def: sword }).item.accessories[0].id, 'wayfarer-scabbard');
 });
+
+test('gun attachments and skins (store 0.99.0): install/remove post, a skin waits for yes, show lists them', async () => {
+  const { p, calls, state } = plugin({ items: [view('G1')] });
+  let r = await p.execute({ action: 'items', mode: 'install', item: 'G1', socket: 'rail_top', part: 'itm_scope1' });
+  assert.ok(r.success && calls.some(c => c[1] === '/api/account/items/G1/install' && c[2].socket === 'rail_top' && c[2].part === 'itm_scope1'));
+  r = await p.execute({ action: 'items', mode: 'skin', item: 'G1', skin: 'itm_skin1' });
+  assert.match(r.result, /uses it up/);
+  assert.ok(!calls.some(c => /\/skin$/.test(c[1])));
+  await p.execute({ action: 'items', mode: 'skin', item: 'G1', skin: 'itm_skin1', confirm: true });
+  assert.ok(calls.some(c => c[1] === '/api/account/items/G1/skin' && c[2].skin === 'itm_skin1'));
+  state.items = [view('G1', { attachments: [{ socket: 'rail_top', def: { name: 'Red Dot' }, serial: 'itm_scope1' }], skin: { def: { name: 'Desert' } } })];
+  r = await p.execute({ action: 'items', item: 'G1' });
+  assert.match(r.result, /Attachments: Red Dot on rail_top\. Wears skin Desert\./);
+});
