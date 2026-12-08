@@ -777,7 +777,22 @@ export async function notifyWatchOnAvatarX(text, kind = 'message', from = 'agent
   if (!call) return null;
   const plain = String(text || '').replace(/[*_`#>]+/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ').trim().slice(0, 400);
   if (!plain) return null;
+  // Read receipts (AvatarX 0.4.123): the same note still unread on his wrist is not sent again.
+  const waiting = (await noticesOnAvatarX(opts).catch(() => null))?.notices?.find(x => !x.read && x.text === plain);
+  if (waiting) return { id: waiting.id, already: true };
   return call('POST', '/agent/v1/notify', JSON.stringify({ text: plain, kind: ['message', 'store', 'alert'].includes(kind) ? kind : 'alert', from: String(from).slice(0, 60) }));
+}
+
+/** The notes on the owner's VR watch and whether he read them (AvatarX 0.4.123, GET /agent/v1/notices).
+ * → { notices: [{ id, at, kind, from, text, read }], unread }, or null without AvatarX or on an older page. */
+export async function noticesOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  try {
+    const d = await call('GET', '/agent/v1/notices');
+    const notices = Array.isArray(d?.notices) ? d.notices : [];
+    return { notices, unread: Number.isFinite(d?.unread) ? d.unread : notices.filter(x => !x.read).length };
+  } catch (e) { if ([404, 405].includes(e.status)) return null; throw e; }
 }
 
 /** Take a pack's props and clips off AvatarX (a pack the store withdrew, 4784 #401): DELETE /agent/v1/props/{name} and

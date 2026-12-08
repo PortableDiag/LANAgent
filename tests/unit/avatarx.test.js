@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo, roomUsesOnAvatarX, useOnAvatarX, avatarxBusy, wearOnAvatarX, grabOnAvatarX } from '../../src/services/avatar/avatarx.js';
+import { pushModelToAvatarX, pushBlockedToAvatarX, setBlockedSource, blockedEntry, pushClipsToAvatarX, avatarxClipInfo, roomUsesOnAvatarX, useOnAvatarX, avatarxBusy, wearOnAvatarX, grabOnAvatarX, notifyWatchOnAvatarX, noticesOnAvatarX } from '../../src/services/avatar/avatarx.js';
 
 function rig(state) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avatarx-'));
@@ -264,4 +264,14 @@ test('a changed lent body replaces its older copies; other links and unlent bodi
   const del = calls.filter(c => c.startsWith('DELETE'));
   assert.deepEqual(del, ['DELETE /agent/v1/avatars/old1', 'DELETE /agent/v1/avatars/old2']);
   assert.ok(calls.indexOf('PATCH /agent/v1/state') < calls.indexOf(del[0]), 'the new copy shows before the old goes');
+});
+
+test('watch notes (AvatarX 0.4.123): the same note still unread is not sent again; a read one is', async () => {
+  const unread = rig({ notices: [{ id: 'n1', text: 'New from Bots & Borgs: akm-rifle.', read: false }], unread: 1 });
+  assert.deepEqual(await notifyWatchOnAvatarX('New from **Bots & Borgs**: akm-rifle.', 'store', 'ALICE', unread.opts), { id: 'n1', already: true });
+  assert.deepEqual(unread.calls.map(c => c.method), ['GET']);
+  const read = rig({ notices: [{ id: 'n1', text: 'New from Bots & Borgs: akm-rifle.', read: true }], unread: 0 });
+  await notifyWatchOnAvatarX('New from Bots & Borgs: akm-rifle.', 'store', 'ALICE', read.opts);
+  assert.deepEqual(read.calls.map(c => c.method), ['GET', 'POST']);
+  assert.deepEqual(await noticesOnAvatarX(read.opts), { notices: [{ id: 'n1', text: 'New from Bots & Borgs: akm-rifle.', read: true }], unread: 0 });
 });
