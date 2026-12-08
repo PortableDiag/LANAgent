@@ -131,6 +131,8 @@ test('blade and gun holds match AvatarX\'s reference (hermes-wallet item_hold)',
   assert.deepEqual(gun.item.sounds, { fire: [{ ogg: 'a.ogg', gain: 0.8 }] });
   assert.deepEqual(itemAttach({ def }).clips, {}, 'a blade has no blaster clips');
   assert.equal(itemPropName({ serial: 'S9', def }, [{ def }, { def }]), 'wayfarer-longsword-s9');
+  const long = itemPropName({ serial: 'itm_349ac1f4dc8c38052c3f5737642696f414f89ce87034c8cc', def: { id: 'akm-rifle' } }, [{ def: { id: 'akm-rifle' } }, { def: { id: 'akm-rifle' } }]);
+  assert.equal(long, 'akm-rifle-itm_349ac1f4dc8c38052c3f5737642696f414f89ce87034c8', 'AvatarX\'s 60-character name');
 });
 
 test('hold, put away and fire by words', () => {

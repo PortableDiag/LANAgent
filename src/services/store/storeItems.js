@@ -104,7 +104,9 @@ export function itemHold(cls, hold = BLASTER_HOLD) {
 export function itemPropName(it, owned = []) {
   const id = String(it?.def?.id || '');
   const n = owned.filter(x => x?.def?.id === id).length;
-  return (n <= 1 ? id : `${id}-${it.serial}`).toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 80);
+  // AvatarX keeps a prop under its clean name, 60 characters at most (store::clean_name): a longer name never matched
+  // its state, so "hold the sword" found nothing (2026-12-07).
+  return (n <= 1 ? id : `${id}-${it.serial}`).split('').map(c => (/[A-Za-z0-9_-]/.test(c) ? c.toLowerCase() : '_')).join('').slice(0, 60);
 }
 
 /** An owned item as AvatarX's attach.json: kept in the right hand (keep_on), a gun also in the blaster clips, its item part. */
@@ -311,7 +313,9 @@ export class StoreItems {
           if (b) await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(o)}`, b, 'application/octet-stream');
         }
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}`, JSON.stringify(attach));
-        if (was?.prop && was.prop !== name) await call('DELETE', `/agent/v1/props/${encodeURIComponent(was.prop)}`).catch(() => {});
+        // AvatarX cleans a name to 60 characters, so an old longer name may BE this prop: never delete that one.
+        const clean = (x) => String(x).split('').map(c => (/[A-Za-z0-9_-]/.test(c) ? c.toLowerCase() : '_')).join('').slice(0, 60);
+        if (was?.prop && clean(was.prop) !== name) await call('DELETE', `/agent/v1/props/${encodeURIComponent(was.prop)}`).catch(() => {});
         out[v.serial] = { key, prop: name };
         this.p.logger.info(`botsandborgs: item ${v.serial} on AvatarX as the prop ${name} (${oggs.length} sounds)`);
       } catch (e) {
