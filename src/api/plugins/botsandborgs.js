@@ -4917,12 +4917,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const moves = words ? moveWords(asked) : asked;
     // An owned weapon named in the request is filmed in its own move, held (2026-12-08: "your new glock" played a bought
     // hold move with nothing in hand). A move or item picked by name keeps the old path.
-    const weapon = !item && !clip ? await this.items().weaponForVideo(moves).catch(e => { this.logger.warn(`botsandborgs: weapon for the video: ${e.message}`); return null; }) : null;
+    const weapon = !item && !clip ? await this.items().weaponForVideo(moves, { modelPath: path.join(this.vrmDir(), model.file) }).catch(e => { this.logger.warn(`botsandborgs: weapon for the video: ${e.message}`); return null; }) : null;
     const picked = weapon ? null : await this.chooseClip({ item, clip, asked: moves, speaking: !!words, modelId: model.id });
     if (picked?.error) return { success: false, error: picked.error };
     const { choice, entry, rel } = picked || { entry: { label: weapon.name, loop: weapon.loop } };
     const label = weapon ? weapon.name : entry.label || choice.file.label;
-    if (weapon) this.logger.info(`botsandborgs: filming ${weapon.name} in hand (${weapon.clip})`);
+    if (weapon) this.logger.info(`botsandborgs: filming ${weapon.name} in hand (${weapon.clip}${weapon.fitted ? ', fitted to this body' : ''})`);
     const job = (async () => {
       const { renderClipVideo } = await import('../../services/avatar/clipVideo.js');
       let voice = null;

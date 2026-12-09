@@ -589,7 +589,7 @@ export class StoreItems {
    * the store's for that clip (GET /api/props, the weapons' rows since 3910 #8670), else its keep_on, else the
    * blaster-derived hold. Before this, "new glock" picked the bought Blaster Hold Loop and the video had nothing in hand.
    */
-  async weaponForVideo(words) {
+  async weaponForVideo(words, { modelPath = null } = {}) {
     const said = ` ${String(words || '').toLowerCase().replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
     const items = (await this.avatarProps()).filter(i => i.cls);
     const hit = (w) => said.includes(` ${w} `) || said.includes(` ${w}s `);
@@ -618,9 +618,39 @@ export class StoreItems {
     }
     const row = (this._catalog?.rows || []).find(r => r?.prop === def.id || (def.sha256 && r?.weapon_sha256 === def.sha256));
     const fromClip = (Array.isArray(row?.clips) ? row.clips : []).find(x => x?.clip === c.clip)?.placements?.standard;
-    const pl = fromClip || row?.keep_on?.placements?.standard || itemHold(want.cls === 'melee' ? 'melee' : 'ranged').standard;
-    return { prop: want.prop, name: want.name || def.name, clip: c.clip, clipPath, loop: !!c.loop,
+    let pl = fromClip || row?.keep_on?.placements?.standard || itemHold(want.cls === 'melee' ? 'melee' : 'ranged').standard;
+    // The filmed body's own fit, when the store has one: its fitted move and its grip (2026-12-08: the Tsukushi pistol
+    // fit landed, the videos still held the reference grip).
+    const fit = modelPath ? await this.fitForVideo(path.basename(dir), modelPath, c.clip).catch(e => { this.p.logger.warn(`botsandborgs: fitted video hold skipped: ${e.message}`); return null; }) : null;
+    if (fit) pl = fit.placement;
+    return { prop: want.prop, name: want.name || def.name, clip: c.clip, clipPath: fit?.clipPath || clipPath, loop: !!c.loop, fitted: !!fit,
       holding: { prop: want.prop, bone: pl.bone || 'rightHand', position: pl.position, rotation: pl.rotation, path: glb } };
+  }
+
+  /** A weapon's fitted move and grip for one body file (by its sha256), or null when the store has no usable fit. */
+  async fitForVideo(serial, modelPath, clip) {
+    const st = await fs.stat(modelPath);
+    this._bodySha = this._bodySha || new Map();
+    const memo = `${modelPath}:${st.mtimeMs}`;
+    if (!this._bodySha.has(memo)) this._bodySha.set(memo, sha(await fs.readFile(modelPath)));
+    const body = this._bodySha.get(memo);
+    const h = await this.p.api('get', `/api/account/items/${encodeURIComponent(serial)}/handling?avatar=${encodeURIComponent(`fit-${body}`)}`, { key: await this.key() });
+    const usable = ['current', 'fitted', 'ready'].includes(h?.status) || (h?.status === 'available' && (h.props || []).some(r => r?.fitted || r?.fit_current));
+    if (!usable) return null;
+    const p = (h.props || []).find(x => x?.fitted && x.placements);
+    if ((p?.clips_unsupported || []).includes(clip)) return null;
+    const raw = p?.placements?.[clip];
+    const placement = raw?.standard || (raw && 'bone' in raw ? raw : null);
+    const std = Object.values(h.clips || {}).map(x => x?.standard).find(x => x?.clip === clip);
+    const u = String(std?.fitted_url || '');
+    if (!placement || !u.startsWith(`/api/account/items/${encodeURIComponent(serial)}/handling/`)) return null;
+    const file = path.join(this.dir(serial), `fit-${body.slice(0, 16)}-${clip.replace(/[^A-Za-z0-9_-]/g, '_')}.vrma`);
+    if (!(await fs.stat(file).catch(() => null))) {
+      const r = await this.p.fetchLive(`${this.base}${u}`, { 'User-Agent': this.p.userAgent(), Authorization: `Bearer ${await this.key()}` });
+      if (r.status !== 200) return null;
+      await fs.writeFile(file, Buffer.from(r.data));
+    }
+    return { clipPath: file, placement };
   }
 
   /** The owned items as AvatarX props with the words that name them: [{ prop, words, cls, name }]. */

@@ -408,3 +408,27 @@ test('compatible parts and skins (store 0.100): named in show, installed and pai
   assert.match(ask.result, /itm_desert.*Say yes/);
   assert.ok(!calls.some(c => /\/skin$/.test(c[1])), 'no paint without the yes');
 });
+
+test('a weapon video on a fitted body uses its fitted move and grip', async () => {
+  const { p } = plugin();
+  const dir = path.join(p.libraryRoot, 'items', 'itm_P1');
+  fs.mkdirSync(dir, { recursive: true });
+  const pistol = { id: 'compact-9mm-pistol', name: 'Compact 9mm Pistol', glb_file: 'pistol.glb', components: { weapon: { class: 'ranged' } },
+    clips: { 'standing-idle': { standard: { clip: 'weapon-compact-9mm-pistol-standing-idle', vrma: 'idle.vrma', loop: true } } } };
+  fs.writeFileSync(path.join(dir, 'def.json'), JSON.stringify(pistol));
+  for (const f of ['pistol.glb', 'idle.vrma']) fs.writeFileSync(path.join(dir, f), 'x');
+  const body = path.join(p.libraryRoot, 'body.vrm');
+  fs.writeFileSync(body, 'BODY');
+  const it = p.items();
+  await it.settings.set('items', { props: [{ prop: 'compact-9mm-pistol', words: ['pistol', 'glock'], cls: 'ranged', name: 'Compact 9mm Pistol' }] });
+  const base = p.api;
+  p.api = async (m, route, o) => (route === `/api/account/items/itm_P1/handling?avatar=fit-${sha(Buffer.from('BODY'))}`
+    ? { status: 'available', props: [{ fitted: true, placements: { 'weapon-compact-9mm-pistol-standing-idle': { standard: { bone: 'rightHand', position: [7, 7, 7], rotation: [1, 1, 1] } } } }],
+      clips: { 'standing-idle': { standard: { clip: 'weapon-compact-9mm-pistol-standing-idle', fitted_url: '/api/account/items/itm_P1/handling/fit-x/weapon-compact-9mm-pistol-standing-idle.vrma' } } } }
+    : route === '/api/props' ? { props: [] } : base(m, route, o));
+  p.fetchLive = async () => ({ status: 200, data: Buffer.from('FITTED'), headers: {} });
+  const w = await it.weaponForVideo('a video with your glock', { modelPath: body });
+  assert.equal(w.fitted, true);
+  assert.deepEqual(w.holding.position, [7, 7, 7]);
+  assert.equal(fs.readFileSync(w.clipPath, 'utf8'), 'FITTED');
+});
