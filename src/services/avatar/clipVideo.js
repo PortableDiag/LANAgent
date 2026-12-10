@@ -247,13 +247,16 @@ window.setup = async ({ width, height, fps, seconds, loop, prop, props = [], bac
   const placed = await attachProps({ GLTFLoader, vrm, props, warn: (m) => console.warn(m), AnimationMixer: THREE.AnimationMixer, LoopOnce: THREE.LoopOnce });
   // Frame the whole routine: where the body goes over the clip, not just where it starts.
   const box = new THREE.Box3(); const v = new THREE.Vector3();
-  const bones = ['head', 'leftHand', 'rightHand', 'leftFoot', 'rightFoot', 'hips', 'leftUpperArm', 'rightUpperArm'];
+  // Toes too: the foot bone is the ankle, and a cross-legged sit put the feet below the frame (2026-12-09).
+  const bones = ['head', 'leftHand', 'rightHand', 'leftFoot', 'rightFoot', 'leftToes', 'rightToes', 'hips', 'leftUpperArm', 'rightUpperArm'];
   for (let i = 0; i <= 24; i++) {
     mixer.setTime((Math.min(seconds, clip.duration) * i) / 24); vrm.update(0); vrm.scene.updateMatrixWorld(true);
     for (const b of bones) { const n = vrm.humanoid.getRawBoneNode(b); if (n) box.expandByPoint(n.getWorldPosition(v)); }
   }
   box.expandByPoint(new THREE.Vector3(box.min.x, 0, box.min.z));
   box.max.y += 0.18; // the top of the head is above the head bone
+  // Whatever is in front of the body (feet in a sit) is nearer the camera and shows lower than its height: room for it.
+  if (framing === 'full') box.min.y -= Math.max(0, box.max.z - (box.min.z + box.max.z) / 2) * 0.5;
   // Waist up or head and shoulders (2119 #477): frame only that part, over the whole clip.
   if (framing === 'waist' || framing === 'head') {
     const part = new THREE.Box3();
