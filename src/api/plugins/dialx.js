@@ -768,7 +768,8 @@ export default class DialXPlugin extends BasePlugin {
     const who = String(data.contact || data.to || data.name || '').trim();
     if (!who) return { success: false, error: 'Who should I call?' };
     if (callsTheOwner('', who)) return this.callOwner(request, data.purpose, data);
-    const purpose = String(data.purpose || data.message || '').trim();
+    // DialX 0.7.140: the purpose is shown on a DialX friend's ring screen; DialX asks for it short (4293 #665).
+    const purpose = String(data.purpose || data.message || '').trim().slice(0, 120);
     const opening = String(data.opening || '').trim();
     if (!purpose && !opening) return { success: false, error: `What should I say to ${who}?` };
 
@@ -1119,7 +1120,9 @@ export default class DialXPlugin extends BasePlugin {
         '- "at": the wall-clock time they said, YYYY-MM-DDTHH:mm with no offset or Z (a time with no date that has ' +
         `already passed today means tomorrow); null for now. Local now is ${nowInZone()}.\n` +
         `- "contact": "me" when ${owner} wants you to call ${owner} themselves ("call me", "ring me").\n` +
-        `- "purpose": what ${owner} wants from the call, in a few words ("wish Wayne a happy birthday").${whoseI}\n` +
+        `- "purpose": what ${owner} wants from the call, in a few words ("wish Wayne a happy birthday"). DialX 0.7.140 shows ` +
+        `it on the ring screen of a callee who has DialX, so write it as a short, polite subject they may read: nothing ` +
+        `${owner} would not say to them, no private detail, under 80 characters.${whoseI}\n` +
         `- "opening": the first thing you will say to them. It may be the first thing they hear, so it must say who you ` +
         `are and that you are an AI: one or two warm, spoken sentences addressed to them, starting "Hi <name>, this is ${name}, ` +
         `${owner}'s AI assistant" and carrying ${owner}'s message ("Hi Wayne, this is ${name}, ${owner}'s AI assistant. ` +
