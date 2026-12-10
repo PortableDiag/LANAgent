@@ -882,6 +882,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     this._itemsTimer = setInterval(() => this.accountKey().then(() => this.items().sync()).catch(e => this.logger.warn(`botsandborgs: items not checked: ${e.message}`)), ITEMS_POLL_MS);
     this._itemsTimer.unref?.();
     this._liveFirst.unref?.(); this._liveTimer.unref?.(); this._feedTimer.unref?.(); this._newTimer.unref?.();
+    // Store games played on the AvatarX page (Scrapyard Holdout, AvatarX 0.4.131): the page holds no store key, so this
+    // agent carries the session, the events and the end between the page and the store (2119 #816).
+    if (process.env.AVATARX_URL) {
+      import('../../services/store/storeGames.js').then(({ StoreGames }) => import('../../services/avatar/avatarx.js').then(({ avatarxCaller }) => {
+        if (this._games) return;
+        this._games = new StoreGames({ caller: () => avatarxCaller().catch(() => null), api: (m, r, o) => this.api(m, r, o), key: () => this.accountKey(), logger: this.logger });
+        this._games.begin();
+      })).catch(e => this.logger.warn(`botsandborgs: store games not relayed: ${e.message}`));
+    }
   }
 
   /** One poll of the feed at a time; a store that stays unreachable is logged once, not every minute. */
@@ -901,6 +910,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
 
   async cleanup() {
     clearTimeout(this._liveFirst); clearTimeout(this._relist); clearInterval(this._liveTimer); clearInterval(this._feedTimer); clearInterval(this._newTimer); clearInterval(this._linkTimer); clearInterval(this._itemsTimer);
+    this._games?.stop(); this._games = null;
   }
 
   /**

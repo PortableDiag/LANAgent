@@ -1,0 +1,158 @@
+/**
+ * Store games (Bots & Borgs 0.101, Scrapyard Holdout) relayed for the AvatarX page (AvatarX 0.4.131, 2119 #816).
+ *
+ * The owner plays on the AvatarX page beside the agent. The page holds no store key, so the agent carries the game:
+ *   - start: the page queues {kind: start, game, loadout}; the agent opens the store session with its account key (the
+ *     guns are the agent's, so the agent is shooter s1) and answers the page with the store's whole answer;
+ *   - while live: the page's events (one seq stream, every shooter's) go to the store as they are, a batch a second, and
+ *     the store's answer (accepted seq, rejected, strikes, score, game over) goes back to the page as an ack;
+ *   - end: the remaining events first, then the store's end; its result (score, kill log, XP) goes back to the page.
+ * The store is the authority (it scores, validates and awards); nothing here changes an event. A re-sent seq is answered
+ * as before at the store and never applied twice, so a restart mid-game carries on from the page's cursor.
+ */
+
+export const GAME_EVERY_MS = 3000;
+export const EVENTS_EVERY_MS = 1000;
+const ACK_KEYS = ['last_accepted_seq', 'rejected', 'strikes', 'max_strikes', 'status', 'score', 'waves_cleared', 'game_over'];
+const short = (e) => String(e?.message || e).slice(0, 400);
+
+export class StoreGames {
+  /**
+   * @param {object} o
+   * @param {() => Promise<Function|null>} o.caller  AvatarX agent-API caller (method, route, jsonString) or null
+   * @param {(method: string, route: string, opts: object) => Promise<object>} o.api  the store API (throws with .status)
+   * @param {() => Promise<string>} o.key  the agent's store account key
+   * @param {object} [o.logger]
+   * @param {(ms: number) => Promise<void>} [o.sleep]
+   */
+  constructor({ caller, api, key, logger = console, sleep = (ms) => new Promise(r => setTimeout(r, ms)) }) {
+    Object.assign(this, { caller, api, key, logger, sleep });
+    this.busy = false;
+    this.stopped = false;
+  }
+
+  async store(method, route, body) {
+    return this.api(method, route, { key: await this.key(), ...(body ? { body } : {}) });
+  }
+
+  /** Open the session the page asked for; tell the page the session, or the store's refusal. → sid or ''. */
+  async start(call, req) {
+    const game = req.game || 'scrapyard-holdout';
+    let r;
+    try {
+      r = await this.store('post', `/api/games/${encodeURIComponent(game)}/sessions`, { loadout: req.loadout || [], client: 'AvatarX' });
+    } catch (e) {
+      await call('POST', '/agent/v1/game', JSON.stringify({ request: req.id, error: short(e) }));
+      this.logger.warn(`Store game: ${game} not started: ${short(e)}`);
+      return '';
+    }
+    const sid = r?.session?.id || '';
+    if (!sid) {
+      await call('POST', '/agent/v1/game', JSON.stringify({ request: req.id, error: 'the store answered without a session' }));
+      return '';
+    }
+    const me = r.session.shooter || 's1';
+    await call('POST', '/agent/v1/game', JSON.stringify({ request: req.id, session: r, shooters: { owner: me, agent: me } }));
+    this.logger.info(`Store game: ${game} session ${sid} started (${(req.loadout || []).length} guns)`);
+    return sid;
+  }
+
+  /** The page's events after `cursor` to the store, its answers back to the page. → { cursor, open }. */
+  async flush(call, sid, cursor) {
+    for (;;) {
+      const got = await call('GET', `/agent/v1/game/events?after=${cursor}`);
+      const evs = Array.isArray(got?.events) ? got.events : [];
+      if (!evs.length) return { cursor, open: true };
+      let r;
+      try {
+        r = await this.store('post', `/api/games/sessions/${encodeURIComponent(sid)}/events`, { events: evs });
+      } catch (e) {
+        await call('POST', '/agent/v1/game/acks', JSON.stringify({ error: short(e) }));
+        // A closed session (409) or one that is gone (404) takes nothing more; anything else is tried again next second.
+        return { cursor, open: e?.status !== 409 && e?.status !== 404 };
+      }
+      cursor = Math.max(cursor, ...evs.map(e => Number(e?.seq) || 0));
+      await call('POST', '/agent/v1/game/acks', JSON.stringify(Object.fromEntries(ACK_KEYS.map(k => [k, r?.[k] ?? null]))));
+      if (r?.status && r.status !== 'open') return { cursor, open: false };
+    }
+  }
+
+  /** The store's end; its result (or why not) to the page. */
+  async end(call, req, sid) {
+    let r;
+    try {
+      if (!sid) throw new Error('no session');
+      r = await this.store('post', `/api/games/sessions/${encodeURIComponent(sid)}/end`);
+    } catch (e) {
+      await call('POST', '/agent/v1/game', JSON.stringify({ request: req.id, error: short(e) }));
+      this.logger.warn(`Store game: session ${sid || '-'} not ended: ${short(e)}`);
+      return null;
+    }
+    const result = r?.result || r;
+    await call('POST', '/agent/v1/game', JSON.stringify({ request: req.id, result }));
+    this.logger.info(`Store game: session ${sid} ended: score ${result?.score ?? '?'}, waves ${result?.waves_cleared ?? '?'}${result?.won ? ', won' : ''}`);
+    return result;
+  }
+
+  /** While a game runs: events each second, and its end when the page asks. Returns when the game is over or replaced. */
+  async play(call, sid, cursor = 0) {
+    let open = true;
+    while (!this.stopped) {
+      if (open) ({ cursor, open } = await this.flush(call, sid, cursor));
+      const g = await call('GET', '/agent/v1/game');
+      const req = g?.request || {};
+      if (req.kind === 'end') {
+        if (open) ({ cursor, open } = await this.flush(call, sid, cursor));
+        await this.end(call, req, sid);
+        return;
+      }
+      if (req.kind === 'start' || !g?.live) return; // a new game replaced this one, or the page went away
+      await this.sleep(EVENTS_EVERY_MS);
+    }
+  }
+
+  /** One look at the page: start what it asks, or carry on a game already running (this agent restarted mid-game). */
+  async round() {
+    if (this.busy || this.stopped) return;
+    const call = await this.caller();
+    if (!call) return;
+    this.busy = true;
+    try {
+      let g = await call('GET', '/agent/v1/game');
+      if (!this.seen) { this.seen = true; this.logger.info(`Store game: watching the AvatarX page for games (${g?.live ? `game ${g.sid} live` : 'none live'})`); }
+      let req = g?.request || {};
+      if (req.kind === 'start') {
+        while (req.kind === 'start' && !this.stopped) {
+          const sid = await this.start(call, req);
+          if (!sid) return;
+          await this.play(call, sid);
+          g = await call('GET', '/agent/v1/game');
+          req = g?.request || {};
+        }
+        return;
+      }
+      if (g?.live && g?.sid) {
+        const st = await this.store('get', `/api/games/sessions/${encodeURIComponent(g.sid)}`).catch(() => null);
+        if (st?.status === 'open') await this.play(call, g.sid, 0);
+        else if (req.kind === 'end') await this.end(call, req, g.sid);
+      } else if (req.kind === 'end' && g?.sid) {
+        await this.end(call, req, g.sid);
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Look every few seconds until stop(). AvatarX down or restarting is not an error: try again next time. */
+  begin() {
+    const loop = async () => {
+      if (this.stopped) return;
+      await this.round().catch(e => this.logger.debug?.(`Store game: round: ${short(e)}`));
+      if (!this.stopped) { this.timer = setTimeout(loop, GAME_EVERY_MS); this.timer.unref?.(); }
+    };
+    this.timer = setTimeout(loop, GAME_EVERY_MS);
+    this.timer.unref?.();
+  }
+
+  stop() { this.stopped = true; clearTimeout(this.timer); }
+}
