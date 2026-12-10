@@ -13,7 +13,9 @@
 
 export const GAME_EVERY_MS = 3000;
 export const EVENTS_EVERY_MS = 1000;
-const ACK_KEYS = ['last_accepted_seq', 'rejected', 'strikes', 'max_strikes', 'status', 'score', 'waves_cleared', 'game_over'];
+// `ammo` (store 0.106.0, 2119 #826): the store's own round count per gun { shooter, magazine, loaded, reserve,
+// reload_until_ms }; the page shows rounds left from it, never from its own tally.
+const ACK_KEYS = ['last_accepted_seq', 'rejected', 'strikes', 'max_strikes', 'status', 'score', 'waves_cleared', 'game_over', 'ammo'];
 const short = (e) => String(e?.message || e).slice(0, 400);
 
 export class StoreGames {

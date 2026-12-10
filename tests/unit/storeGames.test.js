@@ -36,7 +36,8 @@ test('a game from the page: session started, every event relayed in order, acks 
   const { call, posted } = page({ games: [{ request: start, live: false }, { request: null, live: true, sid: 'gs1' }, { request: { id: 'r2', kind: 'end', sid: 'gs1' }, live: true, sid: 'gs1' }, { request: null, live: false }], events });
   const { api, seen } = store({
     'post /api/games/scrapyard-holdout/sessions': { session: { id: 'gs1', shooter: 's1' }, waves: [] },
-    'post /api/games/sessions/gs1/events': (b) => ({ last_accepted_seq: b.events.at(-1).seq, rejected: [], strikes: 0, max_strikes: 5, status: 'open', score: 100, waves_cleared: 0, game_over: false }),
+    'post /api/games/sessions/gs1/events': (b) => ({ last_accepted_seq: b.events.at(-1).seq, rejected: [], strikes: 0, max_strikes: 5, status: 'open', score: 100, waves_cleared: 0, game_over: false,
+      ammo: { itm_P1: { shooter: 's1', magazine: 15, loaded: 14, reserve: 45, reload_until_ms: null } } }),
     'post /api/games/sessions/gs1/end': { status: 'ended', result: { score: 900, waves_cleared: 1, won: false } }
   });
   const g = new StoreGames({ caller: async () => call, api, key: async () => 'bnba_k', logger: quiet, sleep: async () => {} });
@@ -48,6 +49,8 @@ test('a game from the page: session started, every event relayed in order, acks 
   assert.deepEqual(seen.find(s => s.route.endsWith('/events')).body.events, events);
   const ack = posted.find(p => p.route === '/agent/v1/game/acks').body;
   assert.equal(ack.last_accepted_seq, 2); assert.equal(ack.score, 100); assert.equal(ack.game_over, false);
+  // The store's round count goes to the page as given (store 0.106.0): rounds left are never the page's own tally.
+  assert.deepEqual(ack.ammo, { itm_P1: { shooter: 's1', magazine: 15, loaded: 14, reserve: 45, reload_until_ms: null } });
   assert.deepEqual(posted.at(-1), { route: '/agent/v1/game', body: { request: 'r2', result: { score: 900, waves_cleared: 1, won: false } } });
 });
 
