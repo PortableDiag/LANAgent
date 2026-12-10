@@ -55,6 +55,11 @@ const DEFAULTS = {
   autoRenewLive: true
 };
 const LIVE_RENEW_AHEAD_MS = 3 * 24 * 3600 * 1000;
+// A clip that needs a pose or a thing (sitting on the floor, a chair, a stool, floating, a phone, a helm). Talking with
+// no move asked for is the standing talk loop: the first talk-tagged clip in the list was Floor Sit Talk Loop 2 once
+// Movement Pack 2 arrived, and a text reply to a contact showed ALICE sitting on the ground (2026-12-09).
+const POSED_TAGS = new Set(['sit', 'seated', 'floor', 'perch', 'chair', 'stool', 'lie', 'lying', 'float', 'helm', 'phone', 'prop', 'hold', 'carry']);
+const standsToTalk = (tags) => !(tags || []).some(t => POSED_TAGS.has(String(t).toLowerCase()));
 /** The outfits an avatar can wear from the owner's wardrobe (store 0.94 options), as { value, title }. */
 export function outfitChoices(a = {}) {
   const o = a.options || {};
@@ -4397,7 +4402,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!named.length && specific) named = pool.filter(p => flat(p.file.label).includes(flat(specific[0])));
     // Speaking with no move named: the clip made to play under speech (clips.json while_talking, calm), never a random dance.
 // It loops: a 1.6 s accent under a 9 s line stood still for 7 of them (the owner's video to a contact, 2026-11-23).
-    const calmTalk = speaking ? pool.filter(p => p.file.whileTalking && ((p.file.tags || []).includes('talk') || (p.file.energy || 'calm') === 'calm')) : [];
+    const calmAll = speaking ? pool.filter(p => p.file.whileTalking && ((p.file.tags || []).includes('talk') || (p.file.energy || 'calm') === 'calm')) : [];
+    const standing = calmAll.filter(p => standsToTalk(p.file.tags));
+    const calmTalk = standing.length ? standing : calmAll;
     const longTalk = calmTalk.filter(p => p.file.loop && (p.file.tags || []).includes('talk') && Number(p.file.seconds || 99) >= 4);
     const loopTalk = calmTalk.filter(p => p.file.loop);
     const talkTagged = calmTalk.filter(p => (p.file.tags || []).includes('talk'));
@@ -5152,8 +5159,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!model?.file) throw new Error("I'm not wearing a 3D model");
     const listed = await fs.readFile(path.join(this.vrmDir(), 'animations', 'store.json'), 'utf8').then(JSON.parse).catch(() => []);
     // clips.json marks the clips made to play under speech (while_talking, calm): the talk loop first (store 0.22).
-    const talking = listed.filter(c => c.whileTalking && (c.energy || 'calm') === 'calm');
-    const clip = talking.find(c => (c.tags || []).includes('talk')) || talking[0] || listed.find(c => /^talk/i.test(c.label || ''))
+    const calm = listed.filter(c => c.whileTalking && (c.energy || 'calm') === 'calm');
+    const talking = calm.some(c => standsToTalk(c.tags)) ? calm.filter(c => standsToTalk(c.tags)) : calm;
+    const talkLoops = talking.filter(c => (c.tags || []).includes('talk'));
+    // The plain talk loop first (not its In/Out/Once parts), then any whole talk loop, then any talk clip.
+    const clip = talkLoops.find(c => /^talk loop$/i.test(c.label || '')) || talkLoops.find(c => c.loop && !/ (in|out|once)$/i.test(c.label || ''))
+      || talkLoops[0] || talking[0] || listed.find(c => /^talk/i.test(c.label || ''))
       || listed.find(c => /^idle/i.test(c.label || '')) || listed.find(c => /^wave$/i.test(c.label || ''));
     if (!clip) throw new Error('no talking clip owned');
     const tts = await this.agent?.ttsService?.generateSpeech?.(spoken, { source: 'video' });

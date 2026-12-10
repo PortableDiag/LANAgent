@@ -384,3 +384,14 @@ test('a greeting asked for is always said; only the owner\'s name goes', async (
     assert.equal(await say('send Jo a video saying good morning', "Hi Jo, this is ALICE, Pat's AI assistant.", 'Jo'), "Hi Jo, this is ALICE, Pat's AI assistant. Good morning!");
   } finally { if (was === undefined) delete process.env.OWNER_NAME; else process.env.OWNER_NAME = was; }
 });
+
+test('talking with no move asked is the standing talk loop, never a sitting one listed first (2026-12-09)', async () => {
+  const { p, store } = plugin({ agentModel: {} });
+  store.library = { items: [{ variant: 'vrm-movement-pack-2', title: 'Movement Pack 2', kind: 'animation', files: [
+    { name: 'floor-sit-talk-loop-2.vrma', kind: 'animation', label: 'Floor Sit Talk Loop 2', whileTalking: true, energy: 'calm', loop: true, seconds: 6, tags: ['talk', 'floor', 'sit', 'conversation'] },
+    { name: 'seated-talk-loop.vrma', kind: 'animation', label: 'Seated Talk Loop', whileTalking: true, energy: 'calm', loop: true, seconds: 6, tags: ['talk', 'seated', 'sit', 'chair'] }] },
+  { variant: 'vrm-agent-animations-3', title: 'Agent Set Three', kind: 'animation', files: [
+    { name: 'talk-loop.vrma', kind: 'animation', label: 'Talk Loop', whileTalking: true, energy: 'calm', loop: true, seconds: 6, tags: ['talk'] }] }] };
+  p.pickByMeaning = async () => null;
+  for (let i = 0; i < 8; i++) assert.equal((await p.chooseClip({ asked: 'send me a video saying hi', speaking: true })).choice.file.label, 'Talk Loop');
+});
