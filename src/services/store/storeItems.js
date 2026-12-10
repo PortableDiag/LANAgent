@@ -22,6 +22,7 @@ import crypto from 'crypto';
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const safe = (s) => String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
+const DAY_MS = 24 * 3600 * 1000;
 const HEX = /^[a-f0-9]{64}$/;
 
 /** Every file a definition names besides its GLB: [{ file, sha256 }]. Sounds carry their sha; GLBs are named by it. */
@@ -712,21 +713,30 @@ export class StoreItems {
     if (!usable(h)) return { fits: null, sent: had };
     const sent = {};
     const key = await this.key();
+    // A refit keeps the same fitted_url, so "sent once" kept the old clip on the page for good (AvatarX found the same in
+    // its store plugin, 4784 #462: Nexus played the Dec 8 Glock). A clip is fetched again when the fit's handling or
+    // definition version moves, and once a day besides; the page is sent it only when its bytes changed.
+    const ver = `${h.handling_version ?? ''}/${h.definition_version ?? ''}`;
+    const now = Date.now();
     // Clips the fit could not solve 404 and keep the standard clip (AvatarX 2119 #810): not fetched.
     const unsolved = new Set((h.props || []).flatMap(r => (Array.isArray(r?.clips_unsupported) ? r.clips_unsupported : [])).map(String));
     for (const c of Object.values(h.clips || {})) {
       const s = c?.standard;
       const u = String(s?.fitted_url || '');
       if (!s?.clip || unsolved.has(s.clip) || !u.startsWith(`/api/account/items/${encodeURIComponent(v.serial)}/handling/`)) continue;
-      // Sent once per body: not fetched again every sync.
       const id = `${s.clip}@${body}`;
-      if (had[id]) { sent[id] = had[id]; continue; }
+      const prev = had[id];
+      // Before 2.25.1060 the record was the bare sha256: read as a fit of unknown version, so checked once more.
+      const was = typeof prev === 'string' ? { sha: prev, ver: null, at: 0 } : prev && typeof prev === 'object' ? prev : null;
+      if (was && was.ver === ver && now - (Number(was.at) || 0) < DAY_MS) { sent[id] = was; continue; }
       const r = await this.p.fetchLive(`${this.base}${u}`, { 'User-Agent': this.p.userAgent(), Authorization: `Bearer ${key}` });
-      if (r.status !== 200) continue;
+      if (r.status !== 200) { if (was) sent[id] = was; continue; }
       const b = Buffer.from(r.data);
-      if (had[id] === sha(b)) { sent[id] = had[id]; continue; }
+      const got = sha(b);
+      if (was?.sha === got) { sent[id] = { sha: got, ver, at: now }; continue; }
       await call('POST', `/agent/v1/animations?name=${encodeURIComponent(s.clip)}&for=${encodeURIComponent(body)}`, b, 'application/octet-stream');
-      sent[id] = sha(b);
+      if (was) this.p.logger.info(`botsandborgs: item ${v.serial}: ${s.clip} refitted by the store, sent again`);
+      sent[id] = { sha: got, ver, at: now };
     }
     // The fitted placements, as AvatarX's fit_entries reads them: { clip: placement } (the standard version), plus keep_on.
     // Since store 0.103 each clip also carries its mechanics (slide/carrier track, magazines, fire times) and the fit names
@@ -805,7 +815,7 @@ export class StoreItems {
     if (fit) pl = fit.placement;
     return { prop: want.prop, name: want.name || def.name, clip: c.clip, clipPath: fit?.clipPath || clipPath, loop: !!c.loop, fitted: !!fit,
       sounds: await weaponSounds(def, c, dir),
-      holding: { prop: want.prop, bone: pl.bone || 'rightHand', position: pl.position, rotation: pl.rotation, path: glb } };
+      holding: { prop: want.prop, bone: pl.bone || 'rightHand', position: pl.position, rotation: pl.rotation, path: fit?.model || glb } };
   }
 
   /** A weapon's fitted move and grip for one body file (by its sha256), or null when the store has no usable fit. */
@@ -825,13 +835,24 @@ export class StoreItems {
     const std = Object.values(h.clips || {}).map(x => x?.standard).find(x => x?.clip === clip);
     const u = String(std?.fitted_url || '');
     if (!placement || !u.startsWith(`/api/account/items/${encodeURIComponent(serial)}/handling/`)) return null;
-    const file = path.join(this.dir(serial), `fit-${body.slice(0, 16)}-${clip.replace(/[^A-Za-z0-9_-]/g, '_')}.vrma`);
+    // The fit's versions are in the name: a refit (same fitted_url) is a new file, never the old clip kept (4784 #462).
+    const ver = sha(Buffer.from(`${h.handling_version ?? ''}/${h.definition_version ?? ''}`)).slice(0, 8);
+    const file = path.join(this.dir(serial), `fit-${body.slice(0, 16)}-${ver}-${clip.replace(/[^A-Za-z0-9_-]/g, '_')}.vrma`);
     if (!(await fs.stat(file).catch(() => null))) {
       const r = await this.p.fetchLive(`${this.base}${u}`, { 'User-Agent': this.p.userAgent(), Authorization: `Bearer ${await this.key()}` });
       if (r.status !== 200) return null;
       await fs.writeFile(file, Buffer.from(r.data));
     }
-    return { clipPath: file, placement };
+    // The gun fitted to this body, when the placement names one (4784 #458: the fitted GLB, not the item's own, is what
+    // the approved grip was solved for). Fetched once, checked against its sha256 name; without it the item's own model.
+    let model = null;
+    const one = { placements: { [clip]: raw } };
+    const [name] = Object.keys(fitFileUrls(one));
+    if (name) {
+      await this.fitFiles(serial, one, {}).then(() => { model = path.join(this.dir(serial), name); })
+        .catch(e => this.p.logger.warn(`botsandborgs: fitted gun model for ${clip} not fetched: ${e.message}`));
+    }
+    return { clipPath: file, placement, model };
   }
 
   /** The owned items as AvatarX props with the words that name them: [{ prop, words, cls, name }]. */

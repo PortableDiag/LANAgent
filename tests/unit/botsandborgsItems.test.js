@@ -248,8 +248,10 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   assert.equal((await p.items().avatarProps())[0].fire, 'weapon-akm-rifle-standing-fire');
 
   ax.length = 0; status = 'available';
+  let hv = 1, fitBytes = FIT;
+  p.fetchLive = async (url) => ({ status: 200, data: /handling\//.test(url) ? fitBytes : /download$/.test(url) ? glb : files[decodeURIComponent(url.split('/').pop())] || ogg, headers: {} });
   p.api = async (m, route, o) => (/\/handling\?avatar=fit-BODY$/.test(route)
-    ? { status, props: [{ prop: 'akm-rifle', fitted: true, fit_current: true, clips_unsupported: ['weapon-akm-rifle-standing-reload'], keep_on: { hand: 'right', placements: { standard: { bone: 'rightHand' } } },
+    ? { status, handling_version: hv, props: [{ prop: 'akm-rifle', fitted: true, fit_current: true, clips_unsupported: ['weapon-akm-rifle-standing-reload'], keep_on: { hand: 'right', placements: { standard: { bone: 'rightHand' } } },
       placements: { 'weapon-akm-rifle-standing-fire': { standard: { bone: 'rightHand', position: [0, 0, 0.1] } } } }],
       clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-fire.vrma' } },
         'standing-reload': { standard: { clip: 'weapon-akm-rifle-standing-reload', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-reload.vrma' } } } }
@@ -266,6 +268,17 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   ax.length = 0; page.props = [{ name: 'akm-rifle', item: { fx_files: [`${sha(F)}.glb`] } }];
   await p.items().sync();
   assert.ok(!ax.some(c => /animations|file=/.test(c[1])), 'nothing sent twice');
+  // A refit keeps the same fitted_url (4784 #462): a new handling_version fetches it again and the page gets the new clip.
+  ax.length = 0; hv = 2; fitBytes = Buffer.from('refitted-fire');
+  await p.items().sync();
+  assert.ok(ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire&for=BODY' && Buffer.compare(c[2], fitBytes) === 0), 'refitted clip sent again');
+  // The same version again: not fetched, not sent. A new version with the same bytes: fetched, not sent.
+  ax.length = 0;
+  await p.items().sync();
+  assert.ok(!ax.some(c => /animations/.test(c[1])), 'unchanged fit not sent');
+  hv = 3;
+  await p.items().sync();
+  assert.ok(!ax.some(c => /animations/.test(c[1])), 'same bytes under a new version not sent');
   void state;
 });
 
@@ -425,18 +438,28 @@ test('a weapon video on a fitted body uses its fitted move and grip', async () =
   for (const f of ['pistol.glb', 'idle.vrma']) fs.writeFileSync(path.join(dir, f), 'x');
   const body = path.join(p.libraryRoot, 'body.vrm');
   fs.writeFileSync(body, 'BODY');
+  const GUN = Buffer.from('FITTED-GUN');
   const it = p.items();
   await it.settings.set('items', { props: [{ prop: 'compact-9mm-pistol', words: ['pistol', 'glock'], cls: 'ranged', name: 'Compact 9mm Pistol' }] });
   const base = p.api;
   p.api = async (m, route, o) => (route === `/api/account/items/itm_P1/handling?avatar=fit-${sha(Buffer.from('BODY'))}`
-    ? { status: 'available', props: [{ fitted: true, placements: { 'weapon-compact-9mm-pistol-standing-idle': { standard: { bone: 'rightHand', position: [7, 7, 7], rotation: [1, 1, 1] } } } }],
+    ? { status: 'available', props: [{ fitted: true, placements: { 'weapon-compact-9mm-pistol-standing-idle': { standard: { bone: 'rightHand', position: [7, 7, 7], rotation: [1, 1, 1],
+        file: `${sha(GUN)}.glb`, asset_url: `/api/account/items/itm_P1/handling/fit-x/${sha(GUN)}.glb` } } } }],
       clips: { 'standing-idle': { standard: { clip: 'weapon-compact-9mm-pistol-standing-idle', fitted_url: '/api/account/items/itm_P1/handling/fit-x/weapon-compact-9mm-pistol-standing-idle.vrma' } } } }
     : route === '/api/props' ? { props: [] } : base(m, route, o));
-  p.fetchLive = async () => ({ status: 200, data: Buffer.from('FITTED'), headers: {} });
+  let gun = GUN;
+  p.fetchLive = async (url) => ({ status: 200, data: /\.glb$/.test(url) ? gun : Buffer.from('FITTED'), headers: {} });
   const w = await it.weaponForVideo('a video with your glock', { modelPath: body });
   assert.equal(w.fitted, true);
   assert.deepEqual(w.holding.position, [7, 7, 7]);
   assert.equal(fs.readFileSync(w.clipPath, 'utf8'), 'FITTED');
+  // The gun fitted to this body is the one held (4784 #458), fetched by its sha256 name; not the item's own model.
+  assert.equal(path.basename(w.holding.path), `${sha(GUN)}.glb`);
+  assert.equal(fs.readFileSync(w.holding.path, 'utf8'), 'FITTED-GUN');
+  // A download that is not what its name says is refused: the item's own model is held instead.
+  fs.rmSync(w.holding.path);
+  gun = Buffer.from('tampered');
+  assert.equal(path.basename((await it.weaponForVideo('a video with your glock', { modelPath: body })).holding.path), 'pistol.glb');
 });
 
 test('weapon actions (store 0.103): a fit carries each clip\'s mechanics, fire times and the body\'s fitted models', async () => {
