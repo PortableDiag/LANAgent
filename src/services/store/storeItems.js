@@ -195,6 +195,130 @@ export function itemPropName(it, owned = []) {
 }
 
 /** An owned item as AvatarX's attach.json: kept in the right hand (keep_on), a gun also in the blaster clips, its item part. */
+// Weapon actions (store 0.103), as AvatarX's store plugin 0.31.0 sends them and AvatarX 0.4.132 plays them (4784 #439).
+const SHA_GLB = /^[0-9a-f]{64}\.glb$/;
+const NODE_NAME = /^[A-Za-z0-9_.-]{1,60}$/;
+const PART_NAME = /^[a-z0-9_-]{1,40}$/;
+const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+const round = (x, n) => Math.round(x * 10 ** n) / 10 ** n;
+const nums = (v, n) => (Array.isArray(v) && v.length === n && v.every(isNum) ? v.map(x => round(x, 5)) : null);
+const windows = (v) => { const w = (Array.isArray(v) ? v : []).map(x => nums(x, 2)).filter(Boolean).map(([a, b]) => [round(a, 4), round(b, 4)]); return w.length ? w.slice(0, 16) : null; };
+
+/**
+ * One fitted clip's mechanics from its clip_metadata, small enough for the page's attach: moving weapon nodes
+ * ({node: {axis, keys: [[t, metres]]}}), weapon parts shown only in windows (the loaded magazine), the clip's other props
+ * (the spare and dropped magazines: fitted model, bone, track [t, x, y, z, rx, ry, rz], at most 48 keys), and fire times.
+ * → { mech, fire }
+ */
+export function itemMech(meta = {}, clip, extras = {}) {
+  const mech = {};
+  const nodes = {};
+  for (const [n, tr] of Object.entries(meta.weapon_node_tracks || {})) {
+    if (!tr || typeof tr !== 'object' || (tr.type || 'translation') !== 'translation' || !NODE_NAME.test(n)) continue;
+    const axis = nums(tr.axis, 3);
+    const keys = (tr.keys || []).filter(k => isNum(k?.t) && isNum(k?.distance_m)).map(k => [round(k.t, 4), round(k.distance_m, 6)]);
+    if (axis && keys.length) nodes[n] = { axis, keys: keys.slice(0, 64) };
+  }
+  if (Object.keys(nodes).length) mech.nodes = nodes;
+  const vis = {};
+  for (const [n, v] of Object.entries(meta.weapon_node_visibility || {})) { const w = PART_NAME.test(n) && windows(v); if (w) vis[n] = w; }
+  if (Object.keys(vis).length) mech.vis = vis;
+  const props = {};
+  for (const [name, r] of Object.entries(extras)) {
+    const pl = r?.placements?.[clip]?.standard;
+    if (!pl || typeof pl !== 'object' || !SHA_GLB.test(String(pl.file || ''))) continue;
+    const raw = pl.track || meta.prop_tracks?.[name] || [];
+    const shown = windows(pl.visible) || windows(meta.prop_visibility?.[name]);
+    let keys = (Array.isArray(raw) ? raw : []).filter(k => isNum(k?.t) && nums(k?.position, 3) && nums(k?.rotation, 3));
+    // Only the keys while it shows (and one each side): a dropped magazine's long fall keeps its detail.
+    if (shown && keys.length > 48) {
+      const lo = Math.min(...shown.map(w => w[0])), hi = Math.max(...shown.map(w => w[1]));
+      let i0 = 0; keys.forEach((k, i) => { if (k.t <= lo) i0 = i; });
+      let i1 = keys.findIndex(k => k.t >= hi); if (i1 < 0) i1 = keys.length - 1;
+      keys = keys.slice(i0, i1 + 1);
+    }
+    if (keys.length > 48) { const step = (keys.length - 1) / 47; keys = Array.from({ length: 48 }, (_, i) => keys[Math.round(i * step)]); }
+    const bone = String((keys[0]?.bone) || pl.bone || '');
+    if (!/^[A-Za-z]{2,30}$/.test(bone)) continue;
+    let track = keys.filter(k => String(k.bone || bone) === bone).map(k => [round(k.t, 4), ...nums(k.position, 3), ...nums(k.rotation, 3).map(x => round(x, 3))]);
+    if (!track.length && nums(pl.position, 3) && nums(pl.rotation, 3)) track = [[0, ...nums(pl.position, 3), ...nums(pl.rotation, 3)]];
+    if (track.length && shown) props[name] = { model: pl.file, bone, track, visible: shown };
+  }
+  if (Object.keys(props).length) mech.props = props;
+  const fire = [...new Set((meta.events || []).filter(e => e?.event === 'fire' && isNum(e?.t)).map(e => round(e.t, 4)))].sort((a, b) => a - b).slice(0, 64);
+  return { mech, fire };
+}
+
+/** What a body's fitted weapon has in every clip: its model, the mesh regions a clip hides, its mechanisms. */
+export function itemBody(st = {}, meta = {}) {
+  const out = {};
+  if (SHA_GLB.test(String(st.file || ''))) out.model = st.file;
+  const regions = {};
+  for (const [n, r] of Object.entries(meta.mesh_regions || {})) {
+    const v = r?.vertex_indices;
+    if (PART_NAME.test(n) && Number.isInteger(r?.mesh) && Number.isInteger(r?.primitive) && Array.isArray(v) && v.length > 0 && v.length <= 20000 && v.every(i => Number.isInteger(i) && i >= 0)) {
+      regions[n] = { mesh: r.mesh, primitive: r.primitive, vertices: v };
+    }
+  }
+  if (Object.keys(regions).length) out.regions = regions;
+  const mechanisms = {};
+  for (const [n, m] of Object.entries(meta.mechanisms || {})) {
+    if (m && NODE_NAME.test(String(m.node || '')) && nums(m.axis, 3) && isNum(m.travel_m)) {
+      mechanisms[String(n).slice(0, 40)] = { node: m.node, axis: nums(m.axis, 3), travel_m: m.travel_m, lock_on_empty: !!m.lock_on_empty };
+    }
+  }
+  if (Object.keys(mechanisms).length) out.mechanisms = mechanisms;
+  return out;
+}
+
+/**
+ * A handling answer's fit of the weapon for one body: { entry: {clips: {clip: placement + mech + fire_at}, weapon?},
+ * row, extras } (the weapon's fitted props row and the clip's other rows, its magazines), or entry null.
+ */
+export function itemFit(h, defId) {
+  const rows = (h?.props || []).filter(r => r && typeof r === 'object' && r.fitted);
+  const row = rows.find(r => r.prop === defId) || rows[0] || null;
+  if (!row) return { entry: null, row: null, extras: {} };
+  const extras = Object.fromEntries(rows.filter(r => r !== row && PART_NAME.test(String(r.prop))).map(r => [String(r.prop), r]));
+  const clips = {}, weapon = {};
+  for (const [cn, pl] of Object.entries(row.placements || {})) {
+    const st = pl && typeof pl === 'object' ? pl.standard : null;
+    if (!st || typeof st !== 'object' || typeof st.bone !== 'string' || !/^[a-z0-9_-]{1,80}$/.test(cn)) continue;
+    const one = Object.fromEntries(['bone', 'position', 'rotation', 'scale'].filter(k => k in st).map(k => [k, st[k]]));
+    const meta = st.clip_metadata && typeof st.clip_metadata === 'object' ? st.clip_metadata : {};
+    const { mech, fire } = itemMech(meta, cn, extras);
+    if (Object.keys(mech).length) one.mech = mech;
+    if (fire.length) one.fire_at = fire;
+    clips[cn] = one;
+    for (const [k, v] of Object.entries(itemBody(st, meta))) if (!(k in weapon)) weapon[k] = v;
+  }
+  const entry = Object.keys(clips).length ? { clips, ...(Object.keys(weapon).length ? { weapon } : {}) } : null;
+  return { entry, row, extras };
+}
+
+/** Every fitted model a fits map names (the weapon's per body, its magazines per clip). */
+export function fitModels(fits) {
+  const out = new Set();
+  for (const v of Object.values(fits || {})) {
+    if (v?.weapon?.model) out.add(v.weapon.model);
+    for (const c of Object.values(v?.clips || {})) for (const pr of Object.values(c?.mech?.props || {})) if (pr?.model) out.add(pr.model);
+  }
+  return out;
+}
+
+/** The fitted model files a fit's rows name, by their handling route: { 'sha.glb': url }. */
+export function fitFileUrls(row, extras = {}) {
+  const want = {};
+  for (const r of [row, ...Object.values(extras)]) {
+    for (const pl of Object.values(r?.placements || {})) {
+      const st = pl?.standard;
+      const f = String(st?.file || ''), u = String(st?.asset_url || '');
+      if (SHA_GLB.test(f) && /^\/api\/account\/items\/[^/]+\/handling\/[A-Za-z0-9-]+\/[0-9a-f]{64}\.glb$/.test(u) && u.endsWith(`/${f}`) && !want[f]) want[f] = u;
+    }
+  }
+  return want;
+}
+
 export function itemAttach(it, hold = BLASTER_HOLD, fits = null) {
   const d = it?.def || {};
   const w = d.components?.weapon || {};
@@ -443,6 +567,11 @@ export class StoreItems {
           const b = await fs.readFile(path.join(dir, o)).catch(() => null);
           if (b) await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(o)}`, b, 'application/octet-stream');
         }
+        // Its fitted models first, so the attach that names them finds them on the page.
+        for (const f of fitModels(attach.fits)) {
+          const b = await fs.readFile(path.join(dir, f)).catch(() => null);
+          if (b) await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(f)}`, b, 'application/octet-stream');
+        }
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}`, JSON.stringify(attach));
         // AvatarX cleans a name to 60 characters, so an old longer name may BE this prop: never delete that one.
         const clean = (x) => String(x).split('').map(c => (/[A-Za-z0-9_-]/.test(c) ? c.toLowerCase() : '_')).join('').slice(0, 60);
@@ -524,6 +653,22 @@ export class StoreItems {
    * When current: each fitted clip goes to AvatarX for that body (&for=<sha>), and the fit's placements come back as
    * attach fits. → { fits, sent } | null
    */
+  /** A body's fitted weapon and magazine models (store 0.103 handling/{avatar}/<sha256>.glb), once each, sha-checked. */
+  async fitFiles(serial, row, extras) {
+    const dir = this.dir(serial);
+    const key = await this.key();
+    for (const [f, url] of Object.entries(fitFileUrls(row, extras))) {
+      const file = path.join(dir, f);
+      if (await fs.stat(file).catch(() => null)) continue;
+      const r = await this.p.fetchLive(`${this.base}${url}`, { 'User-Agent': this.p.userAgent(), Authorization: `Bearer ${key}` });
+      if (r.status !== 200) throw new Error(`${f.slice(0, 12)}: HTTP ${r.status}`);
+      const b = Buffer.from(r.data);
+      if (`${sha(b)}.glb` !== f) throw new Error(`fitted model ${f.slice(0, 12)}: its sha256 is not its name`);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(file, b);
+    }
+  }
+
   async fitted(v, body, call, had = {}, store = '') {
     if (!body || !Object.keys(v.def?.clips || {}).length) return null;
     // The body's own fit first; a wardrobe build (a page avatar with a store name) inherits its base product's fits
@@ -555,16 +700,19 @@ export class StoreItems {
       sent[id] = sha(b);
     }
     // The fitted placements, as AvatarX's fit_entries reads them: { clip: placement } (the standard version), plus keep_on.
-    const p = (h.props || []).find(x => x?.fitted && (x.placements || x.keep_on)) || null;
-    if (!p && (h.props || []).length) this.p.logger.info(`botsandborgs: item ${v.serial}: fit usable, props shape not read: ${JSON.stringify(h.props).slice(0, 300)}`);
-    const clips = {};
-    for (const [clip, pl] of Object.entries(p?.placements && typeof p.placements === 'object' ? p.placements : {})) {
-      if (!pl || typeof pl !== 'object') continue;
-      if (['bone', 'position', 'rotation', 'quaternion', 'file'].some(k => k in pl)) clips[clip] = pl;
-      else if (pl.standard && typeof pl.standard === 'object') clips[clip] = pl.standard;
-      else { const one = Object.values(pl).find(x => x && typeof x === 'object'); if (one) clips[clip] = one; }
+    // Since store 0.103 each clip also carries its mechanics (slide/carrier track, magazines, fire times) and the fit names
+    // the body's fitted weapon model; AvatarX 0.4.132 plays them (port of its store plugin 0.31.0, 4784 #439).
+    const { entry, row, extras } = itemFit(h, v.def?.id);
+    if (!row && (h.props || []).length) this.p.logger.info(`botsandborgs: item ${v.serial}: fit usable, props shape not read: ${JSON.stringify(h.props).slice(0, 300)}`);
+    let fits = null;
+    if (entry) {
+      await this.fitFiles(v.serial, row, extras).catch(e => this.p.logger.info(`botsandborgs: item ${v.serial}: fitted models not fetched: ${e.message}`));
+      const have = async (f) => !!(await fs.stat(path.join(this.dir(v.serial), f)).catch(() => null));
+      // A model that is not here is left out, so the page never names a file it was not given.
+      if (entry.weapon?.model && !(await have(entry.weapon.model))) delete entry.weapon.model;
+      for (const c of Object.values(entry.clips)) for (const [n, pr] of Object.entries(c.mech?.props || {})) if (!(await have(pr.model))) delete c.mech.props[n];
+      fits = { [body]: { ...entry, ...(row.keep_on && typeof row.keep_on === 'object' ? { keep_on: row.keep_on } : {}) } };
     }
-    const fits = p ? { [body]: { clips, ...(p.keep_on && typeof p.keep_on === 'object' ? { keep_on: p.keep_on } : {}) } } : null;
     this.p.logger.info(`botsandborgs: item ${v.serial}: fitted to the page's body (${Object.keys(sent).length} fitted clips)`);
     return { fits, sent };
   }

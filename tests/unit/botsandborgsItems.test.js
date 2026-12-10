@@ -438,3 +438,33 @@ test('a weapon video on a fitted body uses its fitted move and grip', async () =
   assert.deepEqual(w.holding.position, [7, 7, 7]);
   assert.equal(fs.readFileSync(w.clipPath, 'utf8'), 'FITTED');
 });
+
+test('weapon actions (store 0.103): a fit carries each clip\'s mechanics, fire times and the body\'s fitted models', async () => {
+  const { itemFit, fitModels, fitFileUrls } = await import('../../src/services/store/storeItems.js');
+  const W = 'a'.repeat(64) + '.glb', M = 'b'.repeat(64) + '.glb', base = '/api/account/items/itm_P1/handling/fit-x/';
+  const meta = {
+    weapon_node_tracks: { Slide: { type: 'translation', axis: [0, 0, -1], keys: [{ t: 0, distance_m: 0 }, { t: 0.05, distance_m: 0.021 }] }, 'bad name!': { axis: [1, 0, 0], keys: [{ t: 0, distance_m: 0 }] } },
+    weapon_node_visibility: { magazine: [[0, 0.4], [1.2, 2.0]] },
+    mesh_regions: { magazine: { mesh: 0, primitive: 2, vertex_indices: [1, 2, 3] } },
+    mechanisms: { slide: { node: 'Slide', axis: [0, 0, -1], travel_m: 0.021, lock_on_empty: true } },
+    events: [{ event: 'fire', t: 0.1 }, { event: 'fire', t: 0.1 }, { event: 'reload', t: 1 }]
+  };
+  const h = { props: [
+    { prop: 'compact-9mm-pistol', fitted: true, placements: { 'weapon-compact-9mm-pistol-standing-reload': { standard: { bone: 'rightHand', position: [1, 2, 3], rotation: [0, 0, 0], file: W, asset_url: base + W, clip_metadata: meta } } } },
+    { prop: 'pistol-mag-spare', fitted: true, placements: { 'weapon-compact-9mm-pistol-standing-reload': { standard: { bone: 'leftHand', file: M, asset_url: base + M, visible: [[0.4, 1.2]],
+      track: [{ t: 0.4, position: [0, 0, 0], rotation: [0, 0, 0] }, { t: 1.2, position: [0.1, 0, 0], rotation: [0, 1.23456, 0] }] } } } }] };
+  const { entry, row, extras } = itemFit(h, 'compact-9mm-pistol');
+  assert.equal(row.prop, 'compact-9mm-pistol');
+  const c = entry.clips['weapon-compact-9mm-pistol-standing-reload'];
+  assert.deepEqual(Object.keys(c).sort(), ['bone', 'fire_at', 'mech', 'position', 'rotation']);
+  assert.deepEqual(c.mech.nodes, { Slide: { axis: [0, 0, -1], keys: [[0, 0], [0.05, 0.021]] } });
+  assert.deepEqual(c.mech.vis, { magazine: [[0, 0.4], [1.2, 2]] });
+  assert.deepEqual(c.mech.props['pistol-mag-spare'], { model: M, bone: 'leftHand', track: [[0.4, 0, 0, 0, 0, 0, 0], [1.2, 0.1, 0, 0, 0, 1.235, 0]], visible: [[0.4, 1.2]] });
+  assert.deepEqual(c.fire_at, [0.1]);
+  assert.deepEqual(entry.weapon, { model: W, regions: { magazine: { mesh: 0, primitive: 2, vertices: [1, 2, 3] } },
+    mechanisms: { slide: { node: 'Slide', axis: [0, 0, -1], travel_m: 0.021, lock_on_empty: true } } });
+  assert.deepEqual([...fitModels({ body: entry })].sort(), [W, M]);
+  assert.deepEqual(fitFileUrls(row, extras), { [W]: base + W, [M]: base + M });
+  assert.deepEqual(fitFileUrls({ placements: { x: { standard: { file: W, asset_url: `/elsewhere/${W}` } } } }), {}, 'only the handling route');
+  assert.equal(itemFit({ props: [{ prop: 'p', fitted: false }] }, 'p').entry, null);
+});
