@@ -728,15 +728,18 @@ export class StoreItems {
       const prev = had[id];
       // Before 2.25.1060 the record was the bare sha256: read as a fit of unknown version, so checked once more.
       const was = typeof prev === 'string' ? { sha: prev, ver: null, at: 0 } : prev && typeof prev === 'object' ? prev : null;
-      if (was && was.ver === ver && now - (Number(was.at) || 0) < DAY_MS) { sent[id] = was; continue; }
+      // A refit may keep the handling version (Tsukushi's approved grips, 2119 #832, stayed at 8): the clip's own content
+      // name (`vrma`, its sha256) moves with every refit, so it is part of the version the record is checked against.
+      const cver = `${ver}/${s.vrma || ''}`;
+      if (was && was.ver === cver && now - (Number(was.at) || 0) < DAY_MS) { sent[id] = was; continue; }
       const r = await this.p.fetchLive(`${this.base}${u}`, { 'User-Agent': this.p.userAgent(), Authorization: `Bearer ${key}` });
       if (r.status !== 200) { if (was) sent[id] = was; continue; }
       const b = Buffer.from(r.data);
       const got = sha(b);
-      if (was?.sha === got) { sent[id] = { sha: got, ver, at: now }; continue; }
+      if (was?.sha === got) { sent[id] = { sha: got, ver: cver, at: now }; continue; }
       await call('POST', `/agent/v1/animations?name=${encodeURIComponent(s.clip)}&for=${encodeURIComponent(body)}`, b, 'application/octet-stream');
       if (was) this.p.logger.info(`botsandborgs: item ${v.serial}: ${s.clip} refitted by the store, sent again`);
-      sent[id] = { sha: got, ver, at: now };
+      sent[id] = { sha: got, ver: cver, at: now };
     }
     // The fitted placements, as AvatarX's fit_entries reads them: { clip: placement } (the standard version), plus keep_on.
     // Since store 0.103 each clip also carries its mechanics (slide/carrier track, magazines, fire times) and the fit names

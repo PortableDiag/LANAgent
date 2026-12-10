@@ -248,12 +248,12 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   assert.equal((await p.items().avatarProps())[0].fire, 'weapon-akm-rifle-standing-fire');
 
   ax.length = 0; status = 'available';
-  let hv = 1, fitBytes = FIT;
+  let hv = 1, fitBytes = FIT, vrma = 'aaa.vrma';
   p.fetchLive = async (url) => ({ status: 200, data: /handling\//.test(url) ? fitBytes : /download$/.test(url) ? glb : files[decodeURIComponent(url.split('/').pop())] || ogg, headers: {} });
   p.api = async (m, route, o) => (/\/handling\?avatar=fit-BODY$/.test(route)
     ? { status, handling_version: hv, props: [{ prop: 'akm-rifle', fitted: true, fit_current: true, clips_unsupported: ['weapon-akm-rifle-standing-reload'], keep_on: { hand: 'right', placements: { standard: { bone: 'rightHand' } } },
       placements: { 'weapon-akm-rifle-standing-fire': { standard: { bone: 'rightHand', position: [0, 0, 0.1] } } } }],
-      clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-fire.vrma' } },
+      clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', vrma, fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-fire.vrma' } },
         'standing-reload': { standard: { clip: 'weapon-akm-rifle-standing-reload', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-reload.vrma' } } } }
     : base(m, route, o));
   page.props = [{ name: 'akm-rifle', item: { fx_files: [] } }];
@@ -279,6 +279,10 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   hv = 3;
   await p.items().sync();
   assert.ok(!ax.some(c => /animations/.test(c[1])), 'same bytes under a new version not sent');
+  // A refit that keeps the handling version (2119 #832): the clip's content name moves, so it is fetched and sent today.
+  ax.length = 0; vrma = 'bbb.vrma'; fitBytes = Buffer.from('approved-grip-fire');
+  await p.items().sync();
+  assert.ok(ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire&for=BODY' && Buffer.compare(c[2], fitBytes) === 0), 'refit under the same version sent');
   void state;
 });
 
