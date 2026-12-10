@@ -391,6 +391,12 @@ test('a video naming an owned weapon films its own move with the gun in hand at 
   assert.equal(f.clip, 'weapon-compact-9mm-pistol-standing-fire');
   assert.deepEqual(f.holding.position, [9, 9, 9], 'no per-clip placement: its keep_on');
   assert.equal(await it.weaponForVideo('send me a video of you dancing'), null);
+  // With an aim clip, showing the gun off aims it (AvatarX 2119 #813: idle is low ready, muzzle down); "lowered" keeps idle.
+  pistol.clips['standing-aim'] = { standard: { clip: 'weapon-compact-9mm-pistol-standing-aim', vrma: 'aim.vrma', loop: true } };
+  fs.writeFileSync(path.join(dir, 'def.json'), JSON.stringify(pistol));
+  fs.writeFileSync(path.join(dir, 'aim.vrma'), 'x');
+  assert.equal((await it.weaponForVideo('send me a video of you with your new glock')).clip, 'weapon-compact-9mm-pistol-standing-aim');
+  assert.equal((await it.weaponForVideo('a video of you with the pistol lowered')).clip, 'weapon-compact-9mm-pistol-standing-idle');
 });
 
 test('compatible parts and skins (store 0.100): named in show, installed and painted by name', async () => {

@@ -216,7 +216,7 @@ export default class SpoonacularPlugin extends BasePlugin {
     const config = {
       params: {
         apiKey: this.config.apiKey,
-        query: params.query,
+        ...recipeFilters(params.query),
         number: params.number
       }
     };
@@ -508,7 +508,12 @@ export default class SpoonacularPlugin extends BasePlugin {
       let data;
       const n = Math.max(1, Math.min(Number(args.number || args.limit) || 5, 25));
       if (kind === 'search') {
-        const meals = await get('search.php', { s: args.query });
+        // A name search: "quick dinner" names no meal (2026-12-09). Search the words that are left once filter words
+        // are dropped; nothing left, or nothing found, means the meal-aware random draw below.
+        const words = recipeFilters(args.query).query;
+        let meals = await get('search.php', { s: args.query });
+        if (!meals.length && words && words !== args.query) meals = await get('search.php', { s: words });
+        if (!meals.length) return await this.viaMealDB('random', { ...args, originalInput: args.originalInput || args._context?.originalInput || args.query, number: args.number });
         data = { results: meals.slice(0, n).map(brief), offset: 0, number: n, totalResults: meals.length };
       } else if (kind === 'autocomplete') {
         data = (await get('search.php', { s: args.query })).slice(0, n).map(m => ({ id: Number(m.idMeal), title: m.strMeal, imageType: 'jpg' }));
@@ -565,4 +570,24 @@ export default class SpoonacularPlugin extends BasePlugin {
       return acc;
     }, {});
   }
+}
+
+/**
+ * complexSearch matches `query` against recipe titles, so "quick dinner" found nothing (2026-12-09). Words that are
+ * really filters become filters: quick/easy/fast -> maxReadyTime 30, a meal word -> type; the rest stays the query.
+ */
+export function recipeFilters(query) {
+  const out = {};
+  const MEAL = { dinner: 'main course', lunch: 'main course', supper: 'main course', breakfast: 'breakfast',
+    dessert: 'dessert', snack: 'snack', appetizer: 'appetizer', soup: 'soup', salad: 'salad' };
+  const STOP = new Set(['ideas', 'idea', 'recipes', 'recipe', 'meal', 'meals', 'some', 'a', 'an', 'the', 'for', 'me', 'give', 'numbered']);
+  const words = [];
+  for (const w of String(query || '').toLowerCase().replace(/[^a-z0-9' -]+/g, ' ').split(/\s+/).filter(Boolean)) {
+    if (/^(quick|easy|fast|simple)$/.test(w)) out.maxReadyTime = 30;
+    else if (MEAL[w]) { if (!['soup', 'salad'].includes(w)) out.type = MEAL[w]; else words.push(w); }
+    else if (!STOP.has(w) && !/^\d+$/.test(w) && !/^(one|two|three|four|five|six|seven|eight|nine|ten)$/.test(w)) words.push(w);
+  }
+  if (words.length) out.query = words.join(' ');
+  if (!out.query && !out.type && !out.maxReadyTime) out.query = String(query || '');
+  return out;
 }

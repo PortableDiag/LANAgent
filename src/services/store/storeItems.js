@@ -585,7 +585,7 @@ export class StoreItems {
   /**
    * An owned weapon a video request names ("a video of you with your new glock"), filmed in its own move with its model
    * in the right hand: { prop, name, clip, clipPath, loop, holding: { prop, bone, position, rotation, path } } or null.
-   * The move follows the words (fire, aim, reload, draw; else the idle hold), stance standing. The hand placement is
+   * The move follows the words (fire, aim, reload, draw, idle; else aim, the show-off hold), stance standing. The hand placement is
    * the store's for that clip (GET /api/props, the weapons' rows since 3910 #8670), else its keep_on, else the
    * blaster-derived hold. Before this, "new glock" picked the bought Blaster Hold Loop and the video had nothing in hand.
    */
@@ -606,9 +606,12 @@ export class StoreItems {
     }
     if (!def) return null;
     const action = / (?:shoot|shooting|fire|firing) /.test(said) ? 'fire' : / (?:aim|aiming|point|pointing) /.test(said) ? 'aim'
-      : / (?:reload|reloading) /.test(said) ? 'reload' : / (?:draw|drawing|unsheathe) /.test(said) ? 'draw' : 'idle';
+      : / (?:reload|reloading) /.test(said) ? 'reload' : / (?:draw|drawing|unsheathe) /.test(said) ? 'draw'
+      : / (?:idle|lowered|low ready|relaxed|at ease) /.test(said) ? 'idle' : 'aim';
     const std = (k) => def.clips?.[k]?.standard;
-    const c = std(`standing-${action}`) || std('standing-idle') || Object.values(def.clips || {}).map(x => x?.standard).find(x => x?.vrma);
+    // Showing a weapon off = aim (AvatarX 2119 #813: standing-idle is low ready, muzzle at the ground; ALICE's videos
+    // pointed the gun down). A weapon without an aim clip (the sword) falls back to its idle hold.
+    const c = std(`standing-${action}`) || std('standing-aim') || std('standing-idle') || Object.values(def.clips || {}).map(x => x?.standard).find(x => x?.vrma);
     if (!c?.vrma) return null;
     const clipPath = path.join(dir, c.vrma), glb = path.join(dir, def.glb_file || `${safe(def.id)}.glb`);
     if (!(await fs.stat(clipPath).catch(() => null)) || !(await fs.stat(glb).catch(() => null))) return null;

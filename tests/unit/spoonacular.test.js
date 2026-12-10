@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import axios from 'axios';
-import SpoonacularPlugin from '../../src/api/plugins/spoonacular.js';
+import SpoonacularPlugin, { recipeFilters } from '../../src/api/plugins/spoonacular.js';
 
 const makePlugin = () => {
   const plugin = new SpoonacularPlugin({ providerManager: null });
@@ -246,4 +246,30 @@ test('getIngredientInformation validates ingredient lookup parameters', async ()
   });
   assert.equal(invalidUnit.success, false);
   assert.match(invalidUnit.error, /unit must not be empty/);
+});
+
+test('recipe search turns filter words into filters (title search found nothing for "quick dinner", 2026-12-09)', () => {
+  assert.deepEqual(recipeFilters('Give me three quick dinner ideas, numbered.'), { maxReadyTime: 30, type: 'main course' });
+  assert.deepEqual(recipeFilters('easy chicken soup'), { maxReadyTime: 30, query: 'chicken soup' });
+  assert.deepEqual(recipeFilters('pasta'), { query: 'pasta' });
+});
+
+test('without a key, a name search that finds nothing draws fitting meals instead (2026-12-09)', async (t) => {
+  const plugin = makePlugin();
+  plugin.config.apiKey = null;
+  const asked = [];
+  const origGet = axios.get;
+  let n = 0;
+  axios.get = async (url, config) => {
+    asked.push(url.split('/').pop() + (config?.params?.s ? `:${config.params.s}` : ''));
+    if (url.endsWith('search.php')) return { data: { meals: null } };
+    n++;
+    return { data: { meals: [{ idMeal: String(n), strMeal: `Meal ${n}`, strCategory: 'Beef' }] } };
+  };
+  t.after(() => { axios.get = origGet; });
+  const r = await plugin.execute({ action: 'searchRecipes', query: 'quick dinner', number: 3 });
+  assert.equal(r.success, true);
+  assert.equal(r.data.recipes.length, 3);
+  assert.deepEqual(asked.slice(0, 1), ['search.php:quick dinner']);
+  assert.ok(asked.slice(1).every(a => a === 'random.php'));
 });

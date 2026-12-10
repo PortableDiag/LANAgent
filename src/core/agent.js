@@ -3982,7 +3982,9 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
               
               // A raw object went out as the reply (the 49-task JSON for "is a reminder set?", 2026-10-26):
               // answer the question from it instead, and keep the JSON only if that fails.
-              if (/^\s*[\[{]/.test(content) && content.length > 200) {
+              // Any length: an empty search ('{ "results": [], … "totalResults": 0 }', 70 chars) went out raw for
+              // "three quick dinner ideas" (2026-12-09).
+              if (/^\s*[\[{]/.test(content)) {
                 content = await this._answerFromResult(input, content).catch(() => null) || content;
               }
               response = { 
@@ -4250,8 +4252,10 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
     const res = await this.providerManager.generateResponse(
       `The owner asked: "${String(question).slice(0, 500)}"\nA tool returned this raw result:\n${String(raw).slice(0, 6000)}\n\n` +
       'Answer the question from it in a few short plain sentences, with the specific items, times or numbers that answer it. ' +
-      'No JSON. If the result does not answer the question, say what it does show. Never claim more than it shows.',
-      { maxTokens: 400, temperature: 0.2 });
+      'No JSON. If the result does not answer the question, say what it does show. Never claim more than it shows. ' +
+      'If it is empty or does not answer it and the question is general (recipes, ideas, facts; not the owner\'s own data, ' +
+      'accounts, devices, files or schedule), say the lookup found nothing in a few words, then answer from general knowledge.',
+      { maxTokens: 600, temperature: 0.2 });
     const text = String(res?.content ?? res ?? '').trim();
     return text.length > 10 && !/^\s*[\[{]/.test(text) ? text : null;
   }
