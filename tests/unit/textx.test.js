@@ -2652,3 +2652,11 @@ test('no avatar file: the address stays plain', async () => {
   assert.equal(hub.avatarUrl({ base: 'https://x/r/a' }), 'https://x/r/a/textx/v1/avatar');
 });
 
+
+test('formatMessage: a text the other phone\'s agent wrote (TextX 0.5.4 via_agent) is the agent\'s, not the contact\'s', () => {
+  const names = { self: 'Alice', owner: 'Pat' };
+  assert.equal(formatMessage({ date: 'd', from: { name: 'Jo' }, author: { role: 'contact', name: 'Jo' }, via_agent: { name: 'Max' }, text: 'Jo is running late' }, names),
+    "[d] Max (Jo's assistant): Jo is running late");
+  assert.equal(formatMessage({ date: 'd', from: { name: 'Jo' }, author: { role: 'contact', name: 'Jo' }, text: 'on my way' }, names), '[d] Jo: on my way');
+  assert.equal(formatMessage({ date: 'd', from: 'me', author: { role: 'owner', name: 'Pat' }, via_agent: { name: 'Max' }, text: 'ok' }, names), '[d] Pat (owner): ok');
+});

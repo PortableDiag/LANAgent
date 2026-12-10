@@ -233,6 +233,10 @@ export function formatMessage(m, { self, owner } = {}) {
     who = mine ? `${a.name} (you)` : `${a.name || 'an assistant'} (assistant)`;
   } else if (a?.role === 'contact') who = a.name || contact;
   else who = m.from === 'me' || m.direction === 'out' ? 'me' : contact;
+  // TextX 0.5.4: a text the OTHER phone's agent wrote for that contact carries via_agent { name }. It is the
+  // agent's wording, not the contact's own, so it is never read (or quoted back) as the person having said it.
+  const via = m.via_agent && typeof m.via_agent === 'object' && m.via_agent.name ? String(m.via_agent.name).slice(0, 60) : '';
+  if (via && a?.role !== 'owner' && a?.role !== 'assistant') who = `${via} (${who}'s assistant)`;
   const files = (m.attachments || []).map(a => `[${a.mime || 'file'} ${a.name || ''}]`.trim()).join(' ');
   // TextX 0.4.32: a swipe-reply says what it answers; delivered/pinned are the phone's own marks.
   const { text, quote } = m.reply_to_quote ? { text: splitReplyQuote(m.text).text, quote: m.reply_to_quote } : { text: m.text, quote: null };
