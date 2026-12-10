@@ -419,6 +419,35 @@ export function compatible(v, all = []) {
   return { parts, skins };
 }
 
+/**
+ * A weapon clip's sounds for a video: each event of the clip ({ event, sound_action, t }) through the definition's sounds
+ * map (action → [{ ogg, gain }]), the kept .ogg in the item's folder, and a casing landing after each shot of a gun that
+ * has one. Takes of an action alternate, so three shots are not one sound three times. → [{ t, file, gain, action }]
+ */
+export async function weaponSounds(def, clip, dir, { exists = (f) => fs.stat(f).then(() => true, () => false) } = {}) {
+  const map = def?.sounds && typeof def.sounds === 'object' ? def.sounds : {};
+  const used = {};
+  const take = async (action) => {
+    const list = (Array.isArray(map[action]) ? map[action] : []).filter(x => x?.ogg);
+    if (!list.length) return null;
+    const x = list[(used[action] = (used[action] ?? -1) + 1) % list.length];
+    const file = path.join(dir, path.basename(String(x.ogg)));
+    return (await exists(file)) ? { file, gain: Number(x.gain) > 0 ? Number(x.gain) : 1 } : null;
+  };
+  const out = [];
+  for (const e of (Array.isArray(clip?.events) ? clip.events : [])) {
+    const t = Number(e?.t);
+    if (!(t >= 0)) continue;
+    const action = String(e.sound_action || e.event || '');
+    const s = action && await take(action);
+    if (s) out.push({ t, ...s, action });
+    // The casing lands a moment after the shot (AvatarX mixes the same: shot, casing, reload).
+    if (action === 'fire' && map.casing_drop) { const k = await take('casing_drop'); if (k) out.push({ t: Math.round((t + 0.45) * 1000) / 1000, ...k, action: 'casing_drop' }); }
+  }
+  return out;
+}
+
+
 export class StoreItems {
   /** @param p the botsandborgs plugin (api, accountKey, libraryDir, logger, agent, name) */
   constructor(p, { settings, base = 'https://botsandborgs.com' } = {}) {
@@ -775,6 +804,7 @@ export class StoreItems {
     const fit = modelPath ? await this.fitForVideo(path.basename(dir), modelPath, c.clip).catch(e => { this.p.logger.warn(`botsandborgs: fitted video hold skipped: ${e.message}`); return null; }) : null;
     if (fit) pl = fit.placement;
     return { prop: want.prop, name: want.name || def.name, clip: c.clip, clipPath: fit?.clipPath || clipPath, loop: !!c.loop, fitted: !!fit,
+      sounds: await weaponSounds(def, c, dir),
       holding: { prop: want.prop, bone: pl.bone || 'rightHand', position: pl.position, rotation: pl.rotation, path: glb } };
   }
 

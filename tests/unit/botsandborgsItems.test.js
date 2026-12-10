@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
 import { PluginSettings } from '../../src/models/PluginSettings.js';
-import { defAssets, holdHint, statsLine } from '../../src/services/store/storeItems.js';
+import { defAssets, holdHint, statsLine, weaponSounds } from '../../src/services/store/storeItems.js';
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const glb = Buffer.from('sword-glb'), ogg = Buffer.from('draw-ogg');
@@ -467,4 +467,17 @@ test('weapon actions (store 0.103): a fit carries each clip\'s mechanics, fire t
   assert.deepEqual(fitFileUrls(row, extras), { [W]: base + W, [M]: base + M });
   assert.deepEqual(fitFileUrls({ placements: { x: { standard: { file: W, asset_url: `/elsewhere/${W}` } } } }), {}, 'only the handling route');
   assert.equal(itemFit({ props: [{ prop: 'p', fitted: false }] }, 'p').entry, null);
+});
+
+test('weapon videos carry the gun\'s own sounds: each clip event through the sounds map, takes alternating, a casing after each shot', async () => {
+  const def = { sounds: { fire: [{ ogg: 'a1.ogg', gain: 1 }, { ogg: 'a2.ogg', gain: 0.8 }], casing_drop: [{ ogg: 'c1.ogg', gain: 0.6 }], mag_out: [{ ogg: 'm.ogg' }] } };
+  const clip = { events: [{ event: 'fire', sound_action: 'fire', t: 0 }, { event: 'fire', t: 0.3 }, { event: 'mag_out', t: 1 }, { event: 'mark', t: 2 }, { event: 'fire', t: -1 }] };
+  const out = await weaponSounds(def, clip, '/items/x', { exists: async (f) => !f.endsWith('m.ogg') });
+  assert.deepEqual(out.map(x => [x.t, path.basename(x.file), x.gain, x.action]), [
+    [0, 'a1.ogg', 1, 'fire'], [0.45, 'c1.ogg', 0.6, 'casing_drop'], [0.3, 'a2.ogg', 0.8, 'fire'], [0.75, 'c1.ogg', 0.6, 'casing_drop']]);
+  // A sound file not kept here is left out, never named to ffmpeg; a clip without events is silent.
+  assert.deepEqual(await weaponSounds(def, { events: [] }, '/items/x'), []);
+  // An ogg name from the definition cannot reach outside the item's folder.
+  const [s] = await weaponSounds({ sounds: { fire: [{ ogg: '../../etc/x.ogg' }] } }, { events: [{ event: 'fire', t: 0 }] }, '/items/x', { exists: async () => true });
+  assert.equal(s.file, '/items/x/x.ogg');
 });

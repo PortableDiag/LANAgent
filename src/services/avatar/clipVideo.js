@@ -54,6 +54,33 @@ export function framingAsked(text = '') {
 }
 
 /** How long the video runs: one pass of a long clip, a few passes of a short loop, never past `max`. */
+/**
+ * The audio of a video, for ffmpeg: the voice (VOICE_LEAD_S in) and timed sounds [{ t, file, gain }] (a shot, a casing, a
+ * magazine) at their moment in the clip, repeated each `period` when the clip loops, all within `total` seconds. Inputs
+ * follow the video's own (input 0). → { inputs: [...args], filter, map } or null when there is no audio. At most `max`
+ * sounds, so a long looping fire clip cannot open hundreds of inputs.
+ */
+export function audioPlan({ voiceFile = null, sfx = [], period = 0, total = 0, max = 24 } = {}) {
+  const cues = [];
+  for (const c of (Array.isArray(sfx) ? sfx : [])) {
+    if (!c?.file || !(Number(c.t) >= 0)) continue;
+    for (let t = Number(c.t); t < total && cues.length < max * 4; t += period > 0 ? period : Infinity) cues.push({ ...c, t });
+  }
+  cues.sort((a, b) => a.t - b.t).splice(max);
+  if (!voiceFile && !cues.length) return null;
+  const inputs = [], parts = [];
+  let n = 1;
+  if (voiceFile) { inputs.push('-i', voiceFile); parts.push(`[${n}:a]adelay=${Math.round(VOICE_LEAD_S * 1000)}:all=1[a${n}]`); n++; }
+  for (const c of cues) {
+    inputs.push('-i', c.file);
+    const g = Number.isFinite(Number(c.gain)) && Number(c.gain) > 0 ? Number(c.gain) : 1;
+    parts.push(`[${n}:a]adelay=${Math.round(c.t * 1000)}:all=1,volume=${g}[a${n}]`); n++;
+  }
+  const labels = Array.from({ length: n - 1 }, (_, i) => `[a${i + 1}]`).join('');
+  const filter = `${parts.join(';')};${labels}amix=inputs=${n - 1}:normalize=0:dropout_transition=0,atrim=0:${Math.max(0.1, total).toFixed(3)}[aout]`;
+  return { inputs, filter, map: ['-map', '0:v', '-map', '[aout]'] };
+}
+
 export function videoSeconds(duration, loop, { seconds = null, max = 40 } = {}) {
   if (seconds) return Math.min(Number(seconds), max);
   if (!(duration > 0)) return 0;
@@ -476,7 +503,8 @@ export function renderClipVideo(opts) {
 }
 
 async function render({ modelPath, clipPath, loop = false, prop = null, props = null, seconds = null, fps = 24, width = 720, height = 960,
-  background = '#121826', backgroundPath = null, framing = 'full', timeoutMs = 8 * 60 * 1000, launch = null, voice = null, look = null, camera = null, setPath = null, setSpec = null, gpu = false } = {}) {
+  background = '#121826', backgroundPath = null, framing = 'full', timeoutMs = 8 * 60 * 1000, launch = null, voice = null, look = null, camera = null, setPath = null, setSpec = null, gpu = false,
+  sounds = null } = {}) {
   const started = Date.now();
   const html = pageHtml(designerMethods(await fs.readFile(path.join(PUBLIC_DIR, 'avatar.html'), 'utf8')));
   const { default: puppeteer } = await import('puppeteer');
@@ -545,9 +573,11 @@ async function render({ modelPath, clipPath, loop = false, prop = null, props = 
     const total = said ? spokenSeconds(probe.duration, loop, said.seconds) : videoSeconds(probe.duration, loop, { seconds });
     const frames = Math.max(1, Math.round(total * fps));
     await page.evaluate((n) => window.shot(n), frames);
-    const audioArgs = audioFile ? ['-itsoffset', String(VOICE_LEAD_S), '-i', audioFile, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '128k'] : [];
+    // The voice and the clip's own sounds (a weapon's shots, casings, magazine), each at its moment; a loop repeats them.
+    const plan = audioPlan({ voiceFile: audioFile, sfx: sounds || [], period: loop ? probe.duration : 0, total });
+    const audioArgs = plan ? [...plan.inputs, '-filter_complex', plan.filter, ...plan.map, '-c:a', 'aac', '-b:a', '128k'] : [];
     const ff = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
-      ...audioArgs, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', ...(audioFile ? [] : ['-an']), out], { stdio: ['pipe', 'ignore', 'pipe'] });
+      ...audioArgs, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', ...(plan ? [] : ['-an']), out], { stdio: ['pipe', 'ignore', 'pipe'] });
     let ffErr = '';
     ff.stderr.on('data', (b) => { ffErr += b; });
     const done = new Promise((resolve, reject) => ff.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg: ${ffErr.trim() || `exit ${code}`}`)))));

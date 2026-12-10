@@ -173,3 +173,19 @@ test('who sees which body in a video (2026-11-21): the owner his personal one un
     else assert.equal(asked.at(-1), want, input);
   }
 });
+
+test('audioPlan: the voice 0.3 s in, each sound at its moment, repeated per loop, capped, inside the video', async () => {
+  const { audioPlan } = await import('../../src/services/avatar/clipVideo.js');
+  assert.equal(audioPlan({ total: 5 }), null);
+  const p = audioPlan({ voiceFile: 'v.mp3', sfx: [{ t: 0.2, file: 's.ogg', gain: 0.5 }], period: 1.5, total: 4 });
+  assert.deepEqual(p.inputs, ['-i', 'v.mp3', '-i', 's.ogg', '-i', 's.ogg', '-i', 's.ogg']);
+  assert.match(p.filter, /\[1:a\]adelay=300:all=1\[a1\]/);
+  assert.match(p.filter, /\[2:a\]adelay=200:all=1,volume=0.5\[a2\];\[3:a\]adelay=1700:all=1,volume=0.5\[a3\];\[4:a\]adelay=3200/);
+  assert.match(p.filter, /amix=inputs=4:normalize=0:dropout_transition=0,atrim=0:4.000\[aout\]$/);
+  assert.deepEqual(p.map, ['-map', '0:v', '-map', '[aout]']);
+  // Not looping: once. A fast looping fire clip in a long video stops at the cap.
+  assert.equal(audioPlan({ sfx: [{ t: 0, file: 's.ogg' }], total: 10 }).inputs.length, 2);
+  assert.equal(audioPlan({ sfx: [{ t: 0, file: 's.ogg' }], period: 0.1, total: 40, max: 24 }).inputs.length, 48);
+  // Sounds alone (no voice): the first sound is input 1.
+  assert.match(audioPlan({ sfx: [{ t: 0.5, file: 's.ogg' }], total: 2 }).filter, /^\[1:a\]adelay=500:all=1,volume=1\[a1\]/);
+});

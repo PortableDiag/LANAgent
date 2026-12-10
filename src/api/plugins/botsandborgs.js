@@ -4992,7 +4992,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       if (camera) this.logger.info(`botsandborgs: filming with the camera move ${camera.id}`);
       if (scene) this.logger.info(`botsandborgs: filming in front of ${path.basename(scene)}${framing !== 'full' ? `, ${framing} framing` : ''}`);
       const v = await (this.renderVideo || renderClipVideo)({ modelPath: path.join(this.vrmDir(), model.file), look: model.look || (await this.avatarLooks().catch(() => ({})))[model.id] || null,
-        clipPath: weapon ? weapon.clipPath : await this.clipFileFor(model.id, rel),
+        clipPath: weapon ? weapon.clipPath : await this.clipFileFor(model.id, rel), ...(weapon?.sounds?.length ? { sounds: weapon.sounds } : {}),
         loop: !!entry.loop, prop: weapon ? null : entry.prop || null, props: weapon ? [weapon.holding] : this.propPaths(await this.propsForBody(entry.props, { asked, scene, modelId: model.id })), framing, ...(camera ? { camera } : {}), ...(voice ? { voice } : {}), ...(set || {}), ...(scene ? { backgroundPath: scene } : {}) });
       const filename = `${String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.mp4`;
       if (/^(me|owner|myself)$/i.test(to)) {
