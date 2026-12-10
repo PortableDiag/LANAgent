@@ -390,6 +390,25 @@ export function videoRecipient(asked = '', to = '') {
 
 
 /** The store's per-prop or per-pack fit entries as a list, whether it sends an array or a map keyed by name. */
+/**
+ * A fit status as kept in settings: what each prop and pack is on this body (state, reason, the owner's line), never the
+ * store's placements or weapon mechanics. Kept whole, ten bodies' fits passed MongoDB's 16 MB document limit once weapons
+ * carried mesh regions (store 0.103): every save failed and the statuses stayed as they were on 2026-11-21.
+ */
+export function slimFit(fit) {
+  const keep = (x, name) => {
+    const o = { [name]: x[name] };
+    for (const k of ['state', 'reason', 'line', 'self_fit', 'title', 'collection', 'fit_current', 'fitted_for_sha256']) if (x[k] !== undefined) o[k] = x[k];
+    return o;
+  };
+  const { placements, ...rest } = fit || {};
+  void placements;
+  return { ...rest, props: (fit?.props || []).map(x => keep(x, 'prop')), packs: (fit?.packs || []).map(x => keep(x, 'pack')) };
+}
+
+/** Every body's kept status, slimmed (the ones saved whole before this came in). */
+const slimAll = (all) => Object.fromEntries(Object.entries(all || {}).map(([k, f]) => [k, slimFit(f)]));
+
 export function fitEntries(v, nameKey) {
   if (Array.isArray(v)) return v.filter(x => x && typeof x === 'object').map(x => ({ ...x, [nameKey]: x[nameKey] || x.name || x.id }));
   if (v && typeof v === 'object') return Object.entries(v).map(([k, x]) => ({ ...(typeof x === 'object' ? x : { state: x }), [nameKey]: k }));
@@ -1602,14 +1621,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    */
   async syncLiveFit(pass, key) {
     const r = await this.fetchLive(`${BASE}/api/live/${pass.slug}/fit`, { 'User-Agent': this.userAgent(), 'X-Live-Key': key, Accept: 'application/json' });
-    if (r.status !== 200) { if (r.status !== 404) this.logger.info(`botsandborgs: fit status answered ${r.status || r.error}`); return null; }
+    if (r.status !== 200) { this.logger.info(`botsandborgs: fit status for ${pass.slug} answered ${r.status || r.error}`); return null; }
     let d; try { d = JSON.parse(Buffer.from(r.data).toString('utf8')); } catch { return null; }
     if (d.product && this.productBase(d.product) !== this.productBase(pass.slug)) { this.logger.warn(`botsandborgs: fit status for ${d.product}, not ${pass.slug}; ignored`); return null; }
     const fit = { slug: pass.slug, product: d.product || null, checkedAt: new Date().toISOString(), vrm_sha256: d.vrm_sha256 || null, body_class: d.body_class || null,
       job: d.job || null, props: fitEntries(d.props, 'prop'), packs: fitEntries(d.packs, 'pack') };
     const all = (await PluginSettings.getCached(this.name, 'liveFits').catch(() => null))?.bySlug || {};
-    await PluginSettings.setCached(this.name, 'liveFits', { bySlug: { ...all, [this.productBase(pass.slug)]: fit } });
-    if (this.productBase(pass.slug) === this.wornBase()) await PluginSettings.setCached(this.name, 'liveFit', fit);
+    await PluginSettings.setCached(this.name, 'liveFits', { bySlug: { ...slimAll(all), [this.productBase(pass.slug)]: slimFit(fit) } });
+    if (this.productBase(pass.slug) === this.wornBase()) await PluginSettings.setCached(this.name, 'liveFit', slimFit(fit));
     const count = (s) => fit.props.filter(p => p.state === s).length;
     this.logger.info(`botsandborgs: fit status (${fit.body_class || 'body ?'}): props ${fit.props.length} — ${['fitted', 'pending', 'unsupported', 'standard'].map(s => `${count(s)} ${s}`).join(', ')}${fit.job ? `; job ${fit.job.state || ''} position ${fit.job.position ?? '?'}` : ''}${fit.props[0] ? ` (fields: ${Object.keys(fit.props[0]).join(', ')})` : ''}`);
     return fit;
@@ -2251,9 +2270,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       }
       const fit = { slug: o.modelId, product: null, checkedAt: new Date().toISOString(), vrm_sha256: f.fitted_for_sha256 || f.vrm_sha256 || null,
         body_class: f.body_class || null, job: f.job || null, last_fit: f.last_fit || null, props, packs: fitEntries(f.packs, 'pack'), placements: f.placements || null, link: link.id };
-      all[this.productBase(o.modelId)] = fit;
+      all[this.productBase(o.modelId)] = slimFit(fit);
       if (o.modelId === worn) {
-        await PluginSettings.setCached(this.name, 'liveFit', fit);
+        await PluginSettings.setCached(this.name, 'liveFit', slimFit(fit));
         // Fitted placements for the 3D page (avatarLive applyFits reads liveProps), in the live-pass shape.
         await PluginSettings.setCached(this.name, 'liveProps', { slug: o.modelId, checkedAt: fit.checkedAt, props: linkFitProps(f, fit.vrm_sha256) });
       }
@@ -2262,38 +2281,49 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       this.logger.info(`botsandborgs: linked fit for ${o.name} (${fit.body_class || 'body ?'}${fit.job ? `, job ${fit.job.state || fit.job.status || 'queued'}` : ''}): props ${props.length} — ${count('fitted')} fitted, ${count('unsupported')} unsupported; ${clips} fitted clip pack(s) | fields ${Object.keys(f).join(', ')}`);
       out.push(fit);
     }
-    await PluginSettings.setCached(this.name, 'liveFits', { bySlug: all });
+    await PluginSettings.setCached(this.name, 'liveFits', { bySlug: slimAll(all) });
     return out;
   }
 
   /**
-   * Fitted clips for the avatars this account OWNS (Racer Blue, Core): the avatar's own library item (variant = the product)
-   * lists contents.fits [{pack, sha256, url}], each a zip of that pack's clips fitted to its body (2119 #822). Only linked
-   * bodies were fetched before, so an owned body always played the packs as made (floor-sit v2, 2026-12-09). Same folder
-   * and index as a linked body's, so clipFileFor finds them; a sha change is a new fit. → bodies synced
+   * Fitted clips for the avatars this account OWNS (Racer Blue, Core), through each one's live pass (2119 #824; the
+   * library's contents.fits is computed for app keys only): GET /api/live/<slug>/fit says which packs are fitted and to
+   * which file (vrm_sha256); GET /api/live/<slug>/clips/<pack> is that pack's zip fitted to the body, by ETag. Used only
+   * when the fit is for the exact VRM here. Only linked bodies were fetched before, so an owned body always played the
+   * packs as made (floor-sit v2, 2026-12-09). Same folder and index as a linked body's, so clipFileFor finds them. → bodies
    */
   async syncOwnedFits() {
-    const key = await this.accountKey().catch(() => null);
-    if (!key) return 0;
-    const d = await this.api('get', '/api/library', { key });
-    const listed = Array.isArray(d) ? d : d?.items || d?.library || [];
+    const passes = await this.livePasses().catch(() => []);
+    if (!passes.length) return 0;
+    const manifest = await fs.readFile(path.join(this.vrmDir(), 'manifest.json'), 'utf8').then(JSON.parse).catch(() => []);
+    const { fileSha256 } = await import('../../services/avatar/liveAvatar.js');
     let n = 0;
-    for (const it of listed) {
-      const fits = Array.isArray(it?.contents?.fits) ? it.contents.fits : [];
-      if (!it?.variant || !fits.length) continue;
-      const clips = fits.filter(f => f?.pack && f?.url).map(f => ({ pack: f.pack, etag: f.sha256 || f.etag || '', sha256: f.sha256 || null, url: f.url }));
-      const got = await this.syncFittedClips(null, { modelId: it.variant, name: it.title || it.variant }, { clips }, key)
-        .catch(e => { this.logger.warn(`botsandborgs: fitted clips for ${it.variant} not synced: ${e.message}`); return 0; });
-      if (got) { n++; this.logger.info(`botsandborgs: owned avatar ${it.variant}: ${got} fitted pack${got === 1 ? '' : 's'} current`); }
+    for (const pass of passes) {
+      let key; try { key = decrypt(pass.key); } catch { continue; }
+      const base = this.productBase(pass.slug);
+      const model = manifest.find(m => /^store-vrm-/.test(String(m?.id || '')) && this.productBase(m.id) === base && m.file);
+      if (!model) continue;
+      const fit = await this.syncLiveFit(pass, key).catch(e => { this.logger.warn(`botsandborgs: fit status for ${pass.slug} not read: ${e.message}`); return null; });
+      const packs = (fit?.packs || []).filter(x => x.state === 'fitted' && x.pack);
+      if (!fit?.vrm_sha256 || !packs.length) {
+        this.logger.info(`botsandborgs: ${base}: no fitted packs to fetch (${!fit ? 'no fit status from the store' : !fit.vrm_sha256 ? 'the fit names no body file' : `packs: ${(fit.packs || []).map(x => `${x.pack} ${x.state}`).join(', ') || 'none'}`})`);
+        continue;
+      }
+      const mine = await fileSha256(path.join(this.vrmDir(), path.basename(model.file))).catch(() => null);
+      if (mine !== fit.vrm_sha256) {
+        this.logger.info(`botsandborgs: ${base}: the store's fits are for another file of this avatar (${String(fit.vrm_sha256).slice(0, 12)}, here ${String(mine).slice(0, 12)}); its packs play as made`);
+        continue;
+      }
+      const clips = packs.map(x => ({ pack: x.pack, url: `${BASE}/api/live/${encodeURIComponent(pass.slug)}/clips/${encodeURIComponent(x.pack)}` }));
+      const got = await this.syncFittedClips(null, { modelId: model.id, name: model.name || base }, { clips, job: fit.job }, key, { 'X-Live-Key': key })
+        .catch(e => { this.logger.warn(`botsandborgs: fitted clips for ${base} not synced: ${e.message}`); return 0; });
+      if (got) { n++; this.logger.info(`botsandborgs: owned avatar ${base}: ${got} fitted pack${got === 1 ? '' : 's'} current`); }
     }
-    // What the library said about avatars, once per run: an owned avatar listed without fits is a store answer, not a fault.
-    const avatars = listed.filter(it => /^vrm-/.test(String(it?.variant || '')) && ['vrm', 'bundle'].includes(variantKind(it.variant, it.collection)));
-    this.logger.info(`botsandborgs: owned avatar fits: ${listed.length} library items, avatars ${avatars.map(a => `${a.variant}${Array.isArray(a.contents?.fits) ? `(${a.contents.fits.length} fits)` : a.contents ? '(no fits)' : '(no contents)'}`).join(', ') || 'none'}`);
     return n;
   }
 
   /** A body's fitted clip packs, each fetched by its ETag and unpacked under animations/fitted/<body>/<pack>/. */
-  async syncFittedClips(link, o, f, key) {
+  async syncFittedClips(link, o, f, key, auth = null) {
     const list = Array.isArray(f.clips) ? f.clips : f.clips && typeof f.clips === 'object' ? Object.entries(f.clips).map(([pack, v]) => ({ pack, ...(typeof v === 'object' ? v : { url: v }) })) : [];
     if (!list.length) return 0;
     const root = path.join(this.vrmDir(), 'animations', 'fitted', safeName(this.productBase(o.modelId)));
@@ -2317,7 +2347,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const url = c.url || `${BASE}/api/account/links/${encodeURIComponent(link.id)}/fit/${encodeURIComponent(o.model)}/${encodeURIComponent(o.outfit)}/clips/${encodeURIComponent(pack)}`;
       const had = index[pack];
       if (had?.etag && c.etag && had.etag === String(c.etag)) { n++; continue; }
-      const headers = { 'User-Agent': this.userAgent(), Authorization: `Bearer ${key}`, ...(had?.etag ? { 'If-None-Match': had.etag } : {}) };
+      const headers = { 'User-Agent': this.userAgent(), ...(auth || { Authorization: `Bearer ${key}` }), ...(had?.etag ? { 'If-None-Match': had.etag } : {}) };
       const r = await (this.http || axios)({ method: 'get', url: /^https?:/.test(url) ? url : `${BASE}${url}`, responseType: 'arraybuffer', timeout: 180000, headers, validateStatus: () => true });
       if (r.status === 304) { n++; continue; }
       if (r.status === 404) { await drop(pack); continue; }

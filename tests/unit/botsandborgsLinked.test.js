@@ -496,30 +496,50 @@ test('the worn outfit without a look: an updated file, or a look taken off, is w
   await t.p.syncLinks(); assert.equal(wore.length, n + 1);
 });
 
-test('owned avatars play their fitted clips too: contents.fits on the avatar\'s library item (2119 #822)', async () => {
+test('owned avatars play their fitted clips too: the live pass\'s fit and per-pack fitted zips (2119 #824)', async () => {
   const { default: JSZip } = await import('jszip');
+  const { encrypt } = await import('../../src/utils/encryption.js');
   const vrma = glb({ extensions: { VRMC_vrm_animation: { humanoid: { humanBones: {} } } } });
   const z = new JSZip(); z.file('floor-sit-loop.vrma', vrma);
   const zip = await z.generateAsync({ type: 'nodebuffer' });
-  const zipSha = crypto.createHash('sha256').update(zip).digest('hex');
-  const url = 'https://botsandborgs.com/api/library/vrm-racer-blue/fits/vrm-movement-pack-2';
-  let listedSha = zipSha;
-  const t = rig({ routes: { 'get /api/library': () => ({ items: [
-    { variant: 'vrm-movement-pack-2', title: 'VRM Movement Pack 2', contents: {} },
-    { variant: 'vrm-racer-blue', title: 'Racer Blue', contents: { fits: [{ pack: 'vrm-movement-pack-2', why: 'owned', sha256: listedSha, bytes: zip.length, url }], not_for: [] } }] }) } });
-  const got = [];
-  t.p.http = async (req) => { got.push(req.url); return { status: 200, data: zip, headers: { 'content-type': 'application/zip' } }; };
+  const t = rig();
   const id = 'store-vrm-racer-blue-bundle', rel = 'store/vrm-movement-pack-2/floor-sit-loop.vrma';
+  fs.writeFileSync(path.join(t.p.vrmRoot, `${id}.vrm`), 'RACER-BODY');
+  let fitFor = sha(Buffer.from('RACER-BODY'));
+  t.store.live = { passes: [{ slug: 'vrm-racer-blue', variant: 'vrm-racer-blue-live30', key: encrypt('bnbl_rb') }] };
+  t.p.syncLiveFit = async (pass) => ({ slug: pass.slug, vrm_sha256: fitFor, job: null,
+    packs: [{ pack: 'vrm-movement-pack-2', state: 'fitted' }, { pack: 'vrm-emote-animations-1', state: 'standard' }] });
+  const got = [];
+  t.p.http = async (req) => {
+    got.push({ url: req.url, key: req.headers['X-Live-Key'], auth: req.headers.Authorization || null, etag: req.headers['If-None-Match'] || null });
+    if (req.headers['If-None-Match'] === '"m2"') return { status: 304, data: Buffer.alloc(0), headers: {} };
+    return { status: 200, data: zip, headers: { etag: '"m2"', 'content-type': 'application/zip' } };
+  };
   assert.doesNotMatch(await t.p.clipFileFor(id, rel), /animations\/fitted\//);
   assert.equal(await t.p.syncOwnedFits(), 1);
-  assert.deepEqual(got, [url]);
+  // Only the fitted pack, from the pass's own route, with the pass key (never the account key).
+  assert.deepEqual(got.map(g => [g.url, g.key, g.auth]), [['https://botsandborgs.com/api/live/vrm-racer-blue/clips/vrm-movement-pack-2', 'bnbl_rb', null]]);
   assert.match(await t.p.clipFileFor(id, rel), /animations\/fitted\/vrm-racer-blue\/vrm-movement-pack-2\/floor-sit-loop\.vrma$/);
-  // Same sha: not fetched again (a library download counts against the day's).
+  // Next check: asked by its ETag, a 304 keeps it.
   await t.p.syncOwnedFits();
-  assert.equal(got.length, 1);
-  // A new fit whose download does not match its listed sha256 is refused; the fit already here stays.
-  listedSha = 'f'.repeat(64);
-  await t.p.syncOwnedFits();
-  assert.equal(got.length, 2);
+  assert.equal(got[1].etag, '"m2"');
   assert.match(await t.p.clipFileFor(id, rel), /animations\/fitted\//);
+  // A fit for another file of this avatar is not used: nothing fetched.
+  fitFor = 'f'.repeat(64);
+  const before = got.length;
+  await t.p.syncOwnedFits();
+  assert.equal(got.length, before);
+});
+
+test('slimFit: the kept fit status drops placements and weapon mechanics, keeps what the readers use (16 MB, 2026-12-10)', async () => {
+  const { slimFit } = await import('../../src/api/plugins/botsandborgs.js');
+  const big = { vertex_indices: Array.from({ length: 50000 }, (_, i) => i) };
+  const fit = { slug: 's', vrm_sha256: 'a'.repeat(64), job: null, link: 'lnk_1', placements: { gun: { clip: { standard: { clip_metadata: { mesh_regions: { m: big } } } } } },
+    props: [{ prop: 'mug', state: 'unsupported', reason: 'too deep', line: 'Mug: no', self_fit: false, clips: [{ clip: 'c', placements: { standard: { clip_metadata: big } } }] }],
+    packs: [{ pack: 'vrm-movement-pack-2', state: 'fitted', title: 'Movement 2', collection: 'animations', url: '/x' }] };
+  const s = slimFit(fit);
+  assert.deepEqual(s, { slug: 's', vrm_sha256: 'a'.repeat(64), job: null, link: 'lnk_1',
+    props: [{ prop: 'mug', state: 'unsupported', reason: 'too deep', line: 'Mug: no', self_fit: false }],
+    packs: [{ pack: 'vrm-movement-pack-2', state: 'fitted', title: 'Movement 2', collection: 'animations' }] });
+  assert.ok(JSON.stringify(s).length < 500);
 });
