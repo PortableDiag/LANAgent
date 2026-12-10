@@ -279,8 +279,8 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   hv = 3;
   await p.items().sync();
   assert.ok(!ax.some(c => /animations/.test(c[1])), 'same bytes under a new version not sent');
-  // A refit that keeps the handling version (2119 #832): the clip's content name moves, so it is fetched and sent today.
-  ax.length = 0; vrma = 'bbb.vrma'; fitBytes = Buffer.from('approved-grip-fire');
+  // A refit that keeps the handling version and every name in the answer (2119 #834): new bytes alone reach the page.
+  ax.length = 0; fitBytes = Buffer.from('elbow-fix-fire');
   await p.items().sync();
   assert.ok(ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire&for=BODY' && Buffer.compare(c[2], fitBytes) === 0), 'refit under the same version sent');
   void state;
