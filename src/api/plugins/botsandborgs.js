@@ -1022,6 +1022,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       return;
     }
     await this.syncLive();
+    await this.syncOwnedFits().catch(e => this.logger.warn(`botsandborgs: owned avatar fits not synced: ${e.message}`));
     if (!(await this.settings()).autoRenewLive) return;
     // Every model a role uses keeps its pass (role-based avatars), not only the worn one. Budget rules apply to each.
     const all = await this.livePasses();
@@ -2265,6 +2266,32 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     return out;
   }
 
+  /**
+   * Fitted clips for the avatars this account OWNS (Racer Blue, Core): the avatar's own library item (variant = the product)
+   * lists contents.fits [{pack, sha256, url}], each a zip of that pack's clips fitted to its body (2119 #822). Only linked
+   * bodies were fetched before, so an owned body always played the packs as made (floor-sit v2, 2026-12-09). Same folder
+   * and index as a linked body's, so clipFileFor finds them; a sha change is a new fit. → bodies synced
+   */
+  async syncOwnedFits() {
+    const key = await this.accountKey().catch(() => null);
+    if (!key) return 0;
+    const d = await this.api('get', '/api/library', { key });
+    const listed = Array.isArray(d) ? d : d?.items || d?.library || [];
+    let n = 0;
+    for (const it of listed) {
+      const fits = Array.isArray(it?.contents?.fits) ? it.contents.fits : [];
+      if (!it?.variant || !fits.length) continue;
+      const clips = fits.filter(f => f?.pack && f?.url).map(f => ({ pack: f.pack, etag: f.sha256 || f.etag || '', sha256: f.sha256 || null, url: f.url }));
+      const got = await this.syncFittedClips(null, { modelId: it.variant, name: it.title || it.variant }, { clips }, key)
+        .catch(e => { this.logger.warn(`botsandborgs: fitted clips for ${it.variant} not synced: ${e.message}`); return 0; });
+      if (got) { n++; this.logger.info(`botsandborgs: owned avatar ${it.variant}: ${got} fitted pack${got === 1 ? '' : 's'} current`); }
+    }
+    // What the library said about avatars, once per run: an owned avatar listed without fits is a store answer, not a fault.
+    const avatars = listed.filter(it => /^vrm-/.test(String(it?.variant || '')) && ['vrm', 'bundle'].includes(variantKind(it.variant, it.collection)));
+    this.logger.info(`botsandborgs: owned avatar fits: ${listed.length} library items, avatars ${avatars.map(a => `${a.variant}${Array.isArray(a.contents?.fits) ? `(${a.contents.fits.length} fits)` : a.contents ? '(no fits)' : '(no contents)'}`).join(', ') || 'none'}`);
+    return n;
+  }
+
   /** A body's fitted clip packs, each fetched by its ETag and unpacked under animations/fitted/<body>/<pack>/. */
   async syncFittedClips(link, o, f, key) {
     const list = Array.isArray(f.clips) ? f.clips : f.clips && typeof f.clips === 'object' ? Object.entries(f.clips).map(([pack, v]) => ({ pack, ...(typeof v === 'object' ? v : { url: v }) })) : [];
@@ -2297,6 +2324,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       if (r.status !== 200) throw new Error(`${pack}: the store answered ${r.status}`);
       // Unpacked before the old folder goes, so a bad download never costs the fits already here. The folder is replaced
       // whole and indexed at once: a clip missing from the new pack plays as made, and the index never names a gone file.
+      if (c.sha256 && crypto.createHash('sha256').update(Buffer.from(r.data)).digest('hex') !== String(c.sha256)) throw new Error(`${pack}: the download does not match its sha256`);
       const entries = await unpack(Buffer.from(r.data), { type: String(r.headers?.['content-type'] || ''), kind: 'animation', filename: `${pack}.zip` });
       const dir = path.join(root, safeName(pack));
       await fs.rm(dir, { recursive: true, force: true });
@@ -2307,7 +2335,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         await fs.writeFile(path.join(dir, path.basename(x.name)), x.buffer);
         files.push(path.basename(x.name));
       }
-      index[pack] = { etag: String(r.headers?.etag || c.etag || ''), files, at: new Date().toISOString() };
+      // The listed etag first: an owned avatar's fits are listed by their zip's sha256, and keeping the header's instead
+      // never matched the list, so every check fetched every pack again.
+      index[pack] = { etag: String(c.etag || r.headers?.etag || ''), files, at: new Date().toISOString() };
       await save();
       n++;
     }
@@ -3126,6 +3156,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       return this.renewLive(slug);
     }
     const report = check === false || check === 'false' ? null : await this.syncLive();
+    if (report) await this.syncOwnedFits().catch(e => this.logger.warn(`botsandborgs: owned avatar fits not synced: ${e.message}`));
     const passes = await this.livePasses();
     if (!passes.length) return { success: true, passes: [], result: 'I have no live avatar passes from Bots & Borgs. A live pass keeps a model at its newest version; most 3D avatars sell one (30, 90 or 365 days).' };
     const line = (p) => {

@@ -495,3 +495,31 @@ test('the worn outfit without a look: an updated file, or a look taken off, is w
   await t.p.syncLinks(); assert.deepEqual(wore.slice(n), [[null, true]], 'the look came off');
   await t.p.syncLinks(); assert.equal(wore.length, n + 1);
 });
+
+test('owned avatars play their fitted clips too: contents.fits on the avatar\'s library item (2119 #822)', async () => {
+  const { default: JSZip } = await import('jszip');
+  const vrma = glb({ extensions: { VRMC_vrm_animation: { humanoid: { humanBones: {} } } } });
+  const z = new JSZip(); z.file('floor-sit-loop.vrma', vrma);
+  const zip = await z.generateAsync({ type: 'nodebuffer' });
+  const zipSha = crypto.createHash('sha256').update(zip).digest('hex');
+  const url = 'https://botsandborgs.com/api/library/vrm-racer-blue/fits/vrm-movement-pack-2';
+  let listedSha = zipSha;
+  const t = rig({ routes: { 'get /api/library': () => ({ items: [
+    { variant: 'vrm-movement-pack-2', title: 'VRM Movement Pack 2', contents: {} },
+    { variant: 'vrm-racer-blue', title: 'Racer Blue', contents: { fits: [{ pack: 'vrm-movement-pack-2', why: 'owned', sha256: listedSha, bytes: zip.length, url }], not_for: [] } }] }) } });
+  const got = [];
+  t.p.http = async (req) => { got.push(req.url); return { status: 200, data: zip, headers: { 'content-type': 'application/zip' } }; };
+  const id = 'store-vrm-racer-blue-bundle', rel = 'store/vrm-movement-pack-2/floor-sit-loop.vrma';
+  assert.doesNotMatch(await t.p.clipFileFor(id, rel), /animations\/fitted\//);
+  assert.equal(await t.p.syncOwnedFits(), 1);
+  assert.deepEqual(got, [url]);
+  assert.match(await t.p.clipFileFor(id, rel), /animations\/fitted\/vrm-racer-blue\/vrm-movement-pack-2\/floor-sit-loop\.vrma$/);
+  // Same sha: not fetched again (a library download counts against the day's).
+  await t.p.syncOwnedFits();
+  assert.equal(got.length, 1);
+  // A new fit whose download does not match its listed sha256 is refused; the fit already here stays.
+  listedSha = 'f'.repeat(64);
+  await t.p.syncOwnedFits();
+  assert.equal(got.length, 2);
+  assert.match(await t.p.clipFileFor(id, rel), /animations\/fitted\//);
+});
