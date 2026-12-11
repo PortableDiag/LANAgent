@@ -5383,6 +5383,9 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
     systemPrompt += `- AI intent detection (40+ base intents + dynamic plugin intents)\n`;
     systemPrompt += `- Multi-provider AI switching (OpenAI, Anthropic, Gab, HuggingFace, XAI)\n`;
     systemPrompt += `- Media processing: Video/audio conversion, compression, editing (FFmpeg)\n`;
+    // 2026-12-10: asked "that a stillshot?" after sending an AKM video, the chat answered that it cannot film itself and
+    // offered to fake one with an image model. It can: the Bots & Borgs plugin films its 3D body.
+    if (this.apiManager?.apis?.get?.('botsandborgs')) systemPrompt += `- Videos of yourself: you have a real 3D body and can film it doing moves, dancing, or using weapons and items you own (the Bots & Borgs plugin, via AvatarX), sent to the owner on Telegram or texted to someone. Never say you cannot film yourself, and never offer a generated image instead. If a video came out wrong, say so and offer to film it again\n`;
     systemPrompt += `- Media downloading: YouTube and 1000+ sites (yt-dlp)\n`;
     systemPrompt += `- Self-examination: Can analyze own code and suggest improvements\n`;
     systemPrompt += `- Web search and browsing capabilities with AI-powered analysis\n`;
