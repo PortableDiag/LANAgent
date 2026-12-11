@@ -19,9 +19,9 @@ export default class DevReportsPlugin extends BasePlugin {
     this.commands = [
       {
         command: 'report',
-        description: 'File a bug report for the developer about something the agent did wrong or cannot do. Use the owner\'s own words for what went wrong',
+        description: 'File a bug report for the developer about something the agent did wrong or cannot do, including when the owner says to fix the agent\'s own behaviour or answers. Use the owner\'s own words for what went wrong',
         usage: 'report({ text: "You hung up while I was still talking" })',
-        examples: ['log a bug', 'report a bug to the developer', 'file a bug: you answered the wrong question', 'note this for the developer', 'that is a bug, report it', 'tell the developer you cannot read my calendar']
+        examples: ['log a bug', 'report a bug to the developer', 'file a bug: you answered the wrong question', 'note this for the developer', 'that is a bug, report it', 'tell the developer you cannot read my calendar', 'you messed that up and think you cannot do it, fix it now', 'notice how you failed at that, get it fixed', 'agent monitor, fix the way you answered that']
       },
       {
         command: 'list',

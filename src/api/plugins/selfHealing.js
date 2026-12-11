@@ -63,8 +63,8 @@ export default class SelfHealingPlugin extends BasePlugin {
       },
       {
         command: 'trigger',
-        description: 'Manually trigger a healing action',
-        usage: 'trigger({ action: "memory_cleanup" })',
+        description: 'Run one runtime maintenance action now: memory_cleanup, disk_cleanup, db_reconnect, cache_clear or log_rotation. Not for fixing the agent\'s answers, code or behaviour (that is a bug report for the developer)',
+        usage: 'trigger({ actionType: "memory_cleanup" })',
         examples: [
           'trigger memory cleanup',
           'run disk cleanup',
@@ -294,6 +294,8 @@ export default class SelfHealingPlugin extends BasePlugin {
       'cache_clear',
       'log_rotation'
     ];
+    // The command's usage said `action` while this wanted `actionType`; take either (2026-12-10).
+    if (!data.actionType && typeof data.action === 'string' && validActions.includes(data.action)) data = { ...data, actionType: data.action };
 
     this.validateParams(data, {
       actionType: { required: true, type: 'string', enum: validActions }
