@@ -94,3 +94,21 @@ test('a join and an as-owner start pass the page\'s own fields; nothing the page
   await new StoreGames({ caller: async () => p2.call, api: s2.api, key: async () => 'bnba_k', logger: quiet, sleep: async () => {} }).round();
   assert.deepEqual(s2.seen[0].body, { loadout: ['itm_P1'], client: 'AvatarX' }, 'a plain start is as before');
 });
+
+test('for_link true or as_owner alone: the relay fills in its own link; with no link the page is told and nothing is sent', async () => {
+  const join = { id: 'r9', kind: 'join', sid: 'gs7', loadout: ['itm_O1'], as_owner: true };
+  const { call, posted } = page({ games: [{ request: join, live: false }, { request: null, live: false }] });
+  const { api, seen } = store({ 'post /api/games/sessions/gs7/join': { session: { id: 'gs7', shooter: 's2' } }, 'post /api/games/sessions/gs7/events': { status: 'open' } });
+  await new StoreGames({ caller: async () => call, api, key: async () => 'bnba_k', ownerLink: async () => 'lnk_mine', logger: quiet, sleep: async () => {} }).round();
+  assert.deepEqual(seen[0].body, { loadout: ['itm_O1'], as_owner: true, for_link: 'lnk_mine' });
+  const start = { id: 'r1', kind: 'start', loadout: ['itm_P1'], for_link: true };
+  const p2 = page({ games: [{ request: start, live: false }, { request: null, live: false }] });
+  const s2 = store({ 'post /api/games/scrapyard-holdout/sessions': { session: { id: 'gs1', shooter: 's1' } } });
+  await new StoreGames({ caller: async () => p2.call, api: s2.api, key: async () => 'bnba_k', ownerLink: async () => 'lnk_mine', logger: quiet, sleep: async () => {} }).round();
+  assert.equal(s2.seen[0].body.for_link, 'lnk_mine');
+  const p3 = page({ games: [{ request: join, live: false }, { request: null, live: false }] });
+  const s3 = store({});
+  await new StoreGames({ caller: async () => p3.call, api: s3.api, key: async () => 'bnba_k', ownerLink: async () => null, logger: quiet, sleep: async () => {} }).round();
+  assert.equal(s3.seen.length, 0, 'nothing sent without a link');
+  assert.match(p3.posted[0].body.error, /no link to the owner/);
+});

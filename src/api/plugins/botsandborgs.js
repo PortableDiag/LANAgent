@@ -906,7 +906,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (process.env.AVATARX_URL) {
       import('../../services/store/storeGames.js').then(({ StoreGames }) => import('../../services/avatar/avatarx.js').then(({ avatarxCaller }) => {
         if (this._games) return;
-        this._games = new StoreGames({ caller: () => avatarxCaller().catch(() => null), api: (m, r, o) => this.api(m, r, o), key: () => this.accountKey(), logger: this.logger });
+        this._games = new StoreGames({ caller: () => avatarxCaller().catch(() => null), api: (m, r, o) => this.api(m, r, o), key: () => this.accountKey(), logger: this.logger,
+          // This agent's own active link to its owner (GET /api/account/links, as agent): the page's for_link / as_owner.
+          ownerLink: async () => {
+            const { agentLinks } = await import('../../services/store/linkedAgents.js');
+            const d = await this.api('get', '/api/account/links', { key: await this.accountKey() }).catch(() => null);
+            return agentLinks(d).find(l => l.status === 'active')?.id || null;
+          } });
         this._games.begin();
       })).catch(e => this.logger.warn(`botsandborgs: store games not relayed: ${e.message}`));
     }

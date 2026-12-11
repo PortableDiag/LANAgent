@@ -30,8 +30,9 @@ export class StoreGames {
    * @param {object} [o.logger]
    * @param {(ms: number) => Promise<void>} [o.sleep]
    */
-  constructor({ caller, api, key, logger = console, sleep = (ms) => new Promise(r => setTimeout(r, ms)) }) {
-    Object.assign(this, { caller, api, key, logger, sleep });
+  /** @param {() => Promise<string|null>} [o.ownerLink]  this agent's active link id to its owner (as agent), or null */
+  constructor({ caller, api, key, ownerLink = null, logger = console, sleep = (ms) => new Promise(r => setTimeout(r, ms)) }) {
+    Object.assign(this, { caller, api, key, ownerLink, logger, sleep });
     this.busy = false;
     this.stopped = false;
   }
@@ -50,6 +51,13 @@ export class StoreGames {
       // session is the owner's) and as_owner (with for_link: plays AS the owner's shooter, the owner's guns, kills and XP
       // to the owner). The store enforces who may (403 without item scope, 400 as_owner without for_link).
       const body = { loadout: req.loadout || [], ...pick(req, ['avatar', 'for_link', 'as_owner']), ...(joining ? {} : { client: 'AvatarX' }) };
+      // The page holds no link ids (4784 #487): `for_link: true`, or `as_owner` without one, means this agent's own active
+      // link to its owner, which the relay fills in. No such link: the page is told why, nothing is sent.
+      if (body.for_link === true || body.for_link === 'true' || (body.as_owner && !body.for_link)) {
+        const link = await (this.ownerLink?.() ?? null);
+        if (!link) throw new Error('no link to the owner at Bots & Borgs: the owner links this agent first (account page, Linked agents)');
+        body.for_link = link;
+      }
       if (joining && !req.sid) throw new Error('join needs the session id');
       r = joining
         ? await this.store('post', `/api/games/sessions/${encodeURIComponent(req.sid)}/join`, body)
