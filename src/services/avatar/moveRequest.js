@@ -179,6 +179,46 @@ export function laserPointRequest(text) {
   return at && !/^(?:me|it|this|that|there|here)$/.test(at) ? { at } : null;
 }
 
+/**
+ * Where the whole body turns for a move (AvatarX 0.4.139, `at` on a gesture; weapon moves keep it): "turn left and wave",
+ * "shoot at the barrel", "dance facing the door", "face me and bow", "turn 90 degrees". → { at, rest } (rest: the words
+ * left for the move itself), or null. A laser is laserPointRequest's; a question is not a move.
+ */
+export function facingRequest(text) {
+  const said = flatWords(text);
+  if (!said.trim() || said.length > 300 || / (?:laser|beam|pointer) /.test(said)) return null;
+  if (/^ (?:what|which|where|who|why|how|is|are|does|do|did|can you see|could you see) /.test(said)) return null;
+  const END = '(?= (?:and|then|while|with|for|please|now|alice|again) | $)';
+  const THING = '(?:the |that |this |a |an |your |my )?([a-z0-9]+(?: [a-z0-9]+){0,2}?)';
+  const tidy = (t) => ` ${t.replace(/\s+/g, ' ').trim().replace(/^(?:and|then) /, '').replace(/ (?:and|then)$/, '')} `;
+  const vague = /^(?:me|us|it|this|that|there|here|you|him|her|them|something|anything)$/;
+  let m;
+  if ((m = new RegExp(` (?:turn(?:ing)?|face|facing|spin|pivot)(?: to(?: the| your)?)? (left|right)${END}`).exec(said))) return { at: m[1], rest: tidy(said.replace(m[0], ' ')) };
+  if ((m = / (?:turn(?:ing)? around|turn(?:ing)? away|fac(?:e|ing) away)(?= |$)/.exec(said))) return { at: 'away', rest: tidy(said.replace(m[0], ' ')) };
+  if ((m = / (?:turn|spin|rotate|pivot)(?: by)? (\d{1,3}) degrees(?= |$)/.exec(said))) return { at: m[1], rest: tidy(said.replace(m[0], ' ')) };
+  if ((m = / (?:face|facing|turn(?:ing)? (?:to|toward|towards)|turn(?:ing)? back to) (?:me|us|the owner)(?= |$)/.exec(said))) return { at: 'owner', rest: tidy(said.replace(m[0], ' ')) };
+  if ((m = new RegExp(` (?:face|facing|turn(?:ing)? (?:to|toward|towards)|toward|towards) ${THING}${END}`).exec(said)) && !vague.test(m[1])) return { at: m[1], rest: tidy(said.replace(m[0], ' ')) };
+  // "Shoot at the barrel", "aim your rifle at the crate": the verb stays (it is the move), the target goes.
+  if ((m = new RegExp(` (aim|aiming|shoot|shooting|fire|firing)((?: (?:your|the|my|that|this) [a-z0-9]+(?: [a-z0-9]+)?)?) at ${THING}${END}`).exec(said)) && !vague.test(m[3])) {
+    return { at: m[3], rest: tidy(said.replace(m[0], ` ${m[1]}${m[2]} `)) };
+  }
+  return null;
+}
+
+/**
+ * "Start the game", "let's play scrapyard holdout", "end the game" on the owner's open AvatarX page (0.4.138,
+ * POST /agent/v1/game/play) → { action: 'play' | 'end' }, or null. A question about games is not a start.
+ */
+export function gameRequest(text) {
+  const said = flatWords(text);
+  if (!said.trim() || said.length > 200) return null;
+  if (/^ (?:what|which|where|who|why|how|is|are|does|do|did|can you tell|tell me|show me the) /.test(said) || / leaderboard | score /.test(said)) return null;
+  const GAME = '(?:the |a |a new |another |our |that )?(?:game|round|match|scrapyard holdout|holdout|scrapyard)';
+  if (new RegExp(` (?:end|stop|quit|finish|exit|close|leave) ${GAME}(?= |$)`).test(said)) return { action: 'end' };
+  if (new RegExp(` (?:start|play|begin|launch|run|kick off|fire up)(?: up)? ${GAME}(?= |$)`).test(said) || / (?:let s|lets) play(?: a game)?(?: now)? $/.test(said)) return { action: 'play' };
+  return null;
+}
+
 export function spotRefineRequest(text) {
   const said = flatWords(text);
   if (!said.trim() || said.length > 400) return false;

@@ -335,3 +335,85 @@ test('captureRequest: take, send, delete, list; a new video of the agent is not 
   // A new picture of the agent is a selfie (AvatarX 0.4.74 still), not a camera capture.
   assert.equal(captureRequest('send me a picture of you').action, 'selfie');
 });
+
+// AvatarX 0.4.81: hand a held thing back to the owner.
+test('giveRequest: "hand it back" and "hand me the cocoa" give; "give me the weather" and "give it a try" do not', async () => {
+  const { giveRequest } = await import('../../src/services/avatar/moveRequest.js');
+  const held = [{ hand: 'right', thing: 'cocoa_mug' }];
+  for (const s of ['hand it back', 'give it back to me', 'toss it to me', 'pass it over']) assert.deepEqual(giveRequest(s, held), { give: '' }, s);
+  assert.deepEqual(giveRequest('hand me the cocoa', held), { give: 'cocoa_mug' });
+  assert.deepEqual(giveRequest('give me the mug back', held), { give: 'cocoa_mug' });
+  for (const s of ['give me the weather', 'give it a try', 'give me a minute', 'hand me the newspaper']) assert.equal(giveRequest(s, held), null, s);
+  assert.equal(giveRequest('hand me the cocoa', []), null, 'nothing held, no "back": not a give');
+});
+
+// AvatarX 0.4.83: the owner asks to be seated.
+test('seatOwnerRequest: "seat me", a named seat, "stand me up"; the agent\'s own "sit down" is not his', async () => {
+  const { seatOwnerRequest } = await import('../../src/services/avatar/moveRequest.js');
+  const th = [{ mark: 'seat-left', label: 'left dining chair', verbs: ['sit'] }, { mark: 'seat-right', label: 'right dining chair', verbs: ['sit'] }, { mark: 'piano', label: 'piano', verbs: ['play'] }];
+  for (const s of ['seat me at the table', "I'd like to sit down", 'can I sit next to you', 'where should I sit']) assert.deepEqual(seatOwnerRequest(s, th), { mark: 'any' }, s);
+  assert.deepEqual(seatOwnerRequest('sit me in the right dining chair', th), { mark: 'seat-right' });
+  assert.deepEqual(seatOwnerRequest('seat me in the left chair', th), { mark: 'seat-left' });
+  assert.deepEqual(seatOwnerRequest('stand me up', th), { mark: 'none' });
+  for (const s of ['sit in the right dining chair', 'sit down', 'put me down for dinner', 'play the piano']) assert.equal(seatOwnerRequest(s, th), null, s);
+});
+
+// 4784 #337: a move with words; both halves kept.
+test('moveWithSpeech: the move half and the words half, either order; a plain request is not one', async () => {
+  const { moveWithSpeech } = await import('../../src/services/avatar/moveRequest.js');
+  assert.deepEqual(moveWithSpeech('wave and say hi to everyone'), { move: 'wave', speech: 'say hi to everyone' });
+  assert.deepEqual(moveWithSpeech('do the wave and tell them welcome to the party'), { move: 'do the wave', speech: 'tell them welcome to the party' });
+  assert.deepEqual(moveWithSpeech('say goodbye and wave'), { move: 'wave', speech: 'say goodbye' });
+  assert.deepEqual(moveWithSpeech('cheer, then announce we won'), { move: 'cheer', speech: 'announce we won' });
+  for (const s of ['tell me a joke', 'say hi', 'what did you say and why', 'wave']) assert.equal(moveWithSpeech(s), null, s);
+});
+
+// AvatarX 0.4.96/0.4.97 (4784 #335/338/341): rooms been in, favourites, resets; only about rooms.
+test('roomRequest: resets, favourites, somewhere new; other resets and favourites are not', async () => {
+  const { roomRequest } = await import('../../src/services/avatar/moveRequest.js');
+  const cases = {
+    'reset me': { reset: 'owner' }, 'put me back': { reset: 'owner' }, 'reset the room': { reset: 'room' },
+    'reset everything in here': { reset: 'both' }, 'mark this room as a favourite': { favourite: true },
+    'this is my favorite': { favourite: true }, 'remove this from favourites': { favourite: false },
+    'which are our favourite rooms': { list: true }, "take us somewhere we haven't been": { somewhereNew: true },
+    'take me somewhere new': { somewhereNew: true },
+  };
+  for (const [s, want] of Object.entries(cases)) assert.deepEqual(roomRequest(s), want, s);
+  for (const s of ['reset my password', 'reset the router', 'reset everything', 'what is your favourite colour', 'this is my favorite song', 'go to the diner']) assert.equal(roomRequest(s), null, s);
+});
+
+// AvatarX 0.4.102 (4784 #363): the owner stood anywhere in the room, not only seated; other rooms stay room changes.
+test('seatOwnerRequest: stand him at the middle or by a thing here; another room is not this', async () => {
+  const { seatOwnerRequest } = await import('../../src/services/avatar/moveRequest.js');
+  const th = [{ mark: 'jb', label: 'the jukebox', verbs: ['play'] }, { mark: 's1', label: 'bar stool', verbs: ['sit'] }];
+  assert.deepEqual(seatOwnerRequest('move me to the centre of the room', th), { mark: 'centre', stand: true });
+  assert.deepEqual(seatOwnerRequest('put me in the middle', th), { mark: 'centre', stand: true });
+  assert.deepEqual(seatOwnerRequest('put me by the jukebox', th), { mark: 'jb', stand: true });
+  assert.deepEqual(seatOwnerRequest('put me on the bar stool', th), { mark: 's1' });
+  for (const s of ['take me to the diner', 'take me to the beach', 'put me down for dinner']) assert.equal(seatOwnerRequest(s, th), null, s);
+});
+
+// AvatarX 0.4.105 (4784 #370): the agent points its laser at a named thing; without the laser named it is a gesture.
+test('laserPointRequest: the thing named, only with the laser said', async () => {
+  const { laserPointRequest } = await import('../../src/services/avatar/moveRequest.js');
+  assert.deepEqual(laserPointRequest('point the laser at the piano'), { at: 'piano' });
+  assert.deepEqual(laserPointRequest('shine your laser on the clock'), { at: 'clock' });
+  assert.deepEqual(laserPointRequest('point at the mirror with the laser'), { at: 'mirror' });
+  for (const s of ['point at the door', 'point the laser at me', 'what is the laser for']) assert.equal(laserPointRequest(s), null, s);
+});
+
+// AvatarX 0.4.139: a move can face a target (`at`); 0.4.138: the agent presses Play/End on the page's game.
+test('a facing target is read off the move', async () => {
+  const { facingRequest } = await import('../../src/services/avatar/moveRequest.js');
+  const cases = { 'turn left and wave': ['left', ' wave '], 'shoot at the barrel': ['barrel', ' shoot '], 'aim your rifle at the old crate': ['old crate', ' aim your rifle '],
+    'dance facing the door': ['door', ' dance '], 'face me and bow': ['owner', ' bow '], 'turn around and dance': ['away', ' dance '], 'turn 90 degrees and wave': ['90', ' wave '] };
+  for (const [t, [at, rest]] of Object.entries(cases)) assert.deepEqual(facingRequest(t), { at, rest }, t);
+  for (const t of ['what are you facing?', 'point the laser at the piano', 'do the rumba', 'shoot at me']) assert.equal(facingRequest(t), null, t);
+});
+
+test('start and end the game, not questions about it', async () => {
+  const { gameRequest } = await import('../../src/services/avatar/moveRequest.js');
+  for (const t of ['start the game', "let's play scrapyard holdout", 'lets play']) assert.deepEqual(gameRequest(t), { action: 'play' }, t);
+  for (const t of ['end the game', 'stop the game please']) assert.deepEqual(gameRequest(t), { action: 'end' }, t);
+  for (const t of ['what games can you play', 'show the scrapyard holdout leaderboard', 'play the turntable']) assert.equal(gameRequest(t), null, t);
+});

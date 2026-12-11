@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -4615,7 +4615,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       .filter(p => p.path.startsWith(root) && p.path.endsWith('.glb'));
   }
 
-  async playClip({ item, clip, asked = '', seconds = null, avoid = null }) {
+  async playClip({ item, clip, asked = '', seconds = null, avoid = null, at = null }) {
     const picked = await this.chooseClip({ item, clip, asked, avoid });
     if (picked.error) return { success: false, error: picked.error };
     const { choice, entry, rel } = picked;
@@ -4636,13 +4636,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const [name] = await pushClipsToAvatarX([{ file: path.join(this.vrmDir(), 'animations', rel) }]).then(r => (Array.isArray(r) ? r : []));
       if (name) {
         let took = null;
-        avatarx = await playOnAvatarX(name, total ? { seconds: total, onAnswer: (r) => { took = r; } } : {});
+        avatarx = await playOnAvatarX(name, { ...(total ? { seconds: total, onAnswer: (r) => { took = r; } } : {}), ...(at ? { at } : {}) });
         // An AvatarX that plays a clip once (before it takes `seconds`): played again as each pass ends.
         if (avatarx === 'played' && total > one && !(Number(took?.seconds) > 0)) this.repeatOnAvatarX(name, one, total, playOnAvatarX);
       }
     } catch (e) { this.logger.warn(`botsandborgs: AvatarX did not play ${choice.file.label}: ${e.message}`); avatarx = 'failed'; }
     const places = [pages ? `in my 3D playground${pages > 1 ? ` (${pages} pages open)` : ''}` : null, avatarx === 'played' ? 'in AvatarX' : null].filter(Boolean);
-    this.logger.info(`botsandborgs: playing ${choice.file.label} on ${pages} page(s), AvatarX ${avatarx}`);
+    this.logger.info(`botsandborgs: playing ${choice.file.label} on ${pages} page(s), AvatarX ${avatarx}${at ? `, facing ${at}` : ''}`);
     if (!places.length && avatarx === 'failed') return { success: false, error: `I couldn't play ${choice.file.label}: AvatarX refused it and no 3D page is open.`, clip: choice.file.label };
     return { success: true, clip: choice.file.label, pages, avatarx,
       result: places.length ? `Doing ${choice.file.label} now, ${places.join(' and ')}.` : `${choice.file.label} is ready, but my 3D body isn't open anywhere: open the 3D playground (or AvatarX) and ask again.` };
@@ -4810,6 +4810,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         return /no page/i.test(r.error || '') ? 'Open the AvatarX page and I can point the laser.' : `I couldn't point at the ${aim.at}: ${r.error || 'the page did not say why'}.`;
       }
     }
+    // "Start the game" / "end the game" (AvatarX 0.4.138): the page presses its own Play or End, then asks the store relay.
+    const game = inMeeting ? null : gameRequest(said);
+    if (game) {
+      const { gameOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const r = await gameOnAvatarX(game.action, this.avatarxOpts).catch(e => ({ error: e.message }));
+      this.logger.info(`botsandborgs: game ${game.action} on AvatarX: ${JSON.stringify(r)?.slice(0, 200)}`);
+      if (r && !r.error) return game.action === 'end' ? 'Ending the game.' : 'Starting the game.';
+      if (r) return /no page|not open|closed/i.test(r.error) ? 'Open the AvatarX page and I can start the game.' : `The game did not ${game.action === 'end' ? 'end' : 'start'}: ${r.error}.`;
+    }
     // Rooms and resets (AvatarX 0.4.96/0.4.97): favourites, somewhere new, reset him or the room. Own page only.
     const rooms = inMeeting ? null : roomRequest(said);
     if (rooms) {
@@ -4849,16 +4858,22 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         if (r.success) return { moving: r.clip || alone.label || 'dance', speech: both.speech };
       }
     }
-    const ask = moveRequest(text, { labels, recent });
+    // "Turn left and wave", "dance facing the door" (AvatarX 0.4.139): the move is read without the facing, which goes as `at`.
+    // A clip that is itself the turn ("Turn Left 90" for "turn left and wave") is read from the whole words, with no `at`:
+    // the body would turn twice.
+    const facing = inMeeting ? null : facingRequest(text);
+    const bare = facing ? (moveRequest(facing.rest, { labels, recent }) || moveRequest(`do the ${facing.rest.trim().replace(/^(?:do (?:the|a|an) )/, '')}`, { labels, recent })) : null;
+    const ask = bare || moveRequest(text, { labels, recent });
+    const at = bare ? facing.at : null;
     if (!ask) return place;
     this.logger.info(`botsandborgs: a move read directly: ${JSON.stringify(ask)}`);
     if (ask.kind === 'list') {
       const dances = this.danceLabels(files);
       return dances.length ? `I can do ${dances.length > 1 ? `${dances.slice(0, -1).join(', ')} and ${dances.at(-1)}` : dances[0]}. Which one?` : "I don't own a dance yet.";
     }
-    const r = ask.kind === 'named' ? await this.playClip({ clip: ask.label, asked: text, seconds: ask.seconds })
-      : ask.kind === 'again' ? await this.playClip({ clip: recent.label, seconds: ask.seconds })
-        : await this.playClip({ ...(ask.kind === 'another' || !this.moveContent(text.replace(/\bdanc\w*/gi, ' ')) ? { clip: 'dance' } : {}), asked: ask.kind === 'another' ? 'dance' : text, seconds: ask.seconds, avoid: recent?.label || null });
+    const r = ask.kind === 'named' ? await this.playClip({ clip: ask.label, asked: text, seconds: ask.seconds, at })
+      : ask.kind === 'again' ? await this.playClip({ clip: recent.label, seconds: ask.seconds, at })
+        : await this.playClip({ ...(ask.kind === 'another' || !this.moveContent(text.replace(/\bdanc\w*/gi, ' ')) ? { clip: 'dance' } : {}), asked: ask.kind === 'another' ? 'dance' : text, seconds: ask.seconds, avoid: recent?.label || null, at });
     if (!r.success) return r.error;
     const did = r.avatarx === 'played' || r.pages ? `Doing the ${r.clip}.` : r.result;
     return place ? `${place} ${did}` : did;
@@ -5434,7 +5449,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const { playOnAvatarX } = await import('../../services/avatar/avatarx.js');
       await swap(item.fire);
       // Weapons v2: the weapon's own fire clip (store 0.98), else the v1 blaster clip.
-      await playOnAvatarX(owned.find(i => i.prop === item.fire)?.fire || 'blaster-fire');
+      // "Shoot at the barrel" (AvatarX 0.4.139): the body turns to it for the shot, and a weapon move keeps the facing.
+      const facing = facingRequest(said);
+      await playOnAvatarX(owned.find(i => i.prop === item.fire)?.fire || 'blaster-fire', facing ? { at: facing.at } : {});
       return `Fired the ${spoken(owned.find(i => i.prop === item.fire)?.name || item.fire)}.`;
     }
     const wear = wearRequest(said, room.props || [], room.worn || []);
