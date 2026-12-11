@@ -546,3 +546,12 @@ test('games and leaderboard: the store\'s board with where this agent stands', a
   assert.match(r.result, /1\. Collector 2: 900 \(3 waves, won\)/);
   assert.match(r.result, /Me: level 2 \(Scout\), 600 XP, #2 on this board/);
 });
+
+test('effective stats: only what a part changed is said; a stock gun adds nothing', async () => {
+  const { effectiveLine } = await import('../../src/services/store/storeItems.js');
+  assert.equal(effectiveLine({ magazine: 30, range_m: 350, range_mult: 1, recoil_mult: 1, spread_mult: 1, sound_db: -0, zoom: 1 }), '');
+  assert.equal(effectiveLine({ range_m: 420, range_mult: 1.2, spread_mult: 0.85, recoil_mult: 1, sound_db: -12, zoom: 4 }), 'range 420 m (+20%), spread -15%, 4× zoom, -12 dB');
+  const { p } = plugin({ items: [view('S1', { attachments: [{ socket: 'rail', def: { name: 'Red Dot' }, serial: 'P1' }], stats: { magazine: 45, range_m: 420, range_mult: 1.2, spread_mult: 1, recoil_mult: 1, zoom: 1 } })] });
+  const r = await p.items().command({ item: 'S1' });
+  assert.match(r.result, /Attachments: Red Dot on rail\. With them: range 420 m \(\+20%\), 45-round magazine\./);
+});

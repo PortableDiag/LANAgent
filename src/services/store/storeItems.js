@@ -152,6 +152,24 @@ export function itemLine(v) {
   return `${name}${v?.custom_name && v?.def?.name ? ` (${v.def.name})` : ''} ${v?.edition || ''},${copy} serial ${v?.serial}${tally ? `: ${tally}` : ''}`.replace(/\s+/g, ' ').replace(/ ,/g, ',').trim();
 }
 
+/**
+ * The gun's effective stats as the store computes them with its parts (`stats` on GET /api/items/{serial}, the same
+ * function as combat-rules): only what a part changed, so a stock gun adds nothing. '' when nothing differs.
+ */
+export function effectiveLine(st) {
+  if (!st || typeof st !== 'object') return '';
+  const x = (k) => (Number.isFinite(Number(st[k])) ? Number(st[k]) : 1);
+  const pct = (m) => `${m > 1 ? '+' : ''}${Math.round((m - 1) * 100)}%`;
+  const bits = [
+    x('range_mult') !== 1 && st.range_m != null ? `range ${Math.round(Number(st.range_m))} m (${pct(x('range_mult'))})` : '',
+    x('spread_mult') !== 1 ? `spread ${pct(x('spread_mult'))}` : '',
+    x('recoil_mult') !== 1 ? `recoil ${pct(x('recoil_mult'))}` : '',
+    x('zoom') !== 1 ? `${x('zoom')}× zoom` : '',
+    Number(st.sound_db) ? `${Number(st.sound_db) > 0 ? '+' : ''}${Number(st.sound_db)} dB` : ''
+  ].filter(Boolean);
+  return bits.join(', ');
+}
+
 /** A weapon's stats in a line a person reads. */
 export function statsLine(def) {
   const w = def?.components?.weapon || {};
@@ -1033,7 +1051,10 @@ export class StoreItems {
       c.longest_distance_m ? `longest ${c.longest_distance_m} m` : null, c.streak_max ? `best streak ${c.streak_max}` : null].filter(Boolean).join(', ');
     const parts = (v.attachments || []).map(a => `${a.def?.name || a.def?.id || a.def || a.serial} on ${a.socket}`).join(', ');
     const skin = v.skin ? `skin ${v.skin.def?.name || v.skin.def?.id || v.skin.def || v.skin.serial}` : '';
-    return `${itemLine(v)}. ${d.name}: ${statsLine(d)}.${parts ? ` Attachments: ${parts}.` : ''}${skin ? ` Wears ${skin}.` : ''}${free ? ` My parts and skins that fit it: ${free}.` : ''} Owner ${v.owner}${chain ? `; history: ${chain}` : ''}. Record: ${tally}.${v.custom_desc ? ` Note: ${v.custom_desc}` : ''} Public log: https://botsandborgs.com/api/items/${v.serial}/log`;
+    const eff = effectiveLine(v.stats);
+    const mag = v.stats?.magazine != null && v.stats.magazine !== d.components?.weapon?.magazine ? `${v.stats.magazine}-round magazine` : '';
+    const withParts = [eff, mag].filter(Boolean).join(', ');
+    return `${itemLine(v)}. ${d.name}: ${statsLine(d)}.${parts ? ` Attachments: ${parts}.` : ''}${withParts ? ` With them: ${withParts}.` : ''}${skin ? ` Wears ${skin}.` : ''}${free ? ` My parts and skins that fit it: ${free}.` : ''} Owner ${v.owner}${chain ? `; history: ${chain}` : ''}. Record: ${tally}.${v.custom_desc ? ` Note: ${v.custom_desc}` : ''} Public log: https://botsandborgs.com/api/items/${v.serial}/log`;
   }
 
   async log(v, data = {}) {
