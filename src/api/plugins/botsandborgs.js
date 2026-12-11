@@ -4942,6 +4942,26 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     return 'You are on screen in your own 3D body, and it really moves.' + (dances.length ? ` Dances you can do: ${dances.join(', ')}.` : '') + (moves.length ? ` Other moves: ${moves.join(', ')}.` : '') + (places.length ? ` Places you can stand in: ${places.join('; ')}.` : '');
   }
 
+  /** A filmed video to the owner's Telegram ("me") or texted to a person. → v. */
+  async sendFilmed({ v, label, to, words, model }) {
+    const filename = `${String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.mp4`;
+    if (/^(me|owner|myself)$/i.test(to)) {
+      const tg = this.agent?.interfaces?.get?.('telegram');
+      if (!tg?.bot?.telegram?.sendVideo || !tg.authorizedUserId) throw new Error("Telegram isn't connected");
+      await tg.bot.telegram.sendVideo(tg.authorizedUserId, { source: v.video, filename },
+        { caption: words ? `${label} (${model.name || 'me'}): "${words.slice(0, 900)}"` : `${label} (${model.name || 'me'})`, supports_streaming: true, width: v.width, height: v.height, duration: Math.round(v.seconds) });
+    } else {
+      const tx = this.agent?.apiManager?.apis?.get?.('textx');
+      const textx = tx?.instance || tx;
+      if (!textx?.execute) throw new Error("I can't text right now");
+      const r = await textx.execute({ action: 'send', to, text: '', _context: { originalInput: `send ${to} the video`,
+        attachedFile: { filename, mimeType: 'video/mp4', size: v.video.length, base64: v.video.toString('base64') } } });
+      if (!r?.success) throw new Error(r?.error || 'the text failed');
+    }
+    this.logger.info(`botsandborgs: sent a video of ${label} to ${to} (${v.seconds}s, ${(v.bytes / 1048576).toFixed(1)} MB)${words ? `, saying: "${words.slice(0, 300)}"` : ''}`);
+    return v;
+  }
+
   /**
    * A video of this agent's own 3D body doing an owned clip, sent to the owner on Telegram (or texted to someone).
    * Rendered here (services/avatar/clipVideo.js); a long routine takes a minute or two, so the answer comes at once
@@ -5027,25 +5047,23 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const scene = set ? null : await this.backgroundFor(asked, camera ? { namedOnly: true, wide: true } : {});
       if (camera) this.logger.info(`botsandborgs: filming with the camera move ${camera.id}`);
       if (scene) this.logger.info(`botsandborgs: filming in front of ${path.basename(scene)}${framing !== 'full' ? `, ${framing} framing` : ''}`);
+      // A weapon on the worn body is filmed by AvatarX (2026-12-10: this renderer sent the owner a 6 s near-still of the
+      // AKM; AvatarX's POST /agent/v1/video plays the store's fitted clips, fitted gun and sounds, full framing). A model
+      // named in the request is not on the page by id, so it keeps this renderer.
+      if (weapon && !namedModel && !this.renderVideo) {
+        const line = words || `Here's my ${weapon.name}.`;
+        const audio = voice?.audio || (await this.agent?.ttsService?.generateSpeech?.(line, { source: 'video' }))?.buffer;
+        if (!audio?.length) throw new Error("I couldn't make the voice line the video needs");
+        const { weaponVideoOnAvatarX } = await import('../../services/avatar/avatarx.js');
+        const base = String(weapon.clip).replace(/-(?:standing|walking-aim|crouching|prone)-.*$/, '');
+        const r = await weaponVideoOnAvatarX({ base, audio, role: ['assistant', 'personal', 'public'].includes(role) ? role : 'assistant' });
+        this.logger.info(`botsandborgs: AvatarX filmed ${weapon.name}: ${r.moves.join(' → ')}`);
+        return this.sendFilmed({ v: { video: r.video, bytes: r.bytes, seconds: '?' }, label, to, words, model });
+      }
       const v = await (this.renderVideo || renderClipVideo)({ modelPath: path.join(this.vrmDir(), model.file), look: model.look || (await this.avatarLooks().catch(() => ({})))[model.id] || null,
         clipPath: weapon ? weapon.clipPath : await this.clipFileFor(model.id, rel), ...(weapon?.sounds?.length ? { sounds: weapon.sounds } : {}),
         loop: !!entry.loop, prop: weapon ? null : entry.prop || null, props: weapon ? [weapon.holding] : this.propPaths(await this.propsForBody(entry.props, { asked, scene, modelId: model.id })), framing, ...(camera ? { camera } : {}), ...(voice ? { voice } : {}), ...(set || {}), ...(scene ? { backgroundPath: scene } : {}) });
-      const filename = `${String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.mp4`;
-      if (/^(me|owner|myself)$/i.test(to)) {
-        const tg = this.agent?.interfaces?.get?.('telegram');
-        if (!tg?.bot?.telegram?.sendVideo || !tg.authorizedUserId) throw new Error("Telegram isn't connected");
-        await tg.bot.telegram.sendVideo(tg.authorizedUserId, { source: v.video, filename },
-          { caption: words ? `${label} (${model.name || 'me'}): "${words.slice(0, 900)}"` : `${label} (${model.name || 'me'})`, supports_streaming: true, width: v.width, height: v.height, duration: Math.round(v.seconds) });
-      } else {
-        const tx = this.agent?.apiManager?.apis?.get?.('textx');
-        const textx = tx?.instance || tx;
-        if (!textx?.execute) throw new Error("I can't text right now");
-        const r = await textx.execute({ action: 'send', to, text: '', _context: { originalInput: `send ${to} the video`,
-          attachedFile: { filename, mimeType: 'video/mp4', size: v.video.length, base64: v.video.toString('base64') } } });
-        if (!r?.success) throw new Error(r?.error || 'the text failed');
-      }
-      this.logger.info(`botsandborgs: sent a video of ${label} to ${to} (${v.seconds}s, ${(v.bytes / 1048576).toFixed(1)} MB)${words ? `, saying: "${words.slice(0, 300)}"` : ''}`);
-      return v;
+      return this.sendFilmed({ v, label, to, words, model });
     })();
     const who = /^(me|owner|myself)$/i.test(to) ? 'you' : to;
     if (wait === true || wait === 'true') {

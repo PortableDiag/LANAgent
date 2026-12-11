@@ -880,6 +880,41 @@ export async function selfieOnAvatarX({ room = null, framing = 'portrait', role 
 }
 
 /**
+ * A weapon's demo sequence from the clips on the page (the store's "Playing a weapon": draw, aim, shots, reload, and
+ * walking aim when the gun has it; an RPG-style kit's `raise` plays between idle and aim, 3910 #8869). `base` is the
+ * clip prefix, e.g. "weapon-akm-rifle". → [names] (first is the start), or [] when the page lacks aim or a shot.
+ */
+export function weaponSequence(base, animations = []) {
+  const have = new Set(animations);
+  const st = (m) => `${base}-standing-${m}`, wk = (m) => `${base}-walking-aim-${m}`;
+  const shot = have.has(st('fire')) ? st('fire') : have.has(st('auto')) ? st('auto') : '';
+  if (!have.has(st('aim')) || !shot) return [];
+  const single = have.has(st('raise')); // a launcher fires once per load
+  const seq = [st('draw'), st('raise'), st('aim'), shot, ...(single ? [] : [shot, shot]), st('reload'), ...(single ? [st('aim')] : []), shot];
+  const walkShot = have.has(wk('fire')) ? wk('fire') : have.has(wk('auto')) ? wk('auto') : '';
+  if (have.has(wk('aim')) && walkShot) seq.push(wk('aim'), walkShot);
+  return seq.filter(n => have.has(n));
+}
+
+/**
+ * A video of the role's avatar using one weapon, rendered by AvatarX (POST /agent/v1/video, full framing so the hands
+ * and gun stay in shot; the page plays the fitted clips, the fitted gun model and its sounds per the store's contract).
+ * The page has no voice of its own, so a line is always given (audio: an mp3 Buffer). → { video, bytes } or throws.
+ */
+export async function weaponVideoOnAvatarX({ base, audio, role = 'assistant', ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) throw new Error('AvatarX is not connected');
+  const st = await call('GET', '/agent/v1/state');
+  const seq = weaponSequence(base, st?.animations || []);
+  if (!seq.length) throw new Error(`the page has no aim and fire clips for ${base}`);
+  const body = { name: seq[0], then: seq.slice(1), framing: 'full', role, ...(audio?.length ? { audio_b64: Buffer.from(audio).toString('base64') } : {}) };
+  const r = await call('POST', '/agent/v1/video', JSON.stringify(body), 'application/json', { raw: true });
+  const video = Buffer.isBuffer(r?.data) ? r.data : r?.data ? Buffer.from(r.data) : null;
+  if (!video?.length || !/video|mp4|octet/.test(String(r?.type || 'video/mp4'))) throw new Error(`AvatarX answered without a video${r?.type ? ` (${r.type})` : ''}`);
+  return { video, bytes: video.length, moves: seq };
+}
+
+/**
  * Does the role's body hold the camera phone? Its own fit says so; else the pack's list of bodies it does not fit (a
  * hand too small for the full-size phone) says not; else the prop's own clips. Same rule as AvatarX's plugin 0.2.30.
  */

@@ -555,3 +555,30 @@ test('effective stats: only what a part changed is said; a stock gun adds nothin
   const r = await p.items().command({ item: 'S1' });
   assert.match(r.result, /Attachments: Red Dot on rail\. With them: range 420 m \(\+20%\), 45-round magazine\./);
 });
+
+test('every avatar on the page gets its fitted grips, not only the worn one; a body the store cannot fit is named', async () => {
+  const V = Buffer.from('fire-vrma');
+  const rifle = { ...def, id: 'akm-rifle', components: { weapon: { class: 'ranged' } }, clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', vrma: `${sha(V)}.vrma` } } } };
+  const { p } = plugin({ items: [{ ...view('R1'), def: rifle }] });
+  const base = p.api;
+  const fitted = (b) => ({ status: 'available', handling_version: 1, props: [{ prop: 'akm-rifle', fitted: true, fit_current: true, keep_on: { hand: 'right', placements: { standard: { bone: 'rightHand' } } },
+    placements: { 'weapon-akm-rifle-standing-fire': { standard: { bone: 'rightHand', position: [0, 0, 0.1] } } } }],
+    clips: { 'standing-fire': { standard: { clip: 'weapon-akm-rifle-standing-fire', fitted_url: `/api/account/items/R1/handling/fit-${b}/weapon-akm-rifle-standing-fire.vrma` } } } });
+  p.api = async (m, route, o) => {
+    const b = /\/handling\?avatar=fit-([A-Z0-9]+)$/.exec(route)?.[1];
+    if (b === 'WORN' || b === 'OTHER') return fitted(b);
+    if (b === 'CUSTOM') return { status: 'pending', props: [] };
+    return base(m, route, o);
+  };
+  p.fetchLive = async (url) => ({ status: 200, data: /handling\//.test(url) ? Buffer.from(url) : /download$/.test(url) ? glb : /vrma$/.test(url) ? V : ogg, headers: {} });
+  const page = { active: 'a1', avatars: [{ id: 'a1', name: 'Worn', sha256: 'WORN' }, { id: 'a2', name: 'Other', sha256: 'OTHER' }, { id: 'a3', name: 'Same file', sha256: 'WORN' }, { id: 'a4', name: 'Custom', sha256: 'CUSTOM' }], props: [] };
+  const ax = [], logs = [];
+  p.logger = { ...p.logger, info: (t) => logs.push(t), warn() {}, debug() {} };
+  p.items()._caller = async (method, route, body) => { ax.push([method, route, body]); return method === 'GET' ? page : {}; };
+  await p.items().sync();
+  const sentFor = ax.filter(c => /animations\?name=weapon-akm-rifle-standing-fire&for=/.test(c[1])).map(c => c[1].split('for=')[1]);
+  assert.deepEqual(sentFor.sort(), ['OTHER', 'WORN'], 'each fitted body once; a second name for the same file is not fetched twice');
+  const attach = JSON.parse(ax.filter(c => c[0] === 'POST' && /props\?name=akm-rifle$/.test(c[1]) && typeof c[2] === 'string').pop()[2]);
+  assert.deepEqual(Object.keys(attach.fits).sort(), ['OTHER', 'WORN']);
+  assert.ok(logs.some(t => /fitted on 2 of 3 page avatars; no fit for Custom/.test(t)), logs.join('\n'));
+});

@@ -610,10 +610,22 @@ export class StoreItems {
     const hold = items.length ? await this.blasterHold() : BLASTER_HOLD;
     const state = items.length ? await call('GET', '/agent/v1/state').catch(() => null) : null;
     const active = (state?.avatars || []).find(a => a?.id === state?.active) || {};
-    const body = active.sha256 || '';
+    // Every avatar on the page, the worn one first (owner order, 4784 #491): a model switched to later must already hold
+    // its fitted grips. One body file once, whatever its names. A body the store cannot fit answers no fit and is skipped.
+    const bodies = [active, ...(state?.avatars || []).filter(a => a?.id !== active.id)]
+      .filter((a, i, all) => a?.sha256 && all.findIndex(b => b?.sha256 === a.sha256) === i);
     for (const v of items) {
       const name = itemPropName(v, items);
-      const fitted = await this.fitted(v, body, call, sent[v.serial]?.fitted || {}, active.store || '').catch(e => { this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling not read: ${e.message}`); return null; });
+      let fitted = null;
+      const noFit = [];
+      for (const a of bodies) {
+        const f = await this.fitted(v, a.sha256, call, { ...(sent[v.serial]?.fitted || {}), ...(fitted?.sent || {}) }, a.store || '')
+          .catch(e => { this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling for ${a.name || a.id} not read: ${e.message}`); return null; });
+        if (!f) continue;
+        if (!f.fits) noFit.push(a.name || a.id);
+        fitted = { fits: f.fits || fitted?.fits ? { ...(fitted?.fits || {}), ...(f.fits || {}) } : null, sent: { ...(fitted?.sent || {}), ...(f.sent || {}) } };
+      }
+      if (fitted) fitted.unfit = noFit;
       const attach = itemAttach(v, hold, fitted?.fits);
       const was = sent[v.serial];
       // The page holds the prop without the handling we sent (stored by a page older than 0.4.125, which dropped keys
@@ -623,7 +635,11 @@ export class StoreItems {
       const key = sha(Buffer.from(JSON.stringify([v.def?.sha256 || '', attach])));
       const clips = await this.clipsToAvatarX(v, call, was?.clips || {});
       const fx = await this.fxToAvatarX(v, name, call, state);
-      const extra = { clips, fitted: fitted?.sent || was?.fitted || {}, fx, ...(was?.resentAt ? { resentAt: was.resentAt } : {}) };
+      const unfit = fitted?.unfit || was?.unfit || [];
+      if (fitted && JSON.stringify(unfit) !== JSON.stringify(was?.unfit || [])) {
+        this.p.logger.info(`botsandborgs: item ${v.serial}: fitted on ${bodies.length - unfit.length} of ${bodies.length} page avatars${unfit.length ? `; no fit for ${unfit.join(', ')}` : ''}`);
+      }
+      const extra = { clips, fitted: fitted?.sent || was?.fitted || {}, fx, unfit, ...(was?.resentAt ? { resentAt: was.resentAt } : {}) };
       if (was?.key === key && was?.prop === name && !stale) { out[v.serial] = { ...was, ...extra }; continue; }
       if (stale) extra.resentAt = Date.now();
       try {
