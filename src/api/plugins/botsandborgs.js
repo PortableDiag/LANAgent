@@ -5056,7 +5056,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         if (!audio?.length) throw new Error("I couldn't make the voice line the video needs");
         const { weaponVideoOnAvatarX } = await import('../../services/avatar/avatarx.js');
         const base = String(weapon.clip).replace(/-(?:standing|walking-aim|crouching|prone)-.*$/, '');
-        const r = await weaponVideoOnAvatarX({ base, audio, role: ['assistant', 'personal', 'public'].includes(role) ? role : 'assistant' });
+        const r = await weaponVideoOnAvatarX({ base, audio, role: ['assistant', 'personal', 'public'].includes(role) ? role : 'assistant', walk: /\bwalk(?:s|ing)?\b/i.test(String(moves)) });
         this.logger.info(`botsandborgs: AvatarX filmed ${weapon.name}: ${r.moves.join(' → ')}`);
         return this.sendFilmed({ v: { video: r.video, bytes: r.bytes, seconds: '?' }, label, to, words, model });
       }

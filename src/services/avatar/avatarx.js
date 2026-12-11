@@ -881,10 +881,10 @@ export async function selfieOnAvatarX({ room = null, framing = 'portrait', role 
 
 /**
  * A weapon's demo sequence from the clips on the page (the store's "Playing a weapon": draw, aim, shots, reload, and
- * walking aim when the gun has it; an RPG-style kit's `raise` plays between idle and aim, 3910 #8869). `base` is the
+ * walking aim only when asked; an RPG-style kit's `raise` plays between idle and aim, 3910 #8869). `base` is the
  * clip prefix, e.g. "weapon-akm-rifle". → [names] (first is the start), or [] when the page lacks aim or a shot.
  */
-export function weaponSequence(base, animations = []) {
+export function weaponSequence(base, animations = [], { walk = false } = {}) {
   const have = new Set(animations);
   const st = (m) => `${base}-standing-${m}`, wk = (m) => `${base}-walking-aim-${m}`;
   const shot = have.has(st('fire')) ? st('fire') : have.has(st('auto')) ? st('auto') : '';
@@ -892,7 +892,9 @@ export function weaponSequence(base, animations = []) {
   const single = have.has(st('raise')); // a launcher fires once per load
   const seq = [st('draw'), st('raise'), st('aim'), shot, ...(single ? [] : [shot, shot]), st('reload'), ...(single ? [st('aim')] : []), shot];
   const walkShot = have.has(wk('fire')) ? wk('fire') : have.has(wk('auto')) ? wk('auto') : '';
-  if (have.has(wk('aim')) && walkShot) seq.push(wk('aim'), walkShot);
+  // Walking aim plays in place on the page (legs step, the body stays): in a still camera it reads as walking
+  // backwards (the owner, 2026-12-10). Only when walking was asked for.
+  if (walk && have.has(wk('aim')) && walkShot) seq.push(wk('aim'), walkShot);
   return seq.filter(n => have.has(n));
 }
 
@@ -901,11 +903,11 @@ export function weaponSequence(base, animations = []) {
  * and gun stay in shot; the page plays the fitted clips, the fitted gun model and its sounds per the store's contract).
  * The page has no voice of its own, so a line is always given (audio: an mp3 Buffer). → { video, bytes } or throws.
  */
-export async function weaponVideoOnAvatarX({ base, audio, role = 'assistant', ...opts } = {}) {
+export async function weaponVideoOnAvatarX({ base, audio, role = 'assistant', walk = false, ...opts } = {}) {
   const call = await connect(opts);
   if (!call) throw new Error('AvatarX is not connected');
   const st = await call('GET', '/agent/v1/state');
-  const seq = weaponSequence(base, st?.animations || []);
+  const seq = weaponSequence(base, st?.animations || [], { walk });
   if (!seq.length) throw new Error(`the page has no aim and fire clips for ${base}`);
   const body = { name: seq[0], then: seq.slice(1), framing: 'full', role, ...(audio?.length ? { audio_b64: Buffer.from(audio).toString('base64') } : {}) };
   const r = await call('POST', '/agent/v1/video', JSON.stringify(body), 'application/json', { raw: true });

@@ -4,10 +4,11 @@ import { weaponSequence } from '../../src/services/avatar/avatarx.js';
 
 const moves = (base, list) => list.map(m => `${base}-${m}`);
 
-test('a gun: draw, aim, three shots, reload, a shot, then walking aim and a walking shot', () => {
+test('a gun: draw, aim, three shots, reload, a shot; walking aim and a walking shot only when walking is asked', () => {
   const b = 'weapon-akm-rifle';
   const page = moves(b, ['standing-draw', 'standing-aim', 'standing-auto', 'standing-reload', 'walking-aim-aim', 'walking-aim-auto', 'standing-idle']);
-  assert.deepEqual(weaponSequence(b, page), moves(b, ['standing-draw', 'standing-aim', 'standing-auto', 'standing-auto', 'standing-auto', 'standing-reload', 'standing-auto', 'walking-aim-aim', 'walking-aim-auto']));
+  assert.deepEqual(weaponSequence(b, page), moves(b, ['standing-draw', 'standing-aim', 'standing-auto', 'standing-auto', 'standing-auto', 'standing-reload', 'standing-auto']));
+  assert.deepEqual(weaponSequence(b, page, { walk: true }).slice(-2), moves(b, ['walking-aim-aim', 'walking-aim-auto']));
 });
 
 test('fire wins over auto; no walking clips, no walking part', () => {
