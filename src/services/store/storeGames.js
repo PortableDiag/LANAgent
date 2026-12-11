@@ -35,6 +35,7 @@ export class StoreGames {
     Object.assign(this, { caller, api, key, ownerLink, logger, sleep });
     this.busy = false;
     this.stopped = false;
+    this.joined = new Set();
   }
 
   async store(method, route, body) {
@@ -45,6 +46,11 @@ export class StoreGames {
   async start(call, req) {
     const game = req.game || 'scrapyard-holdout';
     const joining = req.kind === 'join';
+    // A join is answered once: the page keeps its request up while the game runs.
+    if (joining && req.id) {
+      if (this.joined.has(req.id)) return String(req.sid || '');
+      this.joined.add(req.id);
+    }
     let r;
     try {
       // The page's own choices pass as asked: avatar (whose body plays), for_link (an agent starting for its owner: the
@@ -128,6 +134,9 @@ export class StoreGames {
         return;
       }
       if (req.kind === 'start' || !g?.live) return; // a new game replaced this one, or the page went away
+      // AvatarX 0.4.136 (4784 #489): once a game is live the page may ask to join the owner's player to it (s2, the
+      // owner's guns). Each join request is answered once; the same session keeps playing in this loop.
+      if (req.kind === 'join' && !this.joined.has(req.id)) await this.start(call, { ...req, sid: req.sid || sid });
       await this.sleep(EVENTS_EVERY_MS);
     }
   }

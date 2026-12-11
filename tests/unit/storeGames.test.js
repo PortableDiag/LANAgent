@@ -112,3 +112,22 @@ test('for_link true or as_owner alone: the relay fills in its own link; with no 
   assert.equal(s3.seen.length, 0, 'nothing sent without a link');
   assert.match(p3.posted[0].body.error, /no link to the owner/);
 });
+
+test('a join the page sends while its game is live (AvatarX 0.4.136) is answered once and the game keeps playing', async () => {
+  const start = { id: 'r1', kind: 'start', loadout: ['itm_A1'], for_link: true };
+  const join = { id: 'r2', kind: 'join', sid: 'gs1', loadout: ['itm_O1'], as_owner: true, for_link: true };
+  const { call, posted } = page({ games: [{ request: start, live: false }, { request: join, live: true, sid: 'gs1' }, { request: join, live: true, sid: 'gs1' }, { request: join, live: true, sid: 'gs1' }, { request: { id: 'r3', kind: 'end', sid: 'gs1' }, live: true, sid: 'gs1' }, { request: null, live: false }], events: [{ seq: 1, kind: 'shot', serial: 'itm_A1' }] });
+  const { api, seen } = store({
+    'post /api/games/scrapyard-holdout/sessions': { session: { id: 'gs1', shooter: 's1' } },
+    'post /api/games/sessions/gs1/join': { session: { id: 'gs1', shooter: 's2' }, guns: [{ serial: 'itm_O1', shooter: 's2' }] },
+    'post /api/games/sessions/gs1/events': { last_accepted_seq: 1, status: 'open' },
+    'post /api/games/sessions/gs1/end': { status: 'ended', result: { score: 50 } }
+  });
+  await new StoreGames({ caller: async () => call, api, key: async () => 'bnba_k', ownerLink: async () => 'lnk_mine', logger: quiet, sleep: async () => {} }).round();
+  const joins = seen.filter(x => x.route.endsWith('/join'));
+  assert.equal(joins.length, 1, 'answered once');
+  assert.deepEqual(joins[0].body, { loadout: ['itm_O1'], for_link: 'lnk_mine', as_owner: true });
+  const toPage = posted.filter(x => x.route === '/agent/v1/game').map(x => x.body);
+  assert.equal(toPage.find(b => b.request === 'r2').session.session.shooter, 's2', 'the store\'s join answer whole');
+  assert.ok(seen.some(x => x.route.endsWith('/end')), 'the same game played to its end');
+});
