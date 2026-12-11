@@ -79,3 +79,18 @@ test('restarted mid-game: an open store session carries on from the page; nothin
   await new StoreGames({ caller: async () => null, api: async () => { asked = true; }, key: async () => 'k', logger: quiet }).round();
   assert.equal(asked, false);
 });
+
+test('a join and an as-owner start pass the page\'s own fields; nothing the page did not set is sent', async () => {
+  const join = { id: 'r9', kind: 'join', sid: 'gs7', loadout: ['itm_P1'], avatar: 'fit-abc', for_link: 'lnk_1', as_owner: true };
+  const { call, posted } = page({ games: [{ request: join, live: false }, { request: null, live: false }] });
+  const { api, seen } = store({ 'post /api/games/sessions/gs7/join': { session: { id: 'gs7', shooter: 's2' }, guns: [] }, 'post /api/games/sessions/gs7/events': { status: 'open' } });
+  const g = new StoreGames({ caller: async () => call, api, key: async () => 'bnba_k', logger: quiet, sleep: async () => {} });
+  await g.round();
+  assert.deepEqual(seen[0], { method: 'post', route: '/api/games/sessions/gs7/join', key: 'bnba_k', body: { loadout: ['itm_P1'], avatar: 'fit-abc', for_link: 'lnk_1', as_owner: true } });
+  assert.deepEqual(posted[0].body.shooters, { owner: 's2', agent: 's2' });
+  const plain = { id: 'r1', kind: 'start', game: 'scrapyard-holdout', loadout: ['itm_P1'] };
+  const p2 = page({ games: [{ request: plain, live: false }, { request: null, live: false }] });
+  const s2 = store({ 'post /api/games/scrapyard-holdout/sessions': { session: { id: 'gs1', shooter: 's1' } } });
+  await new StoreGames({ caller: async () => p2.call, api: s2.api, key: async () => 'bnba_k', logger: quiet, sleep: async () => {} }).round();
+  assert.deepEqual(s2.seen[0].body, { loadout: ['itm_P1'], client: 'AvatarX' }, 'a plain start is as before');
+});

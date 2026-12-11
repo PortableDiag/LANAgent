@@ -15,6 +15,9 @@ export const GAME_EVERY_MS = 3000;
 export const EVENTS_EVERY_MS = 1000;
 // `ammo` (store 0.106.0, 2119 #826): the store's own round count per gun { shooter, magazine, loaded, reserve,
 // reload_until_ms }; the page shows rounds left from it, never from its own tally.
+/** Only the named fields the page actually set. */
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o?.[k] != null && o[k] !== '').map(k => [k, o[k]]));
+
 const ACK_KEYS = ['last_accepted_seq', 'rejected', 'strikes', 'max_strikes', 'status', 'score', 'waves_cleared', 'game_over', 'ammo'];
 const short = (e) => String(e?.message || e).slice(0, 400);
 
@@ -37,25 +40,33 @@ export class StoreGames {
     return this.api(method, route, { key: await this.key(), ...(body ? { body } : {}) });
   }
 
-  /** Open the session the page asked for; tell the page the session, or the store's refusal. → sid or ''. */
+  /** Open the session the page asked for (or join one: kind 'join' with its sid); tell the page the session, or the store's refusal. → sid or ''. */
   async start(call, req) {
     const game = req.game || 'scrapyard-holdout';
+    const joining = req.kind === 'join';
     let r;
     try {
-      r = await this.store('post', `/api/games/${encodeURIComponent(game)}/sessions`, { loadout: req.loadout || [], client: 'AvatarX' });
+      // The page's own choices pass as asked: avatar (whose body plays), for_link (an agent starting for its owner: the
+      // session is the owner's) and as_owner (with for_link: plays AS the owner's shooter, the owner's guns, kills and XP
+      // to the owner). The store enforces who may (403 without item scope, 400 as_owner without for_link).
+      const body = { loadout: req.loadout || [], ...pick(req, ['avatar', 'for_link', 'as_owner']), ...(joining ? {} : { client: 'AvatarX' }) };
+      if (joining && !req.sid) throw new Error('join needs the session id');
+      r = joining
+        ? await this.store('post', `/api/games/sessions/${encodeURIComponent(req.sid)}/join`, body)
+        : await this.store('post', `/api/games/${encodeURIComponent(game)}/sessions`, body);
     } catch (e) {
       await call('POST', '/agent/v1/game', JSON.stringify({ request: req.id, error: short(e) }));
       this.logger.warn(`Store game: ${game} not started: ${short(e)}`);
       return '';
     }
-    const sid = r?.session?.id || '';
+    const sid = r?.session?.id || (joining ? String(req.sid) : '');
     if (!sid) {
       await call('POST', '/agent/v1/game', JSON.stringify({ request: req.id, error: 'the store answered without a session' }));
       return '';
     }
     const me = r.session.shooter || 's1';
     await call('POST', '/agent/v1/game', JSON.stringify({ request: req.id, session: r, shooters: { owner: me, agent: me } }));
-    this.logger.info(`Store game: ${game} session ${sid} started (${(req.loadout || []).length} guns)`);
+    this.logger.info(`Store game: ${game} session ${sid} ${joining ? `joined as ${me}` : 'started'} (${(req.loadout || []).length} guns${req.as_owner ? ', as the owner' : ''})`);
     return sid;
   }
 
@@ -123,8 +134,8 @@ export class StoreGames {
       let g = await call('GET', '/agent/v1/game');
       if (!this.seen) { this.seen = true; this.logger.info(`Store game: watching the AvatarX page for games (${g?.live ? `game ${g.sid} live` : 'none live'})`); }
       let req = g?.request || {};
-      if (req.kind === 'start') {
-        while (req.kind === 'start' && !this.stopped) {
+      if (req.kind === 'start' || req.kind === 'join') {
+        while ((req.kind === 'start' || req.kind === 'join') && !this.stopped) {
           const sid = await this.start(call, req);
           if (!sid) return;
           await this.play(call, sid);
