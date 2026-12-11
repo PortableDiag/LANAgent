@@ -259,7 +259,7 @@ export default class RouterPlugin extends BasePlugin {
     await this.verifyWrapper();
     const out = (await this.run('replace', [from.mac, to])).trim();
     if (!out.startsWith('OK')) return { success: false, error: `The router refused it: ${out}` };
-    return this.done(`${to} now has ${from.ip}${names.get(from.mac) ? ` (was ${names.get(from.mac)}, ${from.mac})` : ` (was ${from.mac})`}. Power-cycle the new bulb so it picks up its address.`);
+    return this.done(`${to} now has ${from.ip}${names.get(from.mac) ? ` (was ${names.get(from.mac)}, ${from.mac})` : ` (was ${from.mac})`}. Power-cycle the new device (or turn its Wi-Fi off and on) so it picks up its address.`);
   }
 
   async security() {
