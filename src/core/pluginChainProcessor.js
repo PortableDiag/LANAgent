@@ -69,6 +69,20 @@ export function isVideoMessage(input) {
 }
 
 /**
+ * "Can you actually make a video of yourself or is that fake?", "are you able to film yourself?": a question about what
+ * the agent CAN do, answered in words, never by doing it. The direct video read filmed a "Book Read Flip" for exactly that
+ * question (2026-12-10). Polite requests ("can you send me a video of you waving?") are not this: it takes a doubt word
+ * (actually/really/even), an "or is that fake", "are you able", "is it possible for you", "do you know how" or "how do you".
+ */
+export function isCapabilityQuestion(input) {
+  const t = stripAgentAddress(input).trim();
+  if (!t) return false;
+  const doubt = /\bor\s+(?:is|was)\s+(?:that|it|this)\s+(?:all\s+)?(?:fake|real|staged|made[- ]up|a joke|a lie|bs|bullshit|just talk|for real)\b|\bis\s+(?:that|it|this)\s+(?:fake|real|for real|staged|made[- ]up)\s*\?|\bor\s+not\s*\?\s*$/i;
+  const ability = /^(?:(?:can|could|do|would|will)\s+you\s+(?:actually|really|even|truly|ever|honestly)\b(?!\s+(?:quick(?:ly)?|fast|soon|now)\b)|are\s+you\s+(?:even\s+|actually\s+|really\s+)?(?:able|capable)\b|is\s+it\s+(?:even\s+|actually\s+|really\s+)?possible\s+for\s+you\b|do\s+you\s+(?:even\s+|actually\s+)?know\s+how\s+to\b|how\s+(?:do|does|can|could|would)\s+you\b)/i;
+  return doubt.test(t) || (/\?\s*$/.test(t) && ability.test(t));
+}
+
+/**
  * "Send me a video of you doing X", "film yourself doing the rumba and send it to Jo": the agent films its OWN 3D body
  * (botsandborgs use, as video), one step that also sends it. The planner read "film … and send" as a web search plus a
  * download and fetched YouTube instead (2026-11-15, "film yourself doing the phone call loop and send it to me").
@@ -76,7 +90,7 @@ export function isVideoMessage(input) {
  */
 export function isOneAvatarVideo(input) {
   const t = stripAgentAddress(input);
-  if (/https?:\/\/|\byoutube\b|\byt\b|\btiktok\b|\bdownload\b/i.test(t)) return false;
+  if (/https?:\/\/|\byoutube\b|\byt\b|\btiktok\b|\bdownload\b/i.test(t) || isCapabilityQuestion(t)) return false;
   // "a video message of you sipping coffee": a word between "video" and "of you" (message, note, greeting) is still
   // the agent's own body. Without it the planner split it into voice.speak + a MindSwarm image (2026-11-18).
   const ofSelf = /\b(video|clip|recording|film|movie)(?:\s+(?:message|note|greeting|selfie|reply|card))?\s+of\s+you(?:rself)?\b/i.test(t)

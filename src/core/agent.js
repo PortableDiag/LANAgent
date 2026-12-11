@@ -17,7 +17,7 @@ import { APIManager } from "../api/core/apiManager.js";
 import { IntentDetector } from "./intentDetector.js";
 import { AIIntentDetector } from "./aiIntentDetector.js";
 import { vectorIntentDetector } from "./vectorIntentDetector.js";
-import { PluginChainProcessor, isTextRequest, isOnePhoneCall, isOneAvatarVideo, avatarVideoIntent } from "./pluginChainProcessor.js";
+import { PluginChainProcessor, isTextRequest, isOnePhoneCall, isOneAvatarVideo, avatarVideoIntent, isCapabilityQuestion } from "./pluginChainProcessor.js";
 // EmailAutoReply functionality moved to background tasks
 import { SelfModificationService } from '../services/selfModification.js';
 import { TaskReminderService } from '../services/taskReminders.js';
@@ -1446,11 +1446,19 @@ If answering needs information that is not in the conversation above (messages, 
       const t0 = Date.now();
       await context.showThinking?.('Understanding your request…');
 
+      // "Can you actually make a video of yourself or is that fake?" asks what the agent can do: answer it, run nothing.
+      // The video read filmed one for it (2026-12-10). Every router below checks !intentResult, so this one skips them all.
+      const capabilityQuestion = isCapabilityQuestion(input);
+      if (capabilityQuestion) {
+        logger.info(`Capability question, answered in words: "${String(input).slice(0, 80)}"`);
+        intentResult = { detected: false, intent: 'capability_question', confidence: 1, source: 'capability-question' };
+      }
+
       // A plain light command naming one of the owner's real Govee devices runs at once, with no model in the way
       // (2026-11-09: "make the Master Toilet light bright white" spent 57 s and 80 s being routed).
       try {
         const govee = this.apiManager?.getPlugin?.('govee');
-        if (govee?.deviceCache && govee.config?.apiKey) {
+        if (!intentResult && govee?.deviceCache && govee.config?.apiKey) {
           if (govee.deviceCache.size === 0) await govee.listDevices();
           const names = Array.from(govee.deviceCache.values()).map(d => d.deviceName).filter(Boolean);
           const colors = Object.keys(GoveeEnhancements.colorNames || {});
@@ -4121,7 +4129,7 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
 
       // Try complex reasoning if no intent was detected and reasoning is enabled
       // This happens AFTER intent detection so known intents are handled first
-      if (this.reasoningMode && this.reasoningMode !== 'disabled') {
+      if (!capabilityQuestion && this.reasoningMode && this.reasoningMode !== 'disabled') {
         try {
           const needsReasoning = await this.needsComplexReasoning(input, context);
 
@@ -4142,7 +4150,7 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
 
       // Fall back to command parsing if no intent detected and reasoning didn't handle it
       // Parse the command
-      const parsed = this.commandParser.parse(input, context);
+      const parsed = capabilityQuestion ? { type: 'natural' } : this.commandParser.parse(input, context);
 
       // The reply is stored once, below, when there is one. A "Processing..." placeholder stored here put
       // every such message in the conversation twice, once answered "Processing...", and the model then
@@ -5385,7 +5393,16 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
     systemPrompt += `- Media processing: Video/audio conversion, compression, editing (FFmpeg)\n`;
     // 2026-12-10: asked "that a stillshot?" after sending an AKM video, the chat answered that it cannot film itself and
     // offered to fake one with an image model. It can: the Bots & Borgs plugin films its 3D body.
-    if (this.apiManager?.apis?.get?.('botsandborgs')) systemPrompt += `- Videos of yourself: you have a real 3D body and can film it doing moves, dancing, or using weapons and items you own (the Bots & Borgs plugin, via AvatarX), sent to the owner on Telegram or texted to someone. Never say you cannot film yourself, and never offer a generated image instead. If a video came out wrong, say so and offer to film it again\n`;
+    // 2026-12-11: asked whether that was real, it answered "my VRM model: Nova", a name it made up (a voice preset). The
+    // name of the body worn is read from the model manifest in the background and kept; the prompt builder is sync.
+    const bnbPlugin = this.apiManager?.getPlugin?.('botsandborgs');
+    const wornId = this.agentModel?.activeVRMModel || null;
+    if (bnbPlugin?.modelName && wornId && this._wornBody?.id !== wornId) {
+      this._wornBody = { id: wornId, name: null };
+      bnbPlugin.modelName(wornId).then(n => { if (this._wornBody?.id === wornId && n && n !== wornId) this._wornBody.name = String(n).split(' \u2014 ')[0].trim(); }).catch(() => {});
+    }
+    const wornName = this._wornBody?.id === wornId ? this._wornBody.name : null;
+    if (this.apiManager?.apis?.get?.('botsandborgs')) systemPrompt += `- Videos of yourself: you have a real 3D body${wornName ? ` (you wear ${wornName} now)` : ''} and can film it doing moves, dancing, or using weapons and items you own (the Bots & Borgs plugin, via AvatarX), sent to the owner on Telegram or texted to someone. Never say you cannot film yourself, and never offer a generated image instead. Never make up the name of your body. If a video came out wrong, say so and offer to film it again\n`;
     systemPrompt += `- Media downloading: YouTube and 1000+ sites (yt-dlp)\n`;
     systemPrompt += `- Self-examination: Can analyze own code and suggest improvements\n`;
     systemPrompt += `- Web search and browsing capabilities with AI-powered analysis\n`;
