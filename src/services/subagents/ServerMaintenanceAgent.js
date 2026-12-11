@@ -67,6 +67,9 @@ export class ServerMaintenanceAgent extends BaseAgentHandler {
         },
         memory: { enabled: true, warningThresholdPct: 85 },
         cpu: { enabled: true, warningLoadAvg: 4.0 },
+        // Slowness the owner feels (2026-12-11: "slow as shit" while every snapshot read healthy). Stall time is read
+        // from the kernel's cumulative pressure counters, so it covers the whole hour, not the moment of the check.
+        performance: { enabled: true, ioStallWarnPct: 5, memStallWarnPct: 5, swapWarnPct: 90, jellyfinUrl: 'http://127.0.0.1:8096', jellyfinSlowMs: 2000, jellyfinLog: '/var/log/jellyfin' },
         services: { enabled: true, watch: ['sshd', 'smbd', 'docker'] },
         docker: { enabled: true },
         updates: { enabled: true },
@@ -275,6 +278,7 @@ export class ServerMaintenanceAgent extends BaseAgentHandler {
         alerts,
         alertKeys: currentAlertKeys,
         uptimeDays: this.checkResults.uptime?.data?.days || 0,
+        ...(this._perfCounters?.at ? { perfCounters: this._perfCounters, performance: this.checkResults.performance?.data || {} } : {}),
         lastCleanup: cleanupResult ? new Date().toISOString() : this.getState().lastCleanup
       };
       if (this.checkResults.monitoredApps?.data) {
@@ -338,6 +342,7 @@ export class ServerMaintenanceAgent extends BaseAgentHandler {
     if (c.disk?.enabled) checks.push({ name: 'disk', fn: () => this.checkDisk(c.disk) });
     if (c.memory?.enabled) checks.push({ name: 'memory', fn: () => this.checkMemory(c.memory) });
     if (c.cpu?.enabled) checks.push({ name: 'cpu', fn: () => this.checkCPU(c.cpu) });
+    if (c.performance?.enabled) checks.push({ name: 'performance', fn: () => this.checkPerformance(c.performance) });
     if (c.services?.enabled) checks.push({ name: 'services', fn: () => this.checkServices(c.services) });
     if (c.docker?.enabled) checks.push({ name: 'docker', fn: () => this.checkDocker() });
     if (c.updates?.enabled) checks.push({ name: 'updates', fn: () => this.checkUpdates() });
@@ -623,6 +628,52 @@ export class ServerMaintenanceAgent extends BaseAgentHandler {
     }
 
     return { name: 'cpu', status, data: { load1, load5, load15 }, issues };
+  }
+
+  /**
+   * How slow the host has been since the last check: share of time every task stalled on disk or memory (PSI "full"
+   * totals, µs), swap use, Jellyfin's reply time, and, from Jellyfin's log in the last hour, database timeouts,
+   * playback starts and library scans. A scan that overlaps playback is named: it locks Jellyfin's database for minutes.
+   */
+  async checkPerformance(config = {}) {
+    const log = config.jellyfinLog || '/var/log/jellyfin';
+    const url = config.jellyfinUrl || 'http://127.0.0.1:8096';
+    const cmd = [
+      'echo T $(date +%s)',
+      'for r in io memory; do echo P $r $(grep full /proc/pressure/$r 2>/dev/null | sed -E "s/.*total=//"); done',
+      "free -m | awk '/^Swap:/{print \"S\", $2, $3}'",
+      `echo J $(curl -s -o /dev/null -m 15 -w '%{http_code} %{time_total}' ${url}/System/Info/Public 2>/dev/null || echo 000 15)`,
+      `f=${log}/jellyfin$(date +%Y%m%d).log; c="[$(date -d '-60 min' '+%Y-%m-%d %H:%M')"; [ -f "$f" ] && awk -v c="$c" 'substr($0,1,17)>=c' "$f" | awk '/Failed executing DbCommand/{d++} /Adding playback tracker/{p++} /Validating media library/{v++} END{print "L", d+0, p+0, v+0}'`
+    ].join('; ');
+    const out = await this.runSSHCommand(cmd);
+    const data = { ioStallPct: null, memStallPct: null };
+    const prev = this.getState().perfCounters || {};
+    const now = {};
+    for (const line of String(out).split('\n')) {
+      const f = line.trim().split(/\s+/);
+      if (f[0] === 'T') now.at = Number(f[1]);
+      else if (f[0] === 'P' && f[2]) now[f[1]] = Number(f[2]);
+      else if (f[0] === 'S') { const [tot, used] = [Number(f[1]), Number(f[2])]; data.swapPct = tot > 0 ? Math.round(used / tot * 100) : 0; }
+      else if (f[0] === 'J') { data.jellyfinStatus = Number(f[1]); data.jellyfinMs = Math.round(Number(f[2]) * 1000); }
+      else if (f[0] === 'L') { data.dbTimeouts = Number(f[1]); data.playbacks = Number(f[2]); data.libraryScans = Number(f[3]); }
+    }
+    const secs = now.at && prev.at ? now.at - prev.at : 0;
+    if (secs > 60) {
+      for (const [k, key] of [['io', 'ioStallPct'], ['memory', 'memStallPct']]) {
+        if (Number.isFinite(now[k]) && Number.isFinite(prev[k]) && now[k] >= prev[k]) data[key] = +((now[k] - prev[k]) / 1e6 / secs * 100).toFixed(1);
+      }
+      data.overSec = secs;
+    }
+    this._perfCounters = now;
+    const issues = [];
+    const over = data.overSec ? ` over the last ${Math.round(data.overSec / 60)} min` : '';
+    if (data.ioStallPct >= (config.ioStallWarnPct ?? 5)) issues.push(`Disk stalls: everything waited on disk ${data.ioStallPct}% of the time${over}`);
+    if (data.memStallPct >= (config.memStallWarnPct ?? 5)) issues.push(`Memory stalls: everything waited on memory ${data.memStallPct}% of the time${over}`);
+    if (data.swapPct >= (config.swapWarnPct ?? 90) && data.memStallPct >= 1) issues.push(`Swap ${data.swapPct}% full and paging`);
+    if (Number.isFinite(data.jellyfinStatus) && (data.jellyfinStatus !== 200 || data.jellyfinMs >= (config.jellyfinSlowMs ?? 2000))) issues.push(`Jellyfin answered ${data.jellyfinStatus === 200 ? `slowly (${data.jellyfinMs} ms)` : `with HTTP ${data.jellyfinStatus || 'nothing'}`}`);
+    if (data.dbTimeouts > 0) issues.push(`Jellyfin database timed out ${data.dbTimeouts}× in the last hour${data.libraryScans ? ' during a library scan' : ''}`);
+    if (data.libraryScans > 0 && data.playbacks > 0) issues.push(`A Jellyfin library scan ran while someone was watching (it locks the database for minutes; schedule it at night: "move the jellyfin library scan to 4am")`);
+    return { name: 'performance', status: issues.length ? 'warning' : 'ok', data, issues };
   }
 
   async checkServices(config) {

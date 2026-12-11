@@ -6,6 +6,18 @@ import NodeCache from 'node-cache';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { decrypt } from '../../utils/encryption.js';
 
+
+const TICKS_PER_MIN = 600000000; // .NET ticks (100 ns)
+/** Jellyfin task triggers in words: "daily at 04:00", "every 12 h", "at startup". */
+export function triggerText(triggers = []) {
+  if (!triggers?.length) return 'no schedule';
+  const hm = (ticks) => { const m = Math.round(ticks / TICKS_PER_MIN); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  return triggers.map(g => g.Type === 'DailyTrigger' ? `daily at ${hm(g.TimeOfDayTicks)}`
+    : g.Type === 'IntervalTrigger' ? `every ${+(g.IntervalTicks / TICKS_PER_MIN / 60).toFixed(2)} h`
+    : g.Type === 'WeeklyTrigger' ? `${g.DayOfWeek} at ${hm(g.TimeOfDayTicks)}`
+    : g.Type === 'StartupTrigger' ? 'at startup' : g.Type).join(', ');
+}
+
 export default class JellyfinPlugin extends BasePlugin {
   constructor(agent) {
     super(agent);
@@ -90,6 +102,17 @@ export default class JellyfinPlugin extends BasePlugin {
           'start a jellyfin task',
           'trigger jellyfin scheduled task',
           'execute jellyfin task'
+        ]
+      },
+      {
+        command: 'set_task_schedule',
+        description: 'Change when a Jellyfin scheduled task runs: once a day at a time (e.g. 04:00), or every N hours. A library scan locks the database for minutes, so a nightly time keeps playback and browsing fast',
+        usage: 'set_task_schedule({ task: "Scan Media Library", time: "04:00" }) or set_task_schedule({ task: "Scan Media Library", everyHours: 24 })',
+        examples: [
+          'move the jellyfin library scan to 4am',
+          'run the jellyfin scan at night only',
+          'change when jellyfin scans the library',
+          'schedule the jellyfin library scan every 24 hours'
         ]
       },
       {
@@ -598,6 +621,7 @@ export default class JellyfinPlugin extends BasePlugin {
         case 'get_scheduled_tasks':   return await this.getScheduledTasks();
         case 'run_scheduled_task':    return await this.runScheduledTask(data);
         case 'stop_scheduled_task':   return await this.stopScheduledTask(data);
+        case 'set_task_schedule':     return await this.setTaskSchedule(data);
 
         // Libraries
         case 'get_libraries':         return await this.getLibraries();
@@ -720,10 +744,11 @@ export default class JellyfinPlugin extends BasePlugin {
         description: t.Description,
         state: t.State,
         category: t.Category,
-        lastExecutionResult: t.LastExecutionResult?.Status
+        lastExecutionResult: t.LastExecutionResult?.Status,
+        schedule: triggerText(t.Triggers)
       })),
       result: `Jellyfin scheduled tasks (${tasks.length}):\n${tasks.map(t =>
-        `- ${t.Name} [${t.State}]${t.LastExecutionResult ? ` (last: ${t.LastExecutionResult.Status})` : ''} — ${t.Category}`
+        `- ${t.Name} [${t.State}]${t.LastExecutionResult ? ` (last: ${t.LastExecutionResult.Status})` : ''} — ${t.Category}; ${triggerText(t.Triggers)}`
       ).join('\n')}`
     };
   }
@@ -732,6 +757,33 @@ export default class JellyfinPlugin extends BasePlugin {
     this.validateParams(data, { taskId: { required: true, type: 'string' } });
     await this._api('post', `/ScheduledTasks/Running/${data.taskId}`);
     return { success: true, result: `Scheduled task ${data.taskId} started.` };
+  }
+
+  /** Replace a task's triggers with one daily time or one interval (2026-12-11: the 12-hourly library scan ran at
+   *  09:27 and 21:26 for ~12 min each, timing out the database while the owner watched). */
+  async setTaskSchedule(data = {}) {
+    const want = String(data.task || data.taskId || data.name || '').trim();
+    if (!want) throw new Error('Which task? Give its name or id.');
+    const tasks = await this._api('get', '/ScheduledTasks');
+    const t = tasks.find(x => x.Id === want) || tasks.find(x => x.Name.toLowerCase() === want.toLowerCase())
+      || (() => { const hits = tasks.filter(x => x.Name.toLowerCase().includes(want.toLowerCase())); return hits.length === 1 ? hits[0] : null; })();
+    if (!t) throw new Error(`No single Jellyfin task matches "${want}".`);
+    let trigger;
+    const time = String(data.time || '').trim();
+    if (time) {
+      const m = time.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+      if (!m) throw new Error(`"${time}" is not a time like 04:00 or 4am.`);
+      let h = Number(m[1]); const min = Number(m[2] || 0);
+      if (m[3]) h = (h % 12) + (/pm/i.test(m[3]) ? 12 : 0);
+      if (h > 23 || min > 59) throw new Error(`"${time}" is not a time of day.`);
+      trigger = { Type: 'DailyTrigger', TimeOfDayTicks: (h * 60 + min) * TICKS_PER_MIN };
+    } else if (Number(data.everyHours) > 0) {
+      trigger = { Type: 'IntervalTrigger', IntervalTicks: Math.round(Number(data.everyHours) * 60) * TICKS_PER_MIN };
+    } else throw new Error('Give a time (e.g. 04:00) or everyHours.');
+    const before = triggerText(t.Triggers);
+    await this._api('post', `/ScheduledTasks/${t.Id}/Triggers`, [trigger]);
+    this.cache.del('scheduledTasks');
+    return { success: true, task: t.Name, before, after: triggerText([trigger]), result: `${t.Name} now runs ${triggerText([trigger])} (was ${before}).` };
   }
 
   async stopScheduledTask(data) {
