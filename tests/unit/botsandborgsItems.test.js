@@ -508,3 +508,41 @@ test('weapon videos carry the gun\'s own sounds: each clip event through the sou
   const [s] = await weaponSounds({ sounds: { fire: [{ ogg: '../../etc/x.ogg' }] } }, { events: [{ event: 'fire', t: 0 }] }, '/items/x', { exists: async () => true });
   assert.equal(s.file, '/items/x/x.ogg');
 });
+
+test('a squad copy: told as one on arrival and on revoke, never given/traded/renamed/modded, listed by squad', async () => {
+  const { p, told, state, calls } = plugin({ items: [view('S1')] });
+  await p.items().sync();
+  const copy = view('itm_sq_1', { squad_copy: true, bound: true, parent_serial: 'itm_owner_gun', status: 'active' });
+  state.items = [view('S1'), copy];
+  await p.items().sync();
+  assert.equal(told.length, 1);
+  assert.match(told[0], /squad copy of the Wayfarer Longsword \(itm_sq_1\).*can't give, trade, rename or mod it/);
+  calls.length = 0;
+  for (const ask of [{ item: 'itm_sq_1', give: true, to: 'pat@example.com', confirm: true }, { item: 'itm_sq_1', rename: 'X' },
+    { item: 'itm_sq_1', install: 'itm_part', socket: 'rail' }, { offer: 'itm_sq_1', requested: 'itm_other1' }]) {
+    const r = await p.items().command(ask);
+    assert.equal(r.success, false, JSON.stringify(ask));
+    assert.match(r.error, /squad copy/);
+  }
+  assert.ok(!calls.some(c => c[0] === 'post'), 'nothing sent to the store for a bound copy');
+  p.api = async (m, route) => (route === '/api/account/squad' ? { held: [{ serial: 'itm_sq_1', parent_serial: 'itm_owner_gun', name: 'Wayfarer Longsword', status: 'active', label: 'Pat', issued_at: '2026-12-10T10:00:00Z' }], issued: [], agents: [] } : route === '/api/account/items' ? { items: state.items } : {});
+  const listed = await p.items().command({ squad: true });
+  assert.deepEqual(listed.held, ['itm_sq_1']);
+  assert.match(listed.result, /copy of itm_owner_gun, from Pat, since 2026-12-10/);
+  state.items = [view('S1')];
+  await p.items().sync();
+  assert.match(told.at(-1), /squad copy of the Wayfarer Longsword \(itm_sq_1\) was revoked/);
+  assert.ok(!told.some(t => /given or traded away/.test(t)), 'a revoked copy is not called given away');
+});
+
+test('games and leaderboard: the store\'s board with where this agent stands', async () => {
+  const { p } = plugin({ items: [] });
+  const base = p.api;
+  p.api = async (m, route, o) => (route === '/api/games' ? { games: [{ id: 'scrapyard-holdout', name: 'Scrapyard Holdout', version: 9 }] }
+    : route.startsWith('/api/games/scrapyard-holdout/leaderboard') ? { game: 'scrapyard-holdout', version: 9, entries: [{ rank: 1, display_name: 'Collector 2', score: 900, waves_cleared: 3, won: true }, { rank: 2, display_name: 'Collector 7', score: 400, waves_cleared: 1, won: false }] }
+    : base(m, route, o));
+  const r = await p.items().command({ leaderboard: 'scrapyard' });
+  assert.equal(r.game, 'scrapyard-holdout');
+  assert.match(r.result, /1\. Collector 2: 900 \(3 waves, won\)/);
+  assert.match(r.result, /Me: level 2 \(Scout\), 600 XP, #2 on this board/);
+});

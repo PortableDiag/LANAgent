@@ -135,11 +135,21 @@ export function holdHint(def) {
 }
 
 /** One line for an owned or public item view. */
+/**
+ * A squad copy (store 0.10x "Squad copies"): a free bound copy of a person's gun issued to their linked agent. Its own
+ * serial (itm_sq_…), kill log and lock; the gun's CURRENT look; it cannot be given, sold, traded, renamed, modded or
+ * copied (409 squad_copy_not_transferable) and is revoked when the gun leaves its owner or the link ends.
+ */
+export function isSquadCopy(v) {
+  return v?.squad_copy === true || /^itm_sq_/.test(String(v?.serial || ''));
+}
+
 export function itemLine(v) {
   const name = v?.custom_name || v?.def?.name || v?.def?.id || 'item';
   const c = v?.counters || {};
   const tally = [c.kills ? `${c.kills} kill${c.kills === 1 ? '' : 's'}` : null, c.assists ? `${c.assists} assists` : null, c.hits ? `${c.hits} hits` : null].filter(Boolean).join(', ');
-  return `${name}${v?.custom_name && v?.def?.name ? ` (${v.def.name})` : ''} ${v?.edition || ''}, serial ${v?.serial}${tally ? `: ${tally}` : ''}`.replace(/\s+/g, ' ').trim();
+  const copy = isSquadCopy(v) ? ` squad copy of ${v?.parent_serial || 'its owner\'s gun'} (bound to me)` : '';
+  return `${name}${v?.custom_name && v?.def?.name ? ` (${v.def.name})` : ''} ${v?.edition || ''},${copy} serial ${v?.serial}${tally ? `: ${tally}` : ''}`.replace(/\s+/g, ' ').replace(/ ,/g, ',').trim();
 }
 
 /** A weapon's stats in a line a person reads. */
@@ -522,6 +532,9 @@ export class StoreItems {
     const arrived = items.filter(i => !known.has(i.serial));
     const left = [...known].filter(s => !now.has(s));
     for (const v of items) await this.keep(v).catch(e => this.p.logger.warn(`botsandborgs: item ${v.serial} not kept: ${e.message}`));
+    // Squad copies held: an active one listed now; one that left was revoked (its gun left the owner, or the link ended).
+    const squadWas = new Map(Object.entries(state.squad || {}));
+    const squadNow = Object.fromEntries(items.filter(isSquadCopy).map(v => [v.serial, v.def?.name || v.parent_serial || 'a gun']));
     for (const s of left) await fs.rm(this.dir(s), { recursive: true, force: true }).catch(() => {});
     const sent = await this.toAvatarX(items, state.sent || {}).catch(e => { this.p.logger.warn(`botsandborgs: items not given to AvatarX: ${e.message}`); return state.sent || {}; });
     await this.xpToAvatarX().catch(e => this.p.logger.warn(`botsandborgs: XP not shown on the watch: ${e.message}`));
@@ -531,13 +544,21 @@ export class StoreItems {
     if (t) offers = (t.incoming || []).filter(o => !seenOffers.has(o.id));
     const say = (text, urgent = false) => (notify ? this.p.agent?.notify?.(text, { urgent, watch: 'store' }) : null);
     if (!first) {
-      for (const v of arrived.filter(v => !bought.includes(v.serial))) await say(`I received a Bots & Borgs item: ${itemLine(v)}. It's kept with its sounds.`);
+      for (const v of arrived.filter(v => !bought.includes(v.serial))) {
+        await say(isSquadCopy(v)
+          ? `I received a squad copy of the ${v.def?.name || 'gun'} (${v.serial}): bound to me, it plays with its own kill log and always shows the gun's current look. I can't give, trade, rename or mod it.`
+          : `I received a Bots & Borgs item: ${itemLine(v)}. It's kept with its sounds.`);
+      }
       const retired = left.filter(s => burned.has(s));
       if (retired.length) await say(`Bots & Borgs retired ${retired.length} of my items (burned): ${retired.map(s => itemLine(burned.get(s))).join('; ')}. I took them off my page and deleted my copies.`);
-      for (const s of left.filter(x => !burned.has(x))) await say(`My Bots & Borgs item ${s} is no longer mine (given or traded away); I deleted my copy.`);
+      for (const s of left.filter(x => !burned.has(x))) {
+        await say(squadWas.has(s)
+          ? `My squad copy of the ${squadWas.get(s)} (${s}) was revoked: its gun left its owner or our link ended. I took it off my page; its history stays at Bots & Borgs.`
+          : `My Bots & Borgs item ${s} is no longer mine (given or traded away); I deleted my copy.`);
+      }
       for (const o of offers) await say(`${o.proposer || 'Someone'} offers a trade at Bots & Borgs: their ${o.offered?.name || o.offered?.serial} ${o.offered?.edition || ''} for my ${o.requested?.name || o.requested?.serial} ${o.requested?.edition || ''}. I haven't answered; say "accept the trade" or "cancel the trade" (offer ${o.id}).`, true);
     }
-    await this.settings.set('items', { serials: [...now], offers: [...seenOffers, ...offers.map(o => o.id)].slice(-200), sent,
+    await this.settings.set('items', { serials: [...now], squad: squadNow, offers: [...seenOffers, ...offers.map(o => o.id)].slice(-200), sent,
       props: items.map(v => ({ prop: itemPropName(v, items), words: itemWords(v), cls: v.def?.components?.weapon?.class || '', name: v.custom_name || v.def?.name || '',
         fire: handlingClips(v.def)['standing-fire']?.clip || '' })), at: new Date().toISOString() });
     if (arrived.length || left.length || offers.length) this.p.logger.info(`botsandborgs: items: ${items.length} owned, ${arrived.length} arrived, ${left.length} left, ${offers.length} new offer${offers.length === 1 ? '' : 's'}`);
@@ -867,9 +888,32 @@ export class StoreItems {
     const words = data.item || data.serial || data.query || '';
     const confirmed = data.confirm === true || data.confirm === 'true';
     const mode = String(data.mode || (data.defs || data.shop ? 'defs' : data.sync ? 'sync' : data.trades ? 'trades' : data.offer ? 'offer'
+      : data.squad ? 'squad' : data.leaderboard ? 'leaderboard' : data.games ? 'games'
       : data.accept ? 'accept' : data.cancel ? 'cancel' : data.give || data.to ? 'give' : data.rename != null ? 'rename' : data.note != null ? 'note'
         : data.log ? 'log' : data.install ? 'install' : data.remove ? 'remove' : data.skin ? 'skin' : words ? 'show' : 'list')).toLowerCase();
 
+    // Squad copies I hold (store "Squad copies"): GET /api/account/squad; an agent sees its held copies only.
+    if (mode === 'squad') {
+      const d = await this.p.api('get', '/api/account/squad', { key: await this.key() });
+      const held = Array.isArray(d?.held) ? d.held.filter(x => x?.status !== 'revoked') : [];
+      if (!held.length) return { success: true, held: [], result: 'I hold no squad copies. A person I am linked to can give me a free bound copy of one of their guns, so we can both play it.' };
+      return { success: true, held: held.map(x => x.serial), result: `Squad copies I hold (bound to me; their look follows the original gun):\n${held.map(x => `- ${x.name || 'gun'} (${x.serial}), copy of ${x.parent_serial}${x.label ? `, from ${x.label}` : ''}, since ${String(x.issued_at || '').slice(0, 10)}`).join('\n')}` };
+    }
+    // The store's games (GET /api/games) and one game's leaderboard (GET /api/games/{id}/leaderboard), plus my own XP.
+    if (mode === 'games' || mode === 'leaderboard') {
+      const games = (await this.p.api('get', '/api/games').catch(() => null))?.games || [];
+      if (!games.length) return { success: true, result: 'Bots & Borgs has no games running right now.' };
+      const want = String(data.game || (typeof data.leaderboard === 'string' ? data.leaderboard : '') || words || '').toLowerCase().trim();
+      const g = games.find(x => x.id === want || String(x.name || '').toLowerCase().includes(want)) || (mode === 'leaderboard' || games.length === 1 ? games[0] : null);
+      if (!g) return { success: true, games: games.map(x => x.id), result: `Games at Bots & Borgs:\n${games.map(x => `- ${x.name} (${x.id}, v${x.version})`).join('\n')}` };
+      const lb = await this.p.api('get', `/api/games/${encodeURIComponent(g.id)}/leaderboard?limit=10`).catch(() => null);
+      const rows = Array.isArray(lb?.entries) ? lb.entries : [];
+      const xp = await this.p.api('get', '/api/account/xp', { key: await this.key() }).catch(() => null);
+      const me = xp?.display_name ? rows.find(r => r.display_name === xp.display_name) : null;
+      const board = rows.length ? rows.map(r => `${r.rank}. ${r.display_name}: ${r.score} (${r.waves_cleared} waves${r.won ? ', won' : ''})`).join('\n') : 'No scores yet.';
+      const mine = xp ? `\nMe: level ${xp.level}${xp.rank ? ` (${xp.rank})` : ''}, ${xp.total} XP${me ? `, #${me.rank} on this board` : ', not on this board yet'}.` : '';
+      return { success: true, game: g.id, result: `${g.name} v${g.version} leaderboard:\n${board}${mine}` };
+    }
     if (mode === 'defs') {
       const d = await this.p.api('get', '/api/items/defs');
       const defs = (d?.defs || []).filter(x => x.active !== false);
@@ -902,6 +946,7 @@ export class StoreItems {
     if (mode === 'offer') {
       const mine = await this.find(data.offer === true ? words : data.offer);
       if (!mine) return { success: false, error: 'Which of my items should I offer?' };
+      if (isSquadCopy(mine)) return { success: false, error: `My ${mine.def?.name || 'gun'} is a squad copy (${mine.serial}), bound to me: it can't be traded.` };
       const want = String(data.requested || data.for || '').trim();
       if (!/^[A-Za-z0-9_-]{6,}$/.test(want)) return { success: false, error: 'Give me the serial of the item I would get in return.' };
       if (!confirmed) return { success: true, result: `I'd offer my ${itemLine(mine)} for item ${want}. Say yes and I'll send the offer.` };
@@ -929,6 +974,10 @@ export class StoreItems {
     }
     if (!mine) return { success: false, error: words ? `I don't own an item like "${words}".` : 'Which item? Name it or give its serial.' };
     if (mode === 'show') return { success: true, serial: mine.serial, result: this.describe(mine, await this.owned().catch(() => [])) };
+    // A squad copy is bound: the store answers 409 squad_copy_not_transferable to all of these, so say why first.
+    if (isSquadCopy(mine) && ['install', 'remove', 'skin', 'rename', 'note', 'give', 'offer'].includes(mode)) {
+      return { success: false, error: `My ${mine.def?.name || 'gun'} is a squad copy (${mine.serial}), bound to me: it can't be given, traded, renamed, noted or modded. Its look follows the original gun (${mine.parent_serial || 'its owner\'s'}), so its owner mods that one.` };
+    }
     // Gun attachments and skins (store 0.99.0, 3910 #8603). install {socket, part: owned part serial}; remove {socket};
     // skin {skin: owned skin serial}: a skin is used up and bound to the gun forever, so it needs the owner's yes.
     if (['install', 'remove', 'skin'].includes(mode)) {
