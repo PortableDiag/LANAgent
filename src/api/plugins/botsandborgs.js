@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { comeHereRequest, flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -5367,6 +5367,19 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
    */
   async useByWords(said, { pointed = null, inMeeting = false } = {}) {
     const { roomUsesOnAvatarX, useOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    // "Come here" (AvatarX 0.4.169): walks to a metre in front of the owner. His own page only, never a guest's words,
+    // and in any room, things or none.
+    if (!inMeeting && comeHereRequest(said)) {
+      try {
+        const r = await useOnAvatarX('come here', this.avatarxOpts);
+        if (r == null) return null;
+        this.logger.info('botsandborgs: walking to the owner on AvatarX');
+        return 'Coming.';
+      } catch (e) {
+        if (e.status === 409) return "I can't see where you are. Open the AvatarX page or put the headset on and I'll come over.";
+        return `I couldn't walk over (${String(e.message).replace(/^.*?\((.*)\)\s*$/, '$1')}).`;
+      }
+    }
     const room = await roomUsesOnAvatarX();
     if (!room?.things?.length) return null;
     const read = pointed ? { words: said, pointed } : pointedAt(said);

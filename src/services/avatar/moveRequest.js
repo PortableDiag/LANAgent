@@ -231,6 +231,18 @@ export function gameRequest(text) {
   return null;
 }
 
+/**
+ * "Come here", "come over here", "come to me", "come closer", "get over here" (AvatarX 0.4.169, 4784 #564): the body
+ * walks to a metre in front of the owner, facing him. → true, or false. Not "come here often", "how did you come here",
+ * "come to me with the report" (an errand), or a question about coming.
+ */
+export function comeHereRequest(text) {
+  const said = flatWords(text).replace(/ (?:alice|please|now|right now|for me|quick|quickly|babe|again) /g, ' ').replace(/ (?:alice|please|now|right now|for me|quick|quickly|babe|again) /g, ' ');
+  if (said.length > 80) return false;
+  if (/ (?:how|why|when|did|does|do you|often|from|with) /.test(said)) return false;
+  return /^ (?:(?:can|could|would|will) you |hey |ok |okay |just )?(?:come (?:here|over|over here|to me|closer|close|back to me|stand by me|stand next to me)|get over here|walk (?:over )?(?:here|to me)|come and stand (?:by|next to|with) me) $/.test(said);
+}
+
 export function spotRefineRequest(text) {
   const said = flatWords(text);
   if (!said.trim() || said.length > 400) return false;

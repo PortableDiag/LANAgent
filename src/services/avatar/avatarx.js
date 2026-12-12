@@ -654,7 +654,8 @@ export async function useOnAvatarX(mark, opts = {}) {
   if (!call) return null;
   const r = await call('POST', '/agent/v1/use', JSON.stringify({ mark }));
   logger.info(`AvatarX: use ${mark}`);
-  bodyMark = mark === 'none' ? null : mark;
+  // 'come here' (0.4.169) walks to the owner: on no thing, so nothing to keep off.
+  bodyMark = mark === 'none' || mark === 'come here' ? null : mark;
   return r;
 }
 

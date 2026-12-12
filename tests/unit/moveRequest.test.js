@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
+import { comeHereRequest, captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -420,4 +420,11 @@ test('start and end the game, not questions about it', async () => {
   for (const t of ['what games can you play', 'show the scrapyard holdout leaderboard', 'play the turntable']) assert.equal(gameRequest(t), null, t);
   for (const t of ['Scrapyard Holdout, now.', 'scrapyard holdout please']) assert.deepEqual(gameRequest(t), { action: 'play' }, t);
   assert.equal(gameRequest('scrapyard holdout leaderboard'), null);
+});
+
+test('comeHereRequest: walk to the owner (AvatarX 0.4.169)', () => {
+  for (const t of ['come here', 'Come here, Alice.', 'come over here please', 'can you come here', 'come to me', 'come closer', 'get over here', 'walk over to me', 'come and stand next to me'])
+    assert.equal(comeHereRequest(t), true, t);
+  for (const t of ['do you come here often', 'how did you come here', 'come to me with the report', 'when will the package come here', 'sit in the chair', 'here comes the bus', 'come on'])
+    assert.equal(comeHereRequest(t), false, t);
 });
