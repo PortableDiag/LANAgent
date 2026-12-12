@@ -4816,6 +4816,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const { gameOnAvatarX } = await import('../../services/avatar/avatarx.js');
       const r = await gameOnAvatarX(game.action, this.avatarxOpts).catch(e => ({ error: e.message }));
       this.logger.info(`botsandborgs: game ${game.action} on AvatarX: ${JSON.stringify(r)?.slice(0, 200)}`);
+      // AvatarX answers 200 with game "failed" when the store refuses the start (4784 #515): say it did not start.
+      if (r && !r.error && game.action === 'play' && /fail|refus|error/i.test(String(r.game || r.state || ''))) return `The game did not start${r.join_error || r.reason ? `: ${r.join_error || r.reason}` : ', the store refused it'}.`;
       if (r && !r.error) return game.action === 'end' ? 'Ending the game.' : 'Starting the game.';
       if (r) return /no page|not open|closed/i.test(r.error) ? 'Open the AvatarX page and I can start the game.' : `The game did not ${game.action === 'end' ? 'end' : 'start'}: ${r.error}.`;
     }

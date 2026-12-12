@@ -225,7 +225,9 @@ export function gameRequest(text) {
   if (/^ (?:what|which|where|who|why|how|is|are|does|do|did|can you tell|tell me|show me the) /.test(said) || / leaderboard | score /.test(said)) return null;
   const GAME = '(?:the |a |a new |another |our |that )?(?:game|round|match|scrapyard holdout|holdout|scrapyard)';
   if (new RegExp(` (?:end|stop|quit|finish|exit|close|leave) ${GAME}(?= |$)`).test(said)) return { action: 'end' };
-  if (new RegExp(` (?:start|play|begin|launch|run|kick off|fire up)(?: up)? ${GAME}(?= |$)`).test(said) || / (?:let s|lets) play(?: a game)?(?: now)? $/.test(said)) return { action: 'play' };
+  if (new RegExp(` (?:start|play|begin|launch|run|kick off|fire up)(?: up)? ${GAME}(?= |$)`).test(said) || / (?:let s|lets) play(?: a game)?(?: now)? $/.test(said)
+    // The game's name alone, as an order: "Scrapyard Holdout, now." (owner, 4784 #515).
+    || /^ (?:scrapyard holdout|holdout)(?: now| please| time)*(?: alice)? $/.test(said)) return { action: 'play' };
   return null;
 }
 

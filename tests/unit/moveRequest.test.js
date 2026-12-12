@@ -418,4 +418,6 @@ test('start and end the game, not questions about it', async () => {
   for (const t of ['start the game', "let's play scrapyard holdout", 'lets play']) assert.deepEqual(gameRequest(t), { action: 'play' }, t);
   for (const t of ['end the game', 'stop the game please']) assert.deepEqual(gameRequest(t), { action: 'end' }, t);
   for (const t of ['what games can you play', 'show the scrapyard holdout leaderboard', 'play the turntable']) assert.equal(gameRequest(t), null, t);
+  for (const t of ['Scrapyard Holdout, now.', 'scrapyard holdout please']) assert.deepEqual(gameRequest(t), { action: 'play' }, t);
+  assert.equal(gameRequest('scrapyard holdout leaderboard'), null);
 });
