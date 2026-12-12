@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { comeHereRequest, captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
+import { comeHereRequest, npcRequest, captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -427,4 +427,19 @@ test('comeHereRequest: walk to the owner (AvatarX 0.4.169)', () => {
     assert.equal(comeHereRequest(t), true, t);
   for (const t of ['do you come here often', 'how did you come here', 'come to me with the report', 'when will the package come here', 'sit in the chair', 'here comes the bus', 'come on'])
     assert.equal(comeHereRequest(t), false, t);
+});
+
+test('npcRequest: enemies on AvatarX (0.4.171)', () => {
+  const npcs = [{ id: 'zombie', title: 'Zombie' }, { id: 'patrol-bot', title: 'Patrol Bot' }, { id: 'hazmat-zombie', title: 'Hazmat Zombie' }];
+  assert.deepEqual(npcRequest('spawn a zombie', npcs), { spawn: 'zombie', n: 1 });
+  assert.deepEqual(npcRequest('Spawn three zombies, Alice.', npcs), { spawn: 'zombie', n: 3 });
+  assert.deepEqual(npcRequest('send in two patrol bots', npcs), { spawn: 'patrol-bot', n: 2 });
+  assert.deepEqual(npcRequest('spawn a hazmat zombie', npcs), { spawn: 'hazmat-zombie', n: 1 });
+  assert.deepEqual(npcRequest('spawn some enemies', npcs), { spawn: 'any', n: 1 });
+  assert.deepEqual(npcRequest('spawn 20 zombies', npcs), { spawn: 'zombie', n: 10 });
+  assert.deepEqual(npcRequest('spawn a dragon', npcs), { missing: 'dragon' });
+  for (const t of ['turn on attack mode', 'attack mode on', 'start the attack', 'send in the enemies']) assert.deepEqual(npcRequest(t, npcs), { attack: true }, t);
+  for (const t of ['turn off attack mode', 'turn attack mode off', 'call off the attack', 'stop the waves', 'no more enemies']) assert.deepEqual(npcRequest(t, npcs), { attack: false }, t);
+  assert.deepEqual(npcRequest('what enemies do you have', npcs), { list: true });
+  for (const t of ['send in the report', 'bring in the laundry', 'how do I spawn a zombie', 'sit in the chair', 'attack that problem']) assert.equal(npcRequest(t, npcs), null, t);
 });

@@ -582,6 +582,60 @@ export async function pushSetsToAvatarX(sets, { sent = {}, ...opts } = {}) {
 }
 
 /**
+ * The owned enemies (AvatarX 0.4.171, bnb-npc/1, 4784 #573): each pack zipped as the store ships it (npc.json + its
+ * files) and posted once, again only when it changed. `npcs` = [{ spec, files: [{ name, path }] }]. Returns the new
+ * sent map, 'not connected', or 'unsupported' (a page before 0.4.171).
+ */
+export async function pushNpcsToAvatarX(npcs, { sent = {}, ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return 'not connected';
+  const state = await call('GET', '/agent/v1/state');
+  if (!Array.isArray(state.npcs)) return 'unsupported';
+  const there = new Set(state.npcs.map(n => (typeof n === 'string' ? n : n?.id)).filter(Boolean));
+  const out = {};
+  for (const { spec, files } of npcs) {
+    const sizes = await Promise.all(files.map(f => fs.stat(f.path).then(st => st.size).catch(() => 0)));
+    const key = `${JSON.stringify(spec).length}:${files.map((f, i) => `${f.name}=${sizes[i]}`).sort().join(',')}`;
+    if (there.has(spec.id) && sent[spec.id] === key) { out[spec.id] = key; continue; }
+    try {
+      const { default: JSZip } = await import('jszip');
+      const zip = new JSZip();
+      zip.file('npc.json', JSON.stringify(spec));
+      for (const f of files) zip.file(f.name, await fs.readFile(f.path));
+      await call('POST', '/agent/v1/npcs', await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' }), 'application/zip');
+      out[spec.id] = key;
+      logger.info(`AvatarX: added the enemy ${spec.title || spec.id}`);
+    } catch (e) { logger.warn(`AvatarX: the enemy ${spec.id} not given: ${e.message}`); }
+  }
+  return out;
+}
+
+/** The enemies the page holds: [{ id, title }], or null without AvatarX or before 0.4.171. */
+export async function npcsOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const state = await call('GET', '/agent/v1/state');
+  if (!Array.isArray(state.npcs)) return null;
+  return state.npcs.map(n => (typeof n === 'string' ? { id: n, title: n } : { id: n?.id, title: n?.title || n?.name || n?.id })).filter(n => n.id);
+}
+
+/** Bring `n` of an enemy in, 6 m in front of the owner (POST /agent/v1/npcs/spawn). → AvatarX's answer, 'no page', or null. */
+export async function spawnNpcOnAvatarX(id, n = 1, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  try { return await call('POST', '/agent/v1/npcs/spawn', JSON.stringify({ id, n })); }
+  catch (e) { if (e.status === 409) return 'no page'; throw e; }
+}
+
+/** Attack mode on or off in the room showing (POST /agent/v1/npcs/attack). → AvatarX's answer, 'no page', or null. */
+export async function attackModeOnAvatarX(on, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  try { return await call('POST', '/agent/v1/npcs/attack', JSON.stringify({ on: !!on })); }
+  catch (e) { if (e.status === 409) return 'no page'; throw e; }
+}
+
+/**
  * The things in the room showing now that the body can use in place (AvatarX 0.4.48, 2119 #730: a set's marks with
  * `uses`, e.g. sit in its chair, play its deck; 0.4.51 places to stand): { room, things: [{ mark, label, verbs, clip, haveClip }] }, or null.
  */

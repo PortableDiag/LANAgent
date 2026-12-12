@@ -243,6 +243,36 @@ export function comeHereRequest(text) {
   return /^ (?:(?:can|could|would|will) you |hey |ok |okay |just )?(?:come (?:here|over|over here|to me|closer|close|back to me|stand by me|stand next to me)|get over here|walk (?:over )?(?:here|to me)|come and stand (?:by|next to|with) me) $/.test(said);
 }
 
+const COUNTS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, few: 3 };
+/**
+ * Enemies on AvatarX (0.4.171, 4784 #573). `npcs` = the page's [{ id, title }].
+ * "spawn a zombie", "send in three patrol bots" → { spawn: id, n }; "spawn a dragon" (none here) → { missing: 'dragon' };
+ * "spawn an enemy" → { spawn: 'any', n }; "turn on attack mode", "start the attack" → { attack: true };
+ * "turn off attack mode", "call off the attack" → { attack: false }; "what enemies do you have" → { list: true }; else null.
+ */
+export function npcRequest(text, npcs = []) {
+  const said = flatWords(text).replace(/ (?:alice|please|now|right now|for me|quick|quickly) /g, ' ').replace(/ (?:alice|please|now|right now|for me|quick|quickly) /g, ' ');
+  if (said.length > 160) return null;
+  if (/ (?:what|which) (?:enemies|npcs|monsters|enemy types) | (?:what|which) (?:enemies|npcs|monsters) (?:can|do) you /.test(said)) return { list: true };
+  if (/^ (?:how|why|when|what|is|are|was|did|does) /.test(said)) return null;
+  if (/ (?:turn|switch|shut|put) (?:the )?attack(?: mode)? off | (?:turn|switch|shut) off (?:the )?attack(?: mode)? | attack mode off | (?:stop|end|call off|cancel|quit) (?:the )?(?:attack|attack mode|waves?|enemies|npcs) | no more (?:enemies|waves|npcs) /.test(said)) return { attack: false };
+  if (/ (?:turn|switch|put) (?:the )?attack(?: mode)? on | (?:turn|switch) on (?:the )?attack(?: mode)? | attack mode on | (?:start|begin|kick off) (?:the |an |a )?(?:attack|attack mode|waves?|enemy waves?|npc attack) | (?:send|bring) in (?:the )?(?:enemies|waves|npcs) /.test(said)) return { attack: true };
+  const verb = / (?:spawn|summon|send in|bring in|bring out|throw in|drop in) /.exec(said);
+  if (!verb) return null;
+  const rest = said.slice(verb.index + verb[0].length - 1);
+  const num = /^ (a|an|one|two|three|four|five|six|seven|eight|nine|ten|couple|few|\d+)(?: of)? /.exec(rest);
+  const n = Math.max(1, Math.min(10, num ? (COUNTS[num[1]] || Number(num[1]) || 1) : 1));
+  const names = (x) => [x.title, String(x.id || '').replace(/[-_]+/g, ' ')].map(t => flatWords(t).trim()).filter(Boolean);
+  const hit = npcs.map(x => ({ x, len: Math.max(0, ...names(x).filter(nm => new RegExp(` ${nm}(?:s|es)? `).test(rest)).map(nm => nm.length)) }))
+    .filter(h => h.len > 0).sort((a, b) => b.len - a.len)[0];
+  if (hit) return { spawn: hit.x.id, n };
+  if (/ (?:enemy|enemies|npc|npcs|monster|monsters|bad guy|bad guys|something|some) /.test(rest)) return { spawn: 'any', n };
+  // "spawn a dragon" names one this page lacks; "send in the report" is not an enemy at all.
+  if (!/ (?:spawn|summon) /.test(verb[0])) return null;
+  const named = /^ (?:(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|couple|few|\d+)(?: of)? )?(?:the |some )?((?:[a-z0-9]+ ?){1,3}) $/.exec(rest.replace(/ (?:in front of me|here|in|over here) $/, ' '));
+  return named ? { missing: named[1].trim().replace(/s$/, '') } : null;
+}
+
 export function spotRefineRequest(text) {
   const said = flatWords(text);
   if (!said.trim() || said.length > 400) return false;

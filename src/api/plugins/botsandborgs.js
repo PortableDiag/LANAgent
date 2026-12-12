@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { comeHereRequest, flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { comeHereRequest, npcRequest, flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -1279,6 +1279,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     try { updated = (await this.syncLibrary()).filter(x => /^set-/.test(x.variant || '')).map(x => x.variant); }
     catch (e) { this.logger.warn(`botsandborgs: store sync before the room reload failed: ${e.message}`); }
     await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
+    await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
     let r;
     try { r = await ax.reloadRoomOnAvatarX(this.avatarxOpts); }
     catch (e) { return { success: false, error: `AvatarX didn't reload the room (${e.message}).` }; }
@@ -4001,6 +4002,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     }
     if (fixedClips.length) await this.afterClipFixes(fixedClips);
     if (report.some(x => /^set-/.test(x.variant || ''))) await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
+    if (report.some(x => /^npc-/.test(x.variant || ''))) await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
     this.logger.info(`botsandborgs: library sync: ${listed.length} listed${q ? ' since the last check' : ''}, ${report.length} changed${first ? ' (first sync: what is here was taken as current)' : ''}`);
     return report;
   }
@@ -4055,6 +4057,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       else this.logger.info(`botsandborgs: ${variant} not taken: ${r?.error || r?.result || 'no answer'}`);
     }
     if (taken.some(v => /^set-/.test(v))) await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
+    if (taken.some(v => /^npc-/.test(v))) await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
     if (taken.length) {
       const tg = this.agent?.interfaces?.get?.('telegram');
       await tg?.sendNotification?.(`New from Bots & Borgs, taken under All-Access: ${taken.join(', ')}.`)?.catch?.(() => {});
@@ -4365,6 +4368,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       .catch(e => { this.logger.warn(`botsandborgs: AvatarX clips not added: ${e.message}`); return null; });
     if (Array.isArray(pushed)) this.logger.info(`botsandborgs: AvatarX holds ${pushed.length} bought clips`);
     await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
+    await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
     // Where each prop stays when kept on (store 0.89.3 keep_on), and the owned props that are only held, with no clip.
     const { keepOn, heldOnly } = await this.keepOnProps(items).catch(e => { this.logger.warn(`botsandborgs: keep_on not read: ${e.message}`); return { keepOn: new Map(), heldOnly: [] }; });
     if (withProps || heldOnly.length) {
@@ -4852,6 +4856,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const labels = [...new Set(files.map(f => f.label).filter(Boolean))];
     if (!labels.length) return null;
     const recent = this._move && Date.now() - this._move.at < 5 * 60 * 1000 ? this._move : null;
+    const enemy = await this.npcByWords(text, { inMeeting }).catch(e => { this.logger.warn(`botsandborgs: enemies not read: ${e.message}`); return null; });
+    if (enemy) return enemy;
     const hands = await this.handsByWords(text, { pointed, inMeeting }).catch(e => { this.logger.warn(`botsandborgs: wear/grab not read: ${e.message}`); return null; });
     if (hands) return hands;
     const used = await this.useByWords(text, { pointed, inMeeting }).catch(e => { this.logger.warn(`botsandborgs: room use not read: ${e.message}`); return null; });
@@ -5345,6 +5351,72 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       }
     }
     return out;
+  }
+
+  /** The owned enemies (store 0.109, bnb-npc/1): [{ item, spec, files: [{ name, path }] }]. A pack with no npc.json or no model is left out. */
+  async ownedNpcs() {
+    const out = [];
+    for (const item of await this.libraryItems()) {
+      const specFile = item.files.find(f => f.kind === 'npc-spec');
+      if (!specFile) continue;
+      const dir = path.join(this.libraryDir(), safeName(item.variant));
+      let spec = null;
+      try { spec = JSON.parse(await fs.readFile(path.join(dir, specFile.name), 'utf8')); } catch { spec = null; }
+      const files = item.files.filter(f => f.kind === 'npc-media').map(f => ({ name: f.name, path: path.join(dir, f.name) }));
+      if (!spec?.id || !files.some(f => /\.glb$/i.test(f.name))) { this.logger.warn(`botsandborgs: the enemy ${item.variant} is not used: no npc.json id or no model`); continue; }
+      out.push({ item, spec, files });
+    }
+    return out;
+  }
+
+  /** The owned enemies on AvatarX, each once and again only when it changed. */
+  async pushNpcs() {
+    const npcs = await this.ownedNpcs();
+    if (!npcs.length) return null;
+    const { pushNpcsToAvatarX } = await import('../../services/avatar/avatarx.js');
+    const sent = (await PluginSettings.getCached(this.name, 'avatarxNpcs').catch(() => null))?.sent || {};
+    const now = await pushNpcsToAvatarX(npcs, { sent });
+    if (typeof now === 'object') {
+      if (JSON.stringify(now) !== JSON.stringify(sent)) await PluginSettings.setCached(this.name, 'avatarxNpcs', { sent: now });
+      this.logger.info(`botsandborgs: AvatarX holds ${Object.keys(now).length} enemies`);
+    }
+    return now;
+  }
+
+  /**
+   * "Spawn a zombie", "send in three patrol bots", "turn on attack mode", "call off the attack" (AvatarX 0.4.171), on
+   * the owner's own page only. Returns the words to answer with, or null.
+   */
+  async npcByWords(said, { inMeeting = false } = {}) {
+    if (inMeeting) return null;
+    const { npcsOnAvatarX, spawnNpcOnAvatarX, attackModeOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    // Read the page's list only when the words could be about enemies: "send in three patrol bots" needs the list to tell.
+    if (!npcRequest(said, []) && !/ (?:send in|bring in|bring out|throw in|drop in) /.test(flatWords(said))) return null;
+    const npcs = await npcsOnAvatarX(this.avatarxOpts);
+    if (npcs == null) return null;
+    const ask = npcRequest(said, npcs);
+    if (!ask) return null;
+    const names = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} or ${list.at(-1)}` : list[0]);
+    const titles = npcs.map(x => x.title || x.id);
+    if (!npcs.length) return "I don't have any enemies yet, so there's nothing to send in.";
+    if (ask.list) return `I can send in ${names(titles)}.`;
+    const noPage = "Open the AvatarX page or put the headset on, and I'll send them in.";
+    if ('attack' in ask) {
+      const r = await attackModeOnAvatarX(ask.attack, this.avatarxOpts);
+      if (r === 'no page') return ask.attack ? noPage : 'Nobody is on the page, so there is no attack to stop.';
+      if (r == null) return null;
+      this.logger.info(`botsandborgs: attack mode ${ask.attack ? 'on' : 'off'} on AvatarX`);
+      return ask.attack ? 'Attack mode is on. Here they come.' : 'Attack mode is off.';
+    }
+    if (ask.missing) return `I don't have a ${ask.missing}. I can send in ${names(titles)}.`;
+    const pick = ask.spawn === 'any' ? npcs[Math.floor(Math.random() * npcs.length)] : npcs.find(x => x.id === ask.spawn);
+    if (!pick) return null;
+    const r = await spawnNpcOnAvatarX(pick.id, ask.n, this.avatarxOpts);
+    if (r === 'no page') return noPage;
+    if (r == null) return null;
+    this.logger.info(`botsandborgs: spawned ${ask.n} x ${pick.id} on AvatarX`);
+    const title = pick.title || pick.id;
+    return ask.n > 1 ? `Here come ${ask.n} of the ${title}.` : `Here comes the ${title}.`;
   }
 
   /** The owned sets on AvatarX, each once and again only when it changed. */
