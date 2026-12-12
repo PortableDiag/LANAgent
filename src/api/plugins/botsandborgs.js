@@ -5417,7 +5417,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (r == null) return null;
     this.logger.info(`botsandborgs: spawned ${ask.n} x ${pick.id} on AvatarX`);
     const title = pick.title || pick.id;
-    return ask.n > 1 ? `Here come ${ask.n} of the ${title}.` : `Here comes the ${title}.`;
+    const many = /s$/i.test(title) ? title : /(?:sh|ch|x|z)$/i.test(title) ? `${title}es` : `${title}s`;
+    return ask.n > 1 ? `Here come ${ask.n} ${many}.` : `Here comes a ${title}.`;
   }
 
   /** The owned sets on AvatarX, each once and again only when it changed. */
