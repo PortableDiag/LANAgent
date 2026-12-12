@@ -5399,6 +5399,22 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!ask) return null;
     const names = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} or ${list.at(-1)}` : list[0]);
     const titles = npcs.map(x => x.title || x.id);
+    // "Cover me" (AvatarX 0.4.175): draw a gun. With enemies about, the page aims the body at the one nearest him and
+    // fires at the gun's pace. The gun already in hand stays; else the AKM, else the pistol, else any gun that fires.
+    if (ask.fight) {
+      const { roomUsesOnAvatarX, wearOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const room = await roomUsesOnAvatarX(this.avatarxOpts);
+      const guns = (await this.items().avatarProps().catch(() => [])).filter(i => i.fire && (room?.props || []).includes(i.prop));
+      if (!guns.length) return "I don't have a gun to fight with.";
+      const worn = room?.worn || [];
+      const gun = guns.find(g => worn.includes(g.prop)) || guns.find(g => /akm/i.test(g.prop)) || guns.find(g => /pistol|glock|9mm/i.test(g.prop)) || guns[0];
+      if (!worn.includes(gun.prop)) {
+        for (const w of worn.filter(x => x !== gun.prop && guns.some(g => g.prop === x))) await wearOnAvatarX(w, { off: true });
+        await wearOnAvatarX(gun.prop);
+      }
+      this.logger.info(`botsandborgs: armed with ${gun.prop} to fight on AvatarX`);
+      return `Got your back. ${gun.name || gun.prop} up.`;
+    }
     if (!npcs.length) return "I don't have any enemies yet, so there's nothing to send in.";
     if (ask.list) return `I can send in ${names(titles)}.`;
     const noPage = "Open the AvatarX page or put the headset on, and I'll send them in.";

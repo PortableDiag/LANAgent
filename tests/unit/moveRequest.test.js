@@ -443,3 +443,10 @@ test('npcRequest: enemies on AvatarX (0.4.171)', () => {
   assert.deepEqual(npcRequest('what enemies do you have', npcs), { list: true });
   for (const t of ['send in the report', 'bring in the laundry', 'how do I spawn a zombie', 'sit in the chair', 'attack that problem']) assert.equal(npcRequest(t, npcs), null, t);
 });
+
+test('npcRequest: fight beside the owner (AvatarX 0.4.175)', () => {
+  for (const t of ['cover me', 'Cover me, Alice!', 'combat mode', 'switch to combat mode', 'help me fight', 'fight with me', 'shoot the zombies', 'take out those robots', 'defend me'])
+    assert.deepEqual(npcRequest(t, []), { fight: true }, t);
+  for (const t of ['help me', 'help me with my email', 'cover the table', 'fight club is a good movie', 'shoot me a text'])
+    assert.notDeepEqual(npcRequest(t, []), { fight: true }, t);
+});

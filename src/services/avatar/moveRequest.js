@@ -248,13 +248,16 @@ const COUNTS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6
  * Enemies on AvatarX (0.4.171, 4784 #573). `npcs` = the page's [{ id, title }].
  * "spawn a zombie", "send in three patrol bots" → { spawn: id, n }; "spawn a dragon" (none here) → { missing: 'dragon' };
  * "spawn an enemy" → { spawn: 'any', n }; "turn on attack mode", "start the attack" → { attack: true };
- * "turn off attack mode", "call off the attack" → { attack: false }; "what enemies do you have" → { list: true }; else null.
+ * "turn off attack mode", "call off the attack" → { attack: false }; "what enemies do you have" → { list: true };
+ * "cover me", "combat mode", "shoot the zombies" → { fight: true } (0.4.175: arm the body; the page aims and fires); else null.
  */
 export function npcRequest(text, npcs = []) {
   const said = flatWords(text).replace(/ (?:alice|please|now|right now|for me|quick|quickly) /g, ' ').replace(/ (?:alice|please|now|right now|for me|quick|quickly) /g, ' ');
   if (said.length > 160) return null;
   if (/ (?:what|which) (?:enemies|npcs|monsters|enemy types) | (?:what|which) (?:enemies|npcs|monsters) (?:can|do) you /.test(said)) return { list: true };
   if (/^ (?:how|why|when|what|is|are|was|did|does) /.test(said)) return null;
+  // AvatarX 0.4.175: a body holding a gun with enemies about aims and fires on its own; these only arm it.
+  if (/ cover me | (?:go into |switch to |enter )?combat mode(?! off) | help me fight | fight (?:with me|beside me|alongside me|them|the enemies|the zombies|the monsters|back) | defend me | (?:shoot|kill|take out|get) (?:the |those |these |all the |all those )?(?:enemies|zombies|monsters|npcs|bad guys|robots|bots|mutants|orcs|spiders) /.test(said)) return { fight: true };
   if (/ (?:turn|switch|shut|put) (?:the )?attack(?: mode)? off | (?:turn|switch|shut) off (?:the )?attack(?: mode)? | attack mode off | (?:stop|end|call off|cancel|quit) (?:the )?(?:attack|attack mode|waves?|enemies|npcs) | no more (?:enemies|waves|npcs) /.test(said)) return { attack: false };
   if (/ (?:turn|switch|put) (?:the )?attack(?: mode)? on | (?:turn|switch) on (?:the )?attack(?: mode)? | attack mode on | (?:start|begin|kick off) (?:the |an |a )?(?:attack|attack mode|waves?|enemy waves?|npc attack) | (?:send|bring) in (?:the )?(?:enemies|waves|npcs) /.test(said)) return { attack: true };
   const verb = / (?:spawn|summon|send in|bring in|bring out|throw in|drop in) /.exec(said);
