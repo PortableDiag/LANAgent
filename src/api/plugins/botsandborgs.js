@@ -5402,14 +5402,20 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // "Cover me" (AvatarX 0.4.175): draw a gun. With enemies about, the page aims the body at the one nearest him and
     // fires at the gun's pace. The gun already in hand stays; else the AKM, else the pistol, else any gun that fires.
     if (ask.fight) {
-      const { roomUsesOnAvatarX, wearOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const { roomUsesOnAvatarX, wearOnAvatarX, carryClipsOnAvatarX } = await import('../../services/avatar/avatarx.js');
       const room = await roomUsesOnAvatarX(this.avatarxOpts);
-      const guns = (await this.items().avatarProps().catch(() => [])).filter(i => i.fire && (room?.props || []).includes(i.prop));
-      if (!guns.length) return "I don't have a gun to fight with.";
+      const all = (await this.items().avatarProps().catch(() => [])).filter(i => i.fire && (room?.props || []).includes(i.prop));
+      if (!all.length) return "I don't have a gun to fight with.";
+      // Only a gun fitted to this body can fire on it (the flamethrower on Tsukushi, 2026-12-12): state.carry_clips
+      // names those. A page that does not say leaves every gun in.
+      const carry = await carryClipsOnAvatarX(this.avatarxOpts).catch(() => null);
+      const fitted = carry ? all.filter(g => carry.some(c => c.startsWith(`weapon-${g.prop}-`))) : all;
+      if (!fitted.length) return "None of my guns is fitted to this body yet, so I can't fight in it.";
+      const guns = fitted;
       const worn = room?.worn || [];
       const gun = guns.find(g => worn.includes(g.prop)) || guns.find(g => /akm/i.test(g.prop)) || guns.find(g => /pistol|glock|9mm/i.test(g.prop)) || guns[0];
       if (!worn.includes(gun.prop)) {
-        for (const w of worn.filter(x => x !== gun.prop && guns.some(g => g.prop === x))) await wearOnAvatarX(w, { off: true });
+        for (const w of worn.filter(x => x !== gun.prop && all.some(g => g.prop === x))) await wearOnAvatarX(w, { off: true });
         await wearOnAvatarX(gun.prop);
       }
       this.logger.info(`botsandborgs: armed with ${gun.prop} to fight on AvatarX`);

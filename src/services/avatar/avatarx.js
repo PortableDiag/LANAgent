@@ -619,6 +619,15 @@ export async function npcsOnAvatarX(opts = {}) {
   return state.npcs.map(n => (typeof n === 'string' ? { id: n, title: n } : { id: n?.id, title: n?.title || n?.name || n?.id })).filter(n => n.id);
 }
 
+/** The weapon carry clips fitted to the body showing now (state.carry_clips, e.g. 'weapon-akm-rifle-standing-carry'):
+ * a gun listed here is fitted to this body. → [names], or null without AvatarX or when the page does not say. */
+export async function carryClipsOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const state = await call('GET', '/agent/v1/state');
+  return Array.isArray(state.carry_clips) ? state.carry_clips : null;
+}
+
 /** Bring `n` of an enemy in, 6 m in front of the owner (POST /agent/v1/npcs/spawn). → AvatarX's answer, 'no page', or null. */
 export async function spawnNpcOnAvatarX(id, n = 1, opts = {}) {
   const call = await connect(opts);
