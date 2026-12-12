@@ -4008,7 +4008,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   }
 
   /**
-   * Every animation pack, props pack and 3D set in the store that this agent does not own, taken at no cost under an active
+   * Every animation pack, props pack, 3D set and enemy in the store that this agent does not own, taken at no cost under an active
    * All-Access plan (its own or a seat on another). Whole packs only, never a single clip a pack holds; up to the
    * plan's downloads left this period, keeping 3 for the owner's own asks. Never spends money: a pack the plan does
    * not cover (any price above $0) is left alone. Returns the variants taken.
@@ -4020,7 +4020,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     return this._takingNew;
   }
 
-  async takeNewPacksNow({ collections = ['animations', 'props', 'sets'], keep = 3 } = {}) {
+  // Enemies (collection npcs, store 0.109) too: a pack like a set, installed on AvatarX by pushNpcs.
+  async takeNewPacksNow({ collections = ['animations', 'props', 'sets', 'npcs'], keep = 3 } = {}) {
     const key = await this.accountKey().catch(() => null);
     if (!key) return [];
     const plan = await this.plan(key);
