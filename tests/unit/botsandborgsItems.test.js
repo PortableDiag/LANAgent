@@ -117,7 +117,7 @@ test('"buy yourself a sword" finds the longsword; "buy a gun" asks which', async
 });
 
 // AvatarX 0.4.121 (2119 #794): items go up as props with an item part, held per AvatarX's own item_hold().
-import { itemHold, itemAttach, itemRequest, itemWords, itemPropName } from '../../src/services/store/storeItems.js';
+import { itemHold, itemAttach, itemRequest, itemWords, itemPropName, statsCard } from '../../src/services/store/storeItems.js';
 
 test('blade and gun holds match AvatarX\'s reference (hermes-wallet item_hold)', () => {
   const h = itemHold('melee');
@@ -587,4 +587,16 @@ test('every avatar on the page gets its fitted grips, not only the worn one; a b
   const attach = JSON.parse(ax.filter(c => c[0] === 'POST' && /props\?name=akm-rifle$/.test(c[1]) && typeof c[2] === 'string').pop()[2]);
   assert.deepEqual(Object.keys(attach.fits).sort(), ['OTHER', 'WORN']);
   assert.ok(logs.some(t => /fitted on 2 of 3 page avatars; no fit for Custom/.test(t)), logs.join('\n'));
+});
+
+test('a stats card splits kills by who was killed and lists the specs', () => {
+  const card = statsCard({ edition: '#1 of ∞', def: { id: 'akm-rifle', name: 'AKM Rifle', components: { weapon: { class: 'ranged', caliber: '7.62', magazine: 30 } } },
+    counters: { kills: 7, hits: 15, assists: 0, deaths: 1, longest_distance_m: 38.886, streak_max: 4, kills_per_target_type: { npc: 7 }, kills_per_game: { 'scrapyard-holdout': 7 } } });
+  assert.match(card, /^AKM Rifle #1 of ∞\n/);
+  assert.match(card, /Kills: 7 \(7 bots\)/);
+  assert.match(card, /Hits 15 · Assists 0 · Deaths 1/);
+  assert.match(card, /Longest kill 38.9 m · Best streak 4/);
+  assert.match(card, /Kills by game: scrapyard holdout 7/);
+  assert.match(card, /Specs: ranged/);
+  assert.match(statsCard({ def: { name: 'Pistol' }, counters: {} }), /Kills: 0\n.*Longest kill none/s);
 });

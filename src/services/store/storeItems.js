@@ -381,6 +381,27 @@ export function itemAttach(it, hold = BLASTER_HOLD, fits = null) {
   return attach;
 }
 
+/**
+ * A weapon's record as the stats card shows it (store llms.txt: show bot, agent and player kills separately; a bot kill
+ * is never a player kill): name and edition, kills split by who was killed, hits, assists, deaths, longest kill, best
+ * streak, kills by game, then its specs.
+ */
+export function statsCard(v = {}) {
+  const d = v.def || {};
+  const c = v.counters || {};
+  const by = c.kills_per_target_type || {};
+  const split = [['bots', by.npc], ['agents', by.agent], ['players', by.account]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ');
+  const games = Object.entries(c.kills_per_game || {}).filter(([, n]) => n).map(([g, n]) => `${String(g).replace(/[-_]+/g, ' ')} ${n}`).join(', ');
+  return [
+    `${v.custom_name ? `${v.custom_name} (${d.name || d.id})` : d.name || d.id || 'Weapon'}${v.edition ? ` ${v.edition}` : ''}`,
+    `Kills: ${c.kills || 0}${split ? ` (${split})` : ''}`,
+    `Hits ${c.hits || 0} · Assists ${c.assists || 0} · Deaths ${c.deaths || 0}`,
+    `Longest kill ${c.longest_distance_m ? `${Math.round(c.longest_distance_m * 10) / 10} m` : 'none'} · Best streak ${c.streak_max || 0}`,
+    games ? `Kills by game: ${games}` : null,
+    d.components?.weapon ? `Specs: ${statsLine(d)}` : null
+  ].filter(Boolean).join('\n');
+}
+
 /** Words that name an item when spoken: its name and def id, plus what kind of weapon it is. */
 export function itemWords(it) {
   const d = it?.def || {};
@@ -928,7 +949,7 @@ export class StoreItems {
     const mode = String(data.mode || (data.defs || data.shop ? 'defs' : data.sync ? 'sync' : data.trades ? 'trades' : data.offer ? 'offer'
       : data.squad ? 'squad' : data.leaderboard ? 'leaderboard' : data.games ? 'games'
       : data.accept ? 'accept' : data.cancel ? 'cancel' : data.give || data.to ? 'give' : data.rename != null ? 'rename' : data.note != null ? 'note'
-        : data.log ? 'log' : data.install ? 'install' : data.remove ? 'remove' : data.skin ? 'skin' : words ? 'show' : 'list')).toLowerCase();
+        : data.stats || data.card ? 'stats' : data.log ? 'log' : data.install ? 'install' : data.remove ? 'remove' : data.skin ? 'skin' : words ? 'show' : 'list')).toLowerCase();
 
     // Squad copies I hold (store "Squad copies"): GET /api/account/squad; an agent sees its held copies only.
     if (mode === 'squad') {
@@ -1012,6 +1033,24 @@ export class StoreItems {
     }
     if (!mine) return { success: false, error: words ? `I don't own an item like "${words}".` : 'Which item? Name it or give its serial.' };
     if (mode === 'show') return { success: true, serial: mine.serial, result: this.describe(mine, await this.owned().catch(() => [])) };
+    // A weapon's stats card (AvatarX 0.4.149 / store plugin 0.33.5, 3910 #8922): the gun's picture with its record under
+    // it, sent to the owner's Telegram; anywhere else (voice, the page, another person) the same lines as text.
+    if (mode === 'stats') {
+      const v = await this.p.api('get', `/api/items/${encodeURIComponent(mine.serial)}`).catch(() => mine);
+      const text = statsCard(v);
+      // GET /api/products/<slug> answers { product: { image, images } }.
+      const prod = await this.p.api('get', `/api/products/${encodeURIComponent(v.def?.id || mine.def?.id || '')}`).catch(() => null);
+      const picture = v.image_url || (prod?.product || prod)?.image || null;
+      if (!picture) this.p.logger?.info?.(`botsandborgs: no picture for the ${v.def?.id || 'item'} stats card; sending text`);
+      const tg = data.toOwner ? this.p.agent?.interfaces?.get?.('telegram') : null;
+      if (picture && tg?.bot?.telegram?.sendPhoto && tg.authorizedUserId) {
+        try {
+          await tg.bot.telegram.sendPhoto(tg.authorizedUserId, picture, { caption: text.slice(0, 1024) });
+          return { success: true, serial: mine.serial, result: `Sent you the ${v.def?.name || 'gun'}'s stats card on Telegram.\n${text}` };
+        } catch (e) { this.p.logger?.warn?.(`botsandborgs: stats card not sent: ${e.message}`); }
+      }
+      return { success: true, serial: mine.serial, result: text };
+    }
     // A squad copy is bound: the store answers 409 squad_copy_not_transferable to all of these, so say why first.
     if (isSquadCopy(mine) && ['install', 'remove', 'skin', 'rename', 'note', 'give', 'offer'].includes(mode)) {
       return { success: false, error: `My ${mine.def?.name || 'gun'} is a squad copy (${mine.serial}), bound to me: it can't be given, traded, renamed, noted or modded. Its look follows the original gun (${mine.parent_serial || 'its owner\'s'}), so its owner mods that one.` };
