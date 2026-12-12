@@ -402,6 +402,17 @@ export function statsCard(v = {}) {
   ].filter(Boolean).join('\n');
 }
 
+/** The item a spoken name or serial picks out of a list (serial, custom name, def name/id, a word of the name). */
+export function matchItem(items = [], words) {
+  const w = String(words || '').toLowerCase().trim();
+  if (!w) return items.length === 1 ? items[0] : null;
+  return items.find(i => String(i.serial).toLowerCase() === w)
+    || items.find(i => i.custom_name && w.includes(String(i.custom_name).toLowerCase()))
+    || items.find(i => [i.def?.name, i.def?.id, String(i.def?.id || '').replace(/-/g, ' ')].some(n => n && (w.includes(String(n).toLowerCase()) || String(n).toLowerCase().includes(w))))
+    || items.find(i => { const n = String(i.def?.name || '').toLowerCase(); return n.split(/\s+/).some(t => t.length >= 4 && w.includes(t)); })
+    || null;
+}
+
 /** Whether a weapon has any record yet (a kill, hit, assist or death). */
 export function hasRecord(v = {}) {
   const c = v.counters || {};
@@ -551,14 +562,44 @@ export class StoreItems {
 
   /** Words or a serial -> the owned item meant: exact serial, then custom name, then definition name/id. */
   async find(words) {
-    const items = await this.owned();
-    const w = String(words || '').toLowerCase().trim();
-    if (!w) return items.length === 1 ? items[0] : null;
-    return items.find(i => String(i.serial).toLowerCase() === w)
-      || items.find(i => i.custom_name && w.includes(String(i.custom_name).toLowerCase()))
-      || items.find(i => [i.def?.name, i.def?.id, String(i.def?.id || '').replace(/-/g, ' ')].some(n => n && (w.includes(String(n).toLowerCase()) || String(n).toLowerCase().includes(w))))
-      || items.find(i => { const n = String(i.def?.name || '').toLowerCase(); return n.split(/\s+/).some(t => t.length >= 4 && w.includes(t)); })
-      || null;
+    return matchItem(await this.owned(), words);
+  }
+
+  /** A weapon's stats card: in words when it has no record; otherwise drawn by AvatarX and sent to the owner's Telegram. */
+  async statsReply(v, data = {}, { whose = 'My' } = {}) {
+    const text = statsCard(v);
+    // GET /api/products/<slug> answers { product: { image, images } }.
+    const prod = await this.p.api('get', `/api/products/${encodeURIComponent(v.def?.id || '')}`).catch(() => null);
+    const picture = v.image_url || (prod?.product || prod)?.image || null;
+    if (!picture) this.p.logger?.info?.(`botsandborgs: no picture for the ${v.def?.id || 'item'} stats card; sending text`);
+    const name = v.def?.name || 'gun';
+    // No record yet: say so, rather than send a picture with nothing on it (4784 #527).
+    if (!hasRecord(v)) return { success: true, serial: v.serial, result: `${whose} ${name}${v.edition ? ` (${v.edition})` : ''} has no record yet: no kills, hits, assists or deaths. ${v.def?.components?.weapon ? `Specs: ${statsLine(v.def)}.` : ''}`.trim() };
+    const tg = data.toOwner ? this.p.agent?.interfaces?.get?.('telegram') : null;
+    if (picture && tg?.bot?.telegram?.sendPhoto && tg.authorizedUserId) {
+      try {
+        // The stats drawn under the picture in one image, by ALICE's own AvatarX; the plain picture + caption only if it can't.
+        const { cardOnAvatarX } = await import('../avatar/avatarx.js');
+        const png = await cardOnAvatarX({ image_url: picture, title: v.custom_name || name, subtitle: [whose === 'Your' ? 'Your gun' : null, v.custom_name ? name : null, v.edition].filter(Boolean).join(' · '), rows: statsCardRows(v) }, this.p.avatarxOpts)
+          .catch(e => { this.p.logger?.warn?.(`botsandborgs: stats card not drawn: ${e.message}`); return null; });
+        if (png?.data) await tg.bot.telegram.sendPhoto(tg.authorizedUserId, { source: Buffer.from(png.data), filename: 'stats.png' }, { caption: `${v.custom_name || name} stats` });
+        else await tg.bot.telegram.sendPhoto(tg.authorizedUserId, picture, { caption: text.slice(0, 1024) });
+        return { success: true, serial: v.serial, result: `Sent you ${whose === 'Your' ? 'your' : 'the'} ${name}'s stats card on Telegram.\n${text}` };
+      } catch (e) { this.p.logger?.warn?.(`botsandborgs: stats card not sent: ${e.message}`); }
+    }
+    return { success: true, serial: v.serial, result: text };
+  }
+
+  /** The owner's own guns (store 0.108.0 companions), read through this agent's active link (store 0.108.1,
+   *  GET /api/account/links/{id}/items with the agent's key, each shaped like GET /api/items/{serial}). */
+  async ownerItems() {
+    const { agentLinks } = await import('./linkedAgents.js');
+    const key = await this.key();
+    const links = await this.p.api('get', '/api/account/links', { key }).catch(() => null);
+    const link = agentLinks(links).find(l => l.status === 'active');
+    if (!link) return null;
+    const d = await this.p.api('get', `/api/account/links/${encodeURIComponent(link.id)}/items`, { key });
+    return (Array.isArray(d) ? d : d?.items || d?.weapons || []).filter(v => v && v.status !== 'burned' && v.status !== 'revoked');
   }
 
   /** Download one serial's GLB and named assets that are missing or wrong. Returns { serial, fetched, kept }. */
@@ -1054,6 +1095,16 @@ export class StoreItems {
       return { success: true, result: mode === 'accept' ? `Trade ${id} done: I now have the ${o.offered?.name}.` : `Trade ${id} cancelled.` };
     }
 
+    // The owner's own gun's stats card ("send me my AKM's stats", store 0.108.1 link items): read only, never acted on.
+    if (mode === 'stats' && data.ownerGun) {
+      let failed = null;
+      const list = await this.ownerItems().catch(e => { failed = e.message; this.p.logger?.warn?.(`botsandborgs: owner's guns not read: ${e.message}`); return null; });
+      if (failed) return { success: false, error: `I couldn't read your guns from Bots & Borgs: ${failed}` };
+      if (list == null) return { success: false, error: "I can't see your guns: I have no active link to your Bots & Borgs account." };
+      const v = matchItem(list, words);
+      if (!v) return { success: false, error: words ? `You have no gun like "${words}".` : 'Which of your guns?' };
+      return this.statsReply(v, data, { whose: 'Your' });
+    }
     // The rest act on one owned item (or show a public one by serial).
     const mine = await this.find(words);
     if (!mine && /^[A-Za-z0-9_-]{8,}$/.test(String(words)) && ['show', 'log'].includes(mode)) {
@@ -1066,27 +1117,7 @@ export class StoreItems {
     // it, sent to the owner's Telegram; anywhere else (voice, the page, another person) the same lines as text.
     if (mode === 'stats') {
       const v = await this.p.api('get', `/api/items/${encodeURIComponent(mine.serial)}`).catch(() => mine);
-      const text = statsCard(v);
-      // GET /api/products/<slug> answers { product: { image, images } }.
-      const prod = await this.p.api('get', `/api/products/${encodeURIComponent(v.def?.id || mine.def?.id || '')}`).catch(() => null);
-      const picture = v.image_url || (prod?.product || prod)?.image || null;
-      if (!picture) this.p.logger?.info?.(`botsandborgs: no picture for the ${v.def?.id || 'item'} stats card; sending text`);
-      const name = v.def?.name || mine.def?.name || 'gun';
-      // No record yet: say so, rather than send a picture with nothing on it (4784 #527).
-      if (!hasRecord(v)) return { success: true, serial: mine.serial, result: `My ${name}${v.edition ? ` (${v.edition})` : ''} has no record yet: no kills, hits, assists or deaths. ${v.def?.components?.weapon ? `Specs: ${statsLine(v.def)}.` : ''}`.trim() };
-      const tg = data.toOwner ? this.p.agent?.interfaces?.get?.('telegram') : null;
-      if (picture && tg?.bot?.telegram?.sendPhoto && tg.authorizedUserId) {
-        try {
-          // The stats drawn under the picture in one image, by ALICE's own AvatarX; the plain picture + caption only if it can't.
-          const { cardOnAvatarX } = await import('../avatar/avatarx.js');
-          const png = await cardOnAvatarX({ image_url: picture, title: v.custom_name || name, subtitle: [v.custom_name ? name : null, v.edition].filter(Boolean).join(' '), rows: statsCardRows(v) }, this.p.avatarxOpts)
-            .catch(e => { this.p.logger?.warn?.(`botsandborgs: stats card not drawn: ${e.message}`); return null; });
-          if (png?.data) await tg.bot.telegram.sendPhoto(tg.authorizedUserId, { source: Buffer.from(png.data), filename: 'stats.png' }, { caption: `${v.custom_name || name} stats` });
-          else await tg.bot.telegram.sendPhoto(tg.authorizedUserId, picture, { caption: text.slice(0, 1024) });
-          return { success: true, serial: mine.serial, result: `Sent you the ${name}'s stats card on Telegram.\n${text}` };
-        } catch (e) { this.p.logger?.warn?.(`botsandborgs: stats card not sent: ${e.message}`); }
-      }
-      return { success: true, serial: mine.serial, result: text };
+      return this.statsReply({ ...mine, ...v }, data, { whose: 'My' });
     }
     // A squad copy is bound: the store answers 409 squad_copy_not_transferable to all of these, so say why first.
     if (isSquadCopy(mine) && ['install', 'remove', 'skin', 'rename', 'note', 'give', 'offer'].includes(mode)) {

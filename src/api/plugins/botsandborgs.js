@@ -643,7 +643,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         command: 'items',
         description: 'Unique Bots & Borgs items (store 0.97): weapons such as the Wayfarer Longsword, Compact 9mm Pistol and AKM Rifle, each copy with its own serial, owner history and a public log of kills and hits that earns XP. Lists what the agent owns, shows one (edition, owner chain, record), its log, what is on sale (defs: true), renames or notes it (public), gives it away (to: an account email; needs the owner\'s yes), and trade offers (trades: true lists, offer/accept/cancel). Gun attachments and skins (store 0.99): install { socket, part }, remove { socket }, skin { skin } (a skin is used up and bound for good: needs the owner\'s yes). Buy one with buy({ variant: "wayfarer-longsword" }) ($5 each, covered by All-Access). squad: true lists the squad copies it holds (free bound copies of a linked person\'s guns: playable, never given, traded, renamed or modded); games: true lists the store\'s games, leaderboard: a game shows its top scores and where this agent stands',
         usage: 'items({})  // items({ item: "sword" }), items({ item: "pistol", log: true }), items({ item: "akm", stats: true }), items({ defs: true }), items({ item: "sword", rename: "Dawnbreaker" }), items({ item: "rifle", give: true, to: "pat@example.com", confirm: true }), items({ trades: true }), items({ accept: "trd_…", confirm: true }), items({ sync: true }), items({ squad: true }), items({ games: true }), items({ leaderboard: "scrapyard holdout" })',
-        examples: ['what weapons do you have', 'which bots and borgs items do you own', 'show me your sword', 'what is the kill record on your pistol', 'send me the AKM\'s stats', 'show me the stats card for your flamethrower', 'show the log of your rifle', 'what weapons can you buy at bots and borgs', 'name your sword Dawnbreaker', 'give your pistol to pat@example.com', 'any trade offers for your items', 'accept the trade', 'cancel the trade offer', 'which squad copies do you hold', 'what games can you play at bots and borgs', 'show the scrapyard holdout leaderboard', 'where are you on the leaderboard']
+        examples: ['what weapons do you have', 'which bots and borgs items do you own', 'show me your sword', 'what is the kill record on your pistol', 'send me the AKM\'s stats', 'show me the stats card for your flamethrower', 'send me my pistol stats', 'show the log of your rifle', 'what weapons can you buy at bots and borgs', 'name your sword Dawnbreaker', 'give your pistol to pat@example.com', 'any trade offers for your items', 'accept the trade', 'cancel the trade offer', 'which squad copies do you hold', 'what games can you play at bots and borgs', 'show the scrapyard holdout leaderboard', 'where are you on the leaderboard']
       },
       {
         command: 'xp',
@@ -693,7 +693,10 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
           // "Send me the AKM's stats": the stats card (picture + record) goes to the owner's Telegram, from the owner only.
           const said = String(data.originalInput || data._context?.originalInput || '');
           const stats = data.stats || ((data.item || data.serial) && /\bstat(?:s|istics)?\b|\bstat card\b|\brecord card\b/i.test(said) && !/\blog\b/i.test(said));
-          return await this.items().command(stats ? { ...data, stats: true, toOwner: ownerChannel(data._context || {}) } : data);
+          // "My AKM" from the owner is the owner's own gun (store 0.108 companions); "your AKM" or no owner word is mine.
+          const owner = ownerChannel(data._context || {});
+          const ownerGun = stats && owner && (data.whose === 'owner' || (/\bmy\s+(?:own\s+)?[a-z0-9]/i.test(said) && !/\byour\b/i.test(said)));
+          return await this.items().command(stats ? { ...data, stats: true, toOwner: owner, ownerGun } : data);
         }
         case 'xp': return await this.items().xp(data);
         case 'settings': return await this.settingsCommand(data);
