@@ -422,11 +422,16 @@ test('start and end the game, not questions about it', async () => {
   assert.equal(gameRequest('scrapyard holdout leaderboard'), null);
 });
 
-test('comeHereRequest: walk to the owner (AvatarX 0.4.169)', () => {
-  for (const t of ['come here', 'Come here, Alice.', 'come over here please', 'can you come here', 'come to me', 'come closer', 'get over here', 'walk over to me', 'come and stand next to me'])
-    assert.equal(comeHereRequest(t), true, t);
-  for (const t of ['do you come here often', 'how did you come here', 'come to me with the report', 'when will the package come here', 'sit in the chair', 'here comes the bus', 'come on'])
-    assert.equal(comeHereRequest(t), false, t);
+test('comeHereRequest: walk to the owner or his side (AvatarX 0.4.169, 0.4.182)', () => {
+  for (const t of ['come here', 'Come here, Alice.', 'come over here please', 'can you come here', 'come to me', 'come closer', 'get over here', 'walk over to me'])
+    assert.equal(comeHereRequest(t), 'come here', t);
+  for (const t of ['stand beside me', 'come and stand next to me', 'come stand by me', 'stand next to me', 'get beside me'])
+    assert.equal(comeHereRequest(t), 'beside me', t);
+  assert.equal(comeHereRequest('stand on my left'), 'on my left');
+  assert.equal(comeHereRequest('go to my right side'), 'on my right');
+  assert.equal(comeHereRequest('come and stand on my right'), 'on my right');
+  for (const t of ['do you come here often', 'how did you come here', 'come to me with the report', 'when will the package come here', 'sit in the chair', 'here comes the bus', 'come on', 'turn to my left', 'what is on my left'])
+    assert.equal(comeHereRequest(t), null, t);
 });
 
 test('npcRequest: enemies on AvatarX (0.4.171)', () => {

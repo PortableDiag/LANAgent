@@ -5465,12 +5465,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const { roomUsesOnAvatarX, useOnAvatarX } = await import('../../services/avatar/avatarx.js');
     // "Come here" (AvatarX 0.4.169): walks to a metre in front of the owner. His own page only, never a guest's words,
     // and in any room, things or none.
-    if (!inMeeting && comeHereRequest(said)) {
+    const toOwner = inMeeting ? null : comeHereRequest(said);
+    if (toOwner) {
       try {
-        const r = await useOnAvatarX('come here', this.avatarxOpts);
+        const r = await useOnAvatarX(toOwner, this.avatarxOpts);
         if (r == null) return null;
-        this.logger.info('botsandborgs: walking to the owner on AvatarX');
-        return 'Coming.';
+        this.logger.info(`botsandborgs: walking to the owner (${toOwner}) on AvatarX`);
+        return toOwner === 'come here' ? 'Coming.' : toOwner === 'beside me' ? 'Right beside you.' : `On your ${toOwner.slice(6)}.`;
       } catch (e) {
         if (e.status === 409) return "I can't see where you are. Open the AvatarX page or put the headset on and I'll come over.";
         return `I couldn't walk over (${String(e.message).replace(/^.*?\((.*)\)\s*$/, '$1')}).`;

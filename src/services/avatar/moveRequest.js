@@ -232,15 +232,22 @@ export function gameRequest(text) {
 }
 
 /**
- * "Come here", "come over here", "come to me", "come closer", "get over here" (AvatarX 0.4.169, 4784 #564): the body
- * walks to a metre in front of the owner, facing him. → true, or false. Not "come here often", "how did you come here",
- * "come to me with the report" (an errand), or a question about coming.
+ * Walk to the owner (AvatarX 0.4.169, 4784 #564) or to his side (0.4.182, #592). → the mark AvatarX takes:
+ * "come here", "come over here", "come to me", "come closer", "get over here" → 'come here' (a metre in front of him);
+ * "stand beside me", "come stand next to me" → 'beside me' (the side nearer the body); "stand on my left" → 'on my left';
+ * "go to my right" → 'on my right'; else null. Not "come here often", "how did you come here", "come to me with the
+ * report" (an errand), or a question about coming.
  */
 export function comeHereRequest(text) {
   const said = flatWords(text).replace(/ (?:alice|please|now|right now|for me|quick|quickly|babe|again) /g, ' ').replace(/ (?:alice|please|now|right now|for me|quick|quickly|babe|again) /g, ' ');
-  if (said.length > 80) return false;
-  if (/ (?:how|why|when|did|does|do you|often|from|with) /.test(said)) return false;
-  return /^ (?:(?:can|could|would|will) you |hey |ok |okay |just )?(?:come (?:here|over|over here|to me|closer|close|back to me|stand by me|stand next to me)|get over here|walk (?:over )?(?:here|to me)|come and stand (?:by|next to|with) me) $/.test(said);
+  if (said.length > 80) return null;
+  if (/ (?:how|why|when|did|does|do you|often|from|with the|with my|with your|with that|with this) /.test(said)) return null;
+  const lead = '^ (?:(?:can|could|would|will) you |hey |ok |okay |just )?(?:(?:come|go|get|walk|move) (?:and |over and |over )?)?';
+  const side = new RegExp(`${lead}(?:stand|be|stay|sit|get|come|go|walk|move)? ?(?:on|to|at) my (left|right)(?: side| hand side)? $`).exec(said);
+  if (side) return `on my ${side[1]}`;
+  if (new RegExp(`${lead}(?:stand|be|stay|get|come|walk|move) (?:beside|next to|by|alongside|with) me $`).test(said)) return 'beside me';
+  if (/^ (?:(?:can|could|would|will) you |hey |ok |okay |just )?(?:come (?:here|over|over here|to me|closer|close|back to me)|get over here|walk (?:over )?(?:here|to me)) $/.test(said)) return 'come here';
+  return null;
 }
 
 const COUNTS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, few: 3 };
