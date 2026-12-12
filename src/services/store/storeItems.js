@@ -418,8 +418,12 @@ export function itemRequest(text, items = [], worn = []) {
   };
   const pick = best(named);
   const off = / (?:put|stow|place) (?:\S+ ){0,3}(?:away|down|back) | holster | sheathe | unequip | lower (?:your|the|my) /.test(said);
-  const fire = / (?:shoot|fire|pull the trigger|take a shot|open fire)( |$)/.test(said) && !/ (?:fire|shoot) (?:me|him|her|them|someone|an? email|off)/.test(said);
-  const on = / (?:hold|draw|wield|equip|unsheathe|take out|pull out|get out|bring out|grab|pick up|arm yourself with|ready) /.test(said)
+  // "Shoot me" is a shoot-out (Scrapyard Holdout); "shoot me a text", "fire him", "fire off an email" are not.
+  const fire = (/ (?:shoot|fire|pull the trigger|take a shot|open fire)( |$)/.test(said)
+      && !/ (?:fire|shoot) (?:me|him|her|them|someone) (?:a|an|the|some|over|back|your|my) | fire (?:me|him|her|them|someone)( |$)| (?:fire|shoot) (?:him|her|them|someone)( |$)| (?:fire|shoot) (?:an? email|off)/.test(said))
+    // "Use the flamethrower on me", "use your rifle at the crate": a named gun used on something is fired.
+    || (/ (?:use|using) (?:\S+ ){1,4}(?:on|at) /.test(said) && pick.some(i => i.cls === 'ranged'));
+  const on = / (?:hold|draw|wield|equip|unsheathe|take out|pull out|get out|bring out|grab|pick up|arm yourself with|ready|use|using) /.test(said)
     || / (?:take|pull|get|bring) (?:\S+ ){1,3}out /.test(said);
   if (off) {
     const p = pick.length === 1 ? pick[0].prop : (/ (?:it|that|this|them|your weapon|the weapon) /.test(said) && worn.filter(w => items.some(i => i.prop === w)).length === 1) ? worn.find(w => items.some(i => i.prop === w)) : null;

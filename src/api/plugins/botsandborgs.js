@@ -5451,8 +5451,19 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       // Weapons v2: the weapon's own fire clip (store 0.98), else the v1 blaster clip.
       // "Shoot at the barrel" (AvatarX 0.4.139): the body turns to it for the shot, and a weapon move keeps the facing.
       const facing = facingRequest(said);
-      await playOnAvatarX(owned.find(i => i.prop === item.fire)?.fire || 'blaster-fire', facing ? { at: facing.at } : {});
-      return `Fired the ${spoken(owned.find(i => i.prop === item.fire)?.name || item.fire)}.`;
+      const gunName = spoken(owned.find(i => i.prop === item.fire)?.name || item.fire);
+      try {
+        await playOnAvatarX(owned.find(i => i.prop === item.fire)?.fire || 'blaster-fire', facing ? { at: facing.at } : {});
+      } catch (e) {
+        // AvatarX 409 "the store has not fitted <clip> to <body>" (the flamethrower on Tsukushi, 2026-12-11): say so,
+        // rather than fall through to the item's catalogue entry as if the words were not understood.
+        if (/has not fitted|not for the avatar showing/i.test(e.message)) {
+          this.logger.warn(`botsandborgs: ${item.fire} cannot fire on this body yet: ${e.message}`);
+          return `I'm holding the ${gunName}, but the store hasn't fitted its firing to my body yet, so I can't fire it.`;
+        }
+        throw e;
+      }
+      return `Fired the ${gunName}.`;
     }
     const wear = wearRequest(said, room.props || [], room.worn || []);
     if (wear?.missing) return (room.props || []).length ? `I don't have a ${wear.missing} to wear.` : null;

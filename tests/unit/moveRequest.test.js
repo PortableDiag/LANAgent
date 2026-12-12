@@ -406,9 +406,11 @@ test('laserPointRequest: the thing named, only with the laser said', async () =>
 test('a facing target is read off the move', async () => {
   const { facingRequest } = await import('../../src/services/avatar/moveRequest.js');
   const cases = { 'turn left and wave': ['left', ' wave '], 'shoot at the barrel': ['barrel', ' shoot '], 'aim your rifle at the old crate': ['old crate', ' aim your rifle '],
-    'dance facing the door': ['door', ' dance '], 'face me and bow': ['owner', ' bow '], 'turn around and dance': ['away', ' dance '], 'turn 90 degrees and wave': ['90', ' wave '] };
+    'dance facing the door': ['door', ' dance '], 'face me and bow': ['owner', ' bow '], 'turn around and dance': ['away', ' dance '], 'turn 90 degrees and wave': ['90', ' wave '],
+    'shoot at me': ['owner', ' shoot '], 'shoot me': ['owner', ' shoot '], 'aim your rifle at me': ['owner', ' aim your rifle '],
+    'use the flamethrower on me': ['owner', ' use the flamethrower '], 'use the flamethrower on the barrel': ['barrel', ' use the flamethrower '] };
   for (const [t, [at, rest]] of Object.entries(cases)) assert.deepEqual(facingRequest(t), { at, rest }, t);
-  for (const t of ['what are you facing?', 'point the laser at the piano', 'do the rumba', 'shoot at me']) assert.equal(facingRequest(t), null, t);
+  for (const t of ['what are you facing?', 'point the laser at the piano', 'do the rumba', 'shoot me a text', 'use it on me']) assert.equal(facingRequest(t), null, t);
 });
 
 test('start and end the game, not questions about it', async () => {

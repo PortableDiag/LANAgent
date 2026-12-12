@@ -151,6 +151,12 @@ test('hold, put away and fire by words', () => {
   assert.equal(itemRequest('hold the newspaper', items), null);
   assert.equal(itemRequest('fire off an email to Jo', items), null);
   assert.equal(itemRequest('tell me about swords', items), null);
+  // A shoot-out at the owner (Scrapyard Holdout, AvatarX 0.4.146): "shoot me" and "use X on me" fire.
+  assert.deepEqual(itemRequest('shoot me', items, ['akm-rifle']), { fire: 'akm-rifle' });
+  assert.deepEqual(itemRequest('use the pistol on me', items), { fire: 'compact-9mm-pistol' });
+  assert.deepEqual(itemRequest('use the pistol', items), { prop: 'compact-9mm-pistol' });
+  assert.deepEqual(itemRequest('use the sword on me', items), { prop: 'wayfarer-longsword' });
+  for (const s of ['shoot me a text', 'fire him', 'shoot them', 'fire me']) assert.equal(itemRequest(s, items, ['akm-rifle']), null, s);
 });
 
 test('sync puts each item on AvatarX once, sends XP to the watch, and takes a departed one off', async () => {

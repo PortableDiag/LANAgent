@@ -202,6 +202,16 @@ export function facingRequest(text) {
   if ((m = new RegExp(` (aim|aiming|shoot|shooting|fire|firing)((?: (?:your|the|my|that|this) [a-z0-9]+(?: [a-z0-9]+)?)?) at ${THING}${END}`).exec(said)) && !vague.test(m[3])) {
     return { at: m[3], rest: tidy(said.replace(m[0], ` ${m[1]}${m[2]} `)) };
   }
+  // A shoot-out at the owner (Scrapyard Holdout, AvatarX 0.4.146 passes it on): "shoot at me", "aim your rifle at
+  // me", "use the flamethrower on me", a bare "shoot me". The body turns to the owner; the verb stays.
+  if ((m = / (aim|aiming|shoot|shooting|fire|firing|use|using)((?: (?:your|the|my|that|this) [a-z0-9]+(?: [a-z0-9]+)?)?) (?:at|on) (?:me|us|the owner)(?= |$)/.exec(said))
+    || (m = / (shoot|shooting)()(?: at)? (?:me|us)(?= (?:and|then|with|now|please|alice|again) | $)/.exec(said))) {
+    return { at: 'owner', rest: tidy(said.replace(m[0], ` ${m[1]}${m[2]} `)) };
+  }
+  // "Use the flamethrower on the barrel": a weapon used on a thing faces it.
+  if ((m = new RegExp(` (use|using)((?: (?:your|the|my|that|this) [a-z0-9]+(?: [a-z0-9]+)?)) (?:on|at) ${THING}${END}`).exec(said)) && !vague.test(m[3])) {
+    return { at: m[3], rest: tidy(said.replace(m[0], ` ${m[1]}${m[2]} `)) };
+  }
   return null;
 }
 
