@@ -821,6 +821,16 @@ export async function gameOnAvatarX(action = 'play', opts = {}) {
   return call('POST', '/agent/v1/game/play', JSON.stringify({ action: action === 'end' ? 'end' : 'play' }));
 }
 
+/**
+ * A stats card drawn by AvatarX (0.4.149, 4784 #527): POST /agent/v1/card {image_url (botsandborgs.com only), title,
+ * subtitle, rows: [{label} a section, {label, value} a stat]} -> image/png. Returns { data, type } or null without AvatarX.
+ */
+export async function cardOnAvatarX(card, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  return call('POST', '/agent/v1/card', JSON.stringify(card), undefined, { raw: true });
+}
+
 /** Point the held laser at a named thing (AvatarX 0.4.105, 4784 #370): the page aims, raises a spot there and answers
  * { ok, at, on (the thing's name), spot, blocked (what the beam hit first), error } within 8 s; null without AvatarX. */
 export async function pointOnAvatarX(at, opts = {}) {

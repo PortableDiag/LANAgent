@@ -117,7 +117,7 @@ test('"buy yourself a sword" finds the longsword; "buy a gun" asks which', async
 });
 
 // AvatarX 0.4.121 (2119 #794): items go up as props with an item part, held per AvatarX's own item_hold().
-import { itemHold, itemAttach, itemRequest, itemWords, itemPropName, statsCard } from '../../src/services/store/storeItems.js';
+import { itemHold, itemAttach, itemRequest, itemWords, itemPropName, statsCard, statsCardRows, hasRecord } from '../../src/services/store/storeItems.js';
 
 test('blade and gun holds match AvatarX\'s reference (hermes-wallet item_hold)', () => {
   const h = itemHold('melee');
@@ -599,4 +599,16 @@ test('a stats card splits kills by who was killed and lists the specs', () => {
   assert.match(card, /Kills by game: scrapyard holdout 7/);
   assert.match(card, /Specs: ranged/);
   assert.match(statsCard({ def: { name: 'Pistol' }, counters: {} }), /Kills: 0\n.*Longest kill none/s);
+});
+
+test('stats card rows: record, the three kill kinds, then specs; no record is no record', () => {
+  const v = { quality: 'standard', stats: { magazine: 30, range_m: 350, zoom: 1, recoil: { pitch_deg: 0.4, yaw_deg: 0.1 } }, def: { components: { weapon: { class: 'ranged' } } },
+    counters: { kills: 7, hits: 15, kills_per_target_type: { npc: 7 }, kills_per_game: { 'scrapyard-holdout': 7 }, longest_distance_m: 38.886 } };
+  const rows = statsCardRows(v);
+  assert.deepEqual(rows.slice(0, 5), [{ label: 'Record' }, { label: 'Kills', value: '7' }, { label: 'Bots', value: '7' }, { label: 'Agents', value: '0' }, { label: 'Players', value: '0' }]);
+  assert.ok(rows.some(r => r.label === 'Longest kill' && r.value === '38.9 m'));
+  assert.ok(rows.some(r => r.label === 'scrapyard holdout' && r.value === '7'));
+  assert.deepEqual(rows.slice(-6), [{ label: 'Specs' }, { label: 'Magazine', value: '30' }, { label: 'Range', value: '350 m' }, { label: 'Zoom', value: '1x' }, { label: 'Recoil', value: '0.4° / 0.1°' }, { label: 'Quality', value: 'standard' }]);
+  assert.equal(hasRecord(v), true);
+  assert.equal(hasRecord({ counters: { kills: 0, hits: 0 } }), false);
 });

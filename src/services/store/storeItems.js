@@ -402,6 +402,35 @@ export function statsCard(v = {}) {
   ].filter(Boolean).join('\n');
 }
 
+/** Whether a weapon has any record yet (a kill, hit, assist or death). */
+export function hasRecord(v = {}) {
+  const c = v.counters || {};
+  return !!(c.kills || c.hits || c.assists || c.deaths);
+}
+
+/**
+ * The rows AvatarX draws under the gun's picture (POST /agent/v1/card, 4784 #527): Kills, then bots / agents / players,
+ * Hits, Assists, Deaths, Longest kill, Best streak, kills by game, then the specs (magazine, range, zoom, recoil, quality).
+ */
+export function statsCardRows(v = {}) {
+  const c = v.counters || {};
+  const by = c.kills_per_target_type || {};
+  const st = v.stats || {};
+  const w = v.def?.components?.weapon || {};
+  const rows = [{ label: 'Record' }, { label: 'Kills', value: String(c.kills || 0) },
+    { label: 'Bots', value: String(by.npc || 0) }, { label: 'Agents', value: String(by.agent || 0) }, { label: 'Players', value: String(by.account || 0) },
+    { label: 'Hits', value: String(c.hits || 0) }, { label: 'Assists', value: String(c.assists || 0) }, { label: 'Deaths', value: String(c.deaths || 0) },
+    { label: 'Longest kill', value: c.longest_distance_m ? `${Math.round(c.longest_distance_m * 10) / 10} m` : '-' },
+    { label: 'Best streak', value: String(c.streak_max || 0) }];
+  const games = Object.entries(c.kills_per_game || {}).filter(([, n]) => n);
+  if (games.length) rows.push({ label: 'Kills by game' }, ...games.map(([g, n]) => ({ label: String(g).replace(/[-_]+/g, ' '), value: String(n) })));
+  const specs = [['Magazine', st.magazine ?? w.magazine], ['Range', (st.range_m ?? w.range_m) != null ? `${st.range_m ?? w.range_m} m` : null],
+    ['Zoom', st.zoom != null ? `${st.zoom}x` : null],
+    ['Recoil', st.recoil ? `${st.recoil.pitch_deg ?? 0}° / ${st.recoil.yaw_deg ?? 0}°` : null], ['Quality', v.quality]].filter(([, x]) => x != null && x !== '');
+  if (specs.length) rows.push({ label: 'Specs' }, ...specs.map(([label, value]) => ({ label, value: String(value) })));
+  return rows;
+}
+
 /** Words that name an item when spoken: its name and def id, plus what kind of weapon it is. */
 export function itemWords(it) {
   const d = it?.def || {};
@@ -1042,11 +1071,19 @@ export class StoreItems {
       const prod = await this.p.api('get', `/api/products/${encodeURIComponent(v.def?.id || mine.def?.id || '')}`).catch(() => null);
       const picture = v.image_url || (prod?.product || prod)?.image || null;
       if (!picture) this.p.logger?.info?.(`botsandborgs: no picture for the ${v.def?.id || 'item'} stats card; sending text`);
+      const name = v.def?.name || mine.def?.name || 'gun';
+      // No record yet: say so, rather than send a picture with nothing on it (4784 #527).
+      if (!hasRecord(v)) return { success: true, serial: mine.serial, result: `My ${name}${v.edition ? ` (${v.edition})` : ''} has no record yet: no kills, hits, assists or deaths. ${v.def?.components?.weapon ? `Specs: ${statsLine(v.def)}.` : ''}`.trim() };
       const tg = data.toOwner ? this.p.agent?.interfaces?.get?.('telegram') : null;
       if (picture && tg?.bot?.telegram?.sendPhoto && tg.authorizedUserId) {
         try {
-          await tg.bot.telegram.sendPhoto(tg.authorizedUserId, picture, { caption: text.slice(0, 1024) });
-          return { success: true, serial: mine.serial, result: `Sent you the ${v.def?.name || 'gun'}'s stats card on Telegram.\n${text}` };
+          // The stats drawn under the picture in one image, by ALICE's own AvatarX; the plain picture + caption only if it can't.
+          const { cardOnAvatarX } = await import('../avatar/avatarx.js');
+          const png = await cardOnAvatarX({ image_url: picture, title: v.custom_name || name, subtitle: [v.custom_name ? name : null, v.edition].filter(Boolean).join(' '), rows: statsCardRows(v) }, this.p.avatarxOpts)
+            .catch(e => { this.p.logger?.warn?.(`botsandborgs: stats card not drawn: ${e.message}`); return null; });
+          if (png?.data) await tg.bot.telegram.sendPhoto(tg.authorizedUserId, { source: Buffer.from(png.data), filename: 'stats.png' }, { caption: `${v.custom_name || name} stats` });
+          else await tg.bot.telegram.sendPhoto(tg.authorizedUserId, picture, { caption: text.slice(0, 1024) });
+          return { success: true, serial: mine.serial, result: `Sent you the ${name}'s stats card on Telegram.\n${text}` };
         } catch (e) { this.p.logger?.warn?.(`botsandborgs: stats card not sent: ${e.message}`); }
       }
       return { success: true, serial: mine.serial, result: text };
