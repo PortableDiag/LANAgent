@@ -5423,6 +5423,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     }
     if (!npcs.length) return "I don't have any enemies yet, so there's nothing to send in.";
     if (ask.list) return `I can send in ${names(titles)}.`;
+    if (ask.report) {
+      const { fightOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const { fightReport } = await import('../../services/store/storeItems.js');
+      const f = await fightOnAvatarX(this.avatarxOpts);
+      return f == null ? null : fightReport(f);
+    }
     const noPage = "Open the AvatarX page or put the headset on, and I'll send them in.";
     if ('attack' in ask) {
       const r = await attackModeOnAvatarX(ask.attack, this.avatarxOpts);

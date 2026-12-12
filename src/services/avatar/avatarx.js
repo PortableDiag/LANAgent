@@ -628,6 +628,15 @@ export async function carryClipsOnAvatarX(opts = {}) {
   return Array.isArray(state.carry_clips) ? state.carry_clips : null;
 }
 
+/** The fight so far (0.4.182, GET /agent/v1/npcs/fight): { tally: { agent, owner: { shots, hits, kills } }, live: [{ id,
+ * title, hp }], health, attack, as_of, events }, or null without AvatarX or before 0.4.182. */
+export async function fightOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  try { return await call('GET', '/agent/v1/npcs/fight?after=0'); }
+  catch (e) { if (e.status === 404) return null; throw e; }
+}
+
 /** Bring `n` of an enemy in, 6 m in front of the owner (POST /agent/v1/npcs/spawn). → AvatarX's answer, 'no page', or null. */
 export async function spawnNpcOnAvatarX(id, n = 1, opts = {}) {
   const call = await connect(opts);

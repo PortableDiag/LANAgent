@@ -117,7 +117,7 @@ test('"buy yourself a sword" finds the longsword; "buy a gun" asks which', async
 });
 
 // AvatarX 0.4.121 (2119 #794): items go up as props with an item part, held per AvatarX's own item_hold().
-import { itemHold, itemAttach, itemRequest, itemWords, itemPropName, statsCard, statsCardRows, hasRecord } from '../../src/services/store/storeItems.js';
+import { itemHold, itemAttach, itemRequest, itemWords, itemPropName, statsCard, statsCardRows, hasRecord, fightReport } from '../../src/services/store/storeItems.js';
 
 test('blade and gun holds match AvatarX\'s reference (hermes-wallet item_hold)', () => {
   const h = itemHold('melee');
@@ -611,4 +611,15 @@ test('stats card rows: record, the three kill kinds, then specs; no record is no
   assert.deepEqual(rows.slice(-6), [{ label: 'Specs' }, { label: 'Magazine', value: '30' }, { label: 'Range', value: '350 m' }, { label: 'Zoom', value: '1x' }, { label: 'Recoil', value: '0.4° / 0.1°' }, { label: 'Quality', value: 'standard' }]);
   assert.equal(hasRecord(v), true);
   assert.equal(hasRecord({ counters: { kills: 0, hits: 0 } }), false);
+});
+
+test('fightReport: the fight log in a few words (AvatarX 0.4.182)', () => {
+  const f = { tally: { agent: { shots: 13, hits: 6, kills: 1 }, owner: { shots: 0, hits: 0, kills: 0 } },
+    live: [{ id: 'zombie', title: 'Zombie', hp: 0.8 }], health: 100, attack: null,
+    events: [{ seq: 8, kind: 'kill', by: 'agent', npc: 'zombie', headshot: false }] };
+  assert.equal(fightReport(f), 'Me: 1 kill, 6 of 13 on target. You: 0 kills. Still up: a Zombie.');
+  assert.equal(fightReport({ tally: null, live: [], events: [] }), 'No fight yet since the page loaded.');
+  const won = { tally: { agent: { shots: 4, hits: 2, kills: 2 }, owner: { shots: 10, hits: 5, kills: 3 } }, live: [], health: 40, attack: { wave: 2 },
+    events: [{ kind: 'kill', by: 'agent', headshot: true }] };
+  assert.equal(fightReport(won), "Me: 2 kills, 1 headshot, 2 of 4 on target. You: 3 kills, 5 of 10 on target. All clear. You're at 40 health. Attack mode, wave 2.");
 });

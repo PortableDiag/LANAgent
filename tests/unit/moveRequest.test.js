@@ -455,3 +455,8 @@ test('npcRequest: fight beside the owner (AvatarX 0.4.175)', () => {
   for (const t of ['help me', 'help me with my email', 'cover the table', 'fight club is a good movie', 'shoot me a text'])
     assert.notDeepEqual(npcRequest(t, []), { fight: true }, t);
 });
+
+test('npcRequest: the fight report', () => {
+  for (const t of ['how did the fight go', 'How many did you kill?', 'fight report', "what's the score", 'how many are left', 'kill count', 'how many zombies are still alive'])
+    assert.deepEqual(npcRequest(t, []), { report: true }, t);
+});

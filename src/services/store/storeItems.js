@@ -414,6 +414,32 @@ export function matchItem(items = [], words) {
 }
 
 /** Whether a weapon has any record yet (a kill, hit, assist or death). */
+/**
+ * How a fight on AvatarX went, said like a squadmate in a few lines, from GET /agent/v1/npcs/fight (0.4.182):
+ * my shots, hits and kills, his, who is still up, his health. → text; a page with no fight says so.
+ */
+export function fightReport(f) {
+  const t = f?.tally;
+  const live = Array.isArray(f?.live) ? f.live : [];
+  if (!t && !live.length) return 'No fight yet since the page loaded.';
+  const side = (x) => ({ shots: Number(x?.shots) || 0, hits: Number(x?.hits) || 0, kills: Number(x?.kills) || 0 });
+  const me = side(t?.agent), him = side(t?.owner);
+  const heads = (Array.isArray(f?.events) ? f.events : []).filter(e => e?.kind === 'kill' && e.by === 'agent' && e.headshot).length;
+  const kills = (n) => `${n} kill${n === 1 ? '' : 's'}`;
+  const aim = (x) => (x.shots ? `, ${x.hits} of ${x.shots} on target` : '');
+  const lines = [`Me: ${kills(me.kills)}${heads ? `, ${heads} headshot${heads === 1 ? '' : 's'}` : ''}${aim(me)}.`];
+  lines.push(`You: ${kills(him.kills)}${aim(him)}.`);
+  if (live.length) {
+    const byName = {};
+    for (const n of live) byName[n.title || n.id] = (byName[n.title || n.id] || 0) + 1;
+    lines.push(`Still up: ${Object.entries(byName).map(([k, v]) => (v > 1 ? `${v} ${k}s` : `a ${k}`)).join(', ')}.`);
+  } else if (me.kills + him.kills) lines.push('All clear.');
+  const hp = Number(f?.health);
+  if (Number.isFinite(hp) && hp < 100) lines.push(hp <= 0 ? 'You went down.' : `You're at ${Math.round(hp)} health.`);
+  if (f?.attack?.wave) lines.push(`Attack mode, wave ${f.attack.wave}.`);
+  return lines.join(' ');
+}
+
 export function hasRecord(v = {}) {
   const c = v.counters || {};
   return !!(c.kills || c.hits || c.assists || c.deaths);

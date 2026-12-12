@@ -262,6 +262,8 @@ export function npcRequest(text, npcs = []) {
   const said = flatWords(text).replace(/ (?:alice|please|now|right now|for me|quick|quickly) /g, ' ').replace(/ (?:alice|please|now|right now|for me|quick|quickly) /g, ' ');
   if (said.length > 160) return null;
   if (/ (?:what|which) (?:enemies|npcs|monsters|enemy types) | (?:what|which) (?:enemies|npcs|monsters) (?:can|do) you /.test(said)) return { list: true };
+  // The fight log (AvatarX 0.4.182, GET /agent/v1/npcs/fight): asked before the question guard below.
+  if (/ (?:how (?:did|was|is|s) (?:the |that |our )?(?:fight|battle|wave|attack|round)(?: go| going)?|fight (?:report|stats|score)|battle report|how many (?:did you |have you |kills|enemies|zombies|did we |have we )(?:kill|killed|get|got|left|still)?|how many (?:are |enemies |zombies |of them )?(?:left|still (?:up|standing|alive))|what s the (?:score|kill count)|kill count|who s winning|score so far) /.test(said)) return { report: true };
   if (/^ (?:how|why|when|what|is|are|was|did|does) /.test(said)) return null;
   // AvatarX 0.4.175: a body holding a gun with enemies about aims and fires on its own; these only arm it.
   if (/ cover me | (?:go into |switch to |enter )?combat mode(?! off) | help me fight | fight (?:with me|beside me|alongside me|them|the enemies|the zombies|the monsters|back) | defend me | (?:shoot|kill|take out|get) (?:the |those |these |all the |all those )?(?:enemies|zombies|monsters|npcs|bad guys|robots|bots|mutants|orcs|spiders) /.test(said)) return { fight: true };
