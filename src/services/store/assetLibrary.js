@@ -84,7 +84,7 @@ export function variantKind(variant, collection = '') {
   // Store 0.20: empty scenes to stand the avatar in (AvatarX pages, avatar videos), desktop + phone.
   if (collection === 'backgrounds' || /^bg-/.test(id)) return 'background';
   // Enemies to shoot (store 0.109, bnb-npc/1, 4784 #574): npc.json + npc.glb, put on AvatarX like a set.
-  if (collection === 'npcs' || /^npc-/.test(id)) return 'npc';
+  if (collection === 'npcs' || /^npc(?:pack)?-/.test(id)) return 'npc';
   // 3D sets and 360s to film in (bnb-set/1, 3910 #5837).
   if (collection === 'sets' || /^set-/.test(id)) return 'set';
   // Props (VRM Props Pack 1, 2119 #494): .glb objects for clips that mime one. Before the vrm- rule, or a props pack
@@ -191,7 +191,10 @@ export async function unpack(buffer, { type = '', kind = 'portrait', filename = 
     // A motion pack has "Core think.webm" twice: the reaction clip and the video sticker.
     // Animation packs (store 0.22) carry Broad/<clip> versions for broad-shouldered bodies under the same file names.
     const broad = k === 'animation' && /(^|\/)broad\//i.test(f.name);
-    const wanted = broad ? `broad ${path.basename(f.name)}` : k === 'video-sticker' && !/\ssticker\.[a-z0-9]+$/i.test(f.name) ? `sticker ${path.basename(f.name)}` : format && byFolder ? `${format} ${path.basename(f.name)}` : f.name;
+    // An enemy pack (bnb-npc-pack/1, 3910 #9038) holds <id>/npc.json + <id>/npc.glb per enemy: the folder stays in the
+    // name ("um-big-orc npc.json") so each enemy keeps its own files. A single enemy sits at the root and keeps its names.
+    const npcDir = kind === 'npc' && f.name.includes('/') ? path.basename(path.dirname(f.name)) : '';
+    const wanted = npcDir ? `${npcDir} ${path.basename(f.name)}` : broad ? `broad ${path.basename(f.name)}` : k === 'video-sticker' && !/\ssticker\.[a-z0-9]+$/i.test(f.name) ? `sticker ${path.basename(f.name)}` : format && byFolder ? `${format} ${path.basename(f.name)}` : f.name;
     let name = safeName(wanted);
     for (let i = 2; seen.has(name.toLowerCase()); i++) name = safeName(`${path.parse(wanted).name} ${i}${path.extname(wanted)}`);
     seen.add(name.toLowerCase());

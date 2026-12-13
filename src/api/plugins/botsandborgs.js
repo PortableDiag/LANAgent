@@ -4002,7 +4002,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     }
     if (fixedClips.length) await this.afterClipFixes(fixedClips);
     if (report.some(x => /^set-/.test(x.variant || ''))) await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
-    if (report.some(x => /^npc-/.test(x.variant || ''))) await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
+    if (report.some(x => /^npc(?:pack)?-/.test(x.variant || ''))) await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
     this.logger.info(`botsandborgs: library sync: ${listed.length} listed${q ? ' since the last check' : ''}, ${report.length} changed${first ? ' (first sync: what is here was taken as current)' : ''}`);
     return report;
   }
@@ -4066,7 +4066,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       else this.logger.info(`botsandborgs: ${variant} not taken: ${r?.error || r?.result || 'no answer'}`);
     }
     if (taken.some(v => /^set-/.test(v))) await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
-    if (taken.some(v => /^npc-/.test(v))) await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
+    if (taken.some(v => /^npc(?:pack)?-/.test(v))) await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
     if (taken.length) {
       const tg = this.agent?.interfaces?.get?.('telegram');
       await tg?.sendNotification?.(`New from Bots & Borgs, taken under All-Access: ${taken.join(', ')}.`)?.catch?.(() => {});
@@ -5364,18 +5364,26 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     return out;
   }
 
-  /** The owned enemies (store 0.109, bnb-npc/1): [{ item, spec, files: [{ name, path }] }]. A pack with no npc.json or no model is left out. */
+  /**
+   * The owned enemies (store 0.109, bnb-npc/1): [{ item, spec, files: [{ name, path }] }]. A single enemy has npc.json +
+   * npc.glb; an enemy pack (npcpack-*, bnb-npc-pack/1) has "<id> npc.json" + "<id> npc.glb" per enemy, each its own entry
+   * with the files under the plain names AvatarX takes. One with no npc.json id or no model is left out.
+   */
   async ownedNpcs() {
     const out = [];
     for (const item of await this.libraryItems()) {
-      const specFile = item.files.find(f => f.kind === 'npc-spec');
-      if (!specFile) continue;
       const dir = path.join(this.libraryDir(), safeName(item.variant));
-      let spec = null;
-      try { spec = JSON.parse(await fs.readFile(path.join(dir, specFile.name), 'utf8')); } catch { spec = null; }
-      const files = item.files.filter(f => f.kind === 'npc-media').map(f => ({ name: f.name, path: path.join(dir, f.name) }));
-      if (!spec?.id || !files.some(f => /\.glb$/i.test(f.name))) { this.logger.warn(`botsandborgs: the enemy ${item.variant} is not used: no npc.json id or no model`); continue; }
-      out.push({ item, spec, files });
+      for (const specFile of item.files.filter(f => f.kind === 'npc-spec')) {
+        const prefix = specFile.name.slice(0, specFile.name.length - 'npc.json'.length);
+        let spec = null;
+        try { spec = JSON.parse(await fs.readFile(path.join(dir, specFile.name), 'utf8')); } catch { spec = null; }
+        const files = item.files
+          .filter(f => f.kind === 'npc-media' && f.name.startsWith(prefix) && !f.name.slice(prefix.length).includes(' npc.'))
+          .map(f => ({ name: f.name.slice(prefix.length), path: path.join(dir, f.name) }));
+        const which = prefix ? `${item.variant}/${prefix.trim()}` : item.variant;
+        if (!spec?.id || !files.some(f => /\.glb$/i.test(f.name))) { this.logger.warn(`botsandborgs: the enemy ${which} is not used: no npc.json id or no model`); continue; }
+        out.push({ item, spec, files });
+      }
     }
     return out;
   }
