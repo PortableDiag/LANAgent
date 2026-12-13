@@ -457,6 +457,9 @@ export function propAttachments(manifest, { fit = 'standard', fileFor = (f) => f
           ...(typeof f.file === 'string' && /^[\w.-]+\.glb$/i.test(path.basename(f.file)) ? { file: path.basename(f.file) } : {}),
           ...(Number.isFinite(Number(f.scale)) && Number(f.scale) > 0 && Number(f.scale) !== 1 ? { scale: Number(f.scale) } : {}) }));
       if (seats.length) one.families = seats;
+      // Store 2119/4784 #666 (the balloon, AvatarX 0.4.210): a string that swings (`spring`) and a prop a shot breaks (`hit`),
+      // the prop's own, passed as the store gives them.
+      for (const k of ['spring', 'hit']) if (p[k] && typeof p[k] === 'object' && !Array.isArray(p[k])) one[k] = p[k];
       byClip.get(key).push(one);
     }
   }

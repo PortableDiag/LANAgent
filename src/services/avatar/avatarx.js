@@ -150,6 +150,9 @@ export function avatarxClipInfo(entry, packEntry = {}) {
  * its placements differ. One prop failing is logged and the rest go on. Returns the prop names AvatarX holds, or
  * 'not connected'. An AvatarX older than props answers 404 and gets nothing: 'unsupported'.
  */
+// Props sent with a spring or hit this run of the process, when the page does not echo them: sent once, not each round.
+const sentExtra = new Set();
+
 export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), heldOnly = [], ...opts } = {}) {
   const byProp = new Map();
   for (const c of Array.isArray(listed) ? listed : []) {
@@ -163,6 +166,7 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
       for (const [k, v] of byProp) if (v.prop === base && v.file === file) name = k;
       if (byProp.has(base) && byProp.get(base).file !== file && name === base) name = `${base}-${path.basename(file, '.glb')}`.slice(0, 60);
       if (!byProp.has(name)) byProp.set(name, { prop: base, file, clips: {}, not: new Map(), families: p.families || [] });
+      for (const k of ['spring', 'hit']) if (p[k] && !byProp.get(name)[k]) byProp.get(name)[k] = p[k];
       if (p.unsupported_on?.length) byProp.get(name).not.set(avatarxClipName(c.file), p.unsupported_on);
       const at = { bone: p.bone, position: p.position, rotation: p.rotation };
       for (const k of ['scale', 'scale_with', 'ref_hips', 'show', 'prop_loop', 'prop_anim', 'fire_at']) if (p[k] != null) at[k] = p[k];
@@ -201,8 +205,11 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
       const seats = (f) => JSON.stringify(Object.entries(f || {}).map(([n, x]) => [n, [...(x.bodies || [])].sort(), x.bone, x.position, x.rotation, x.scale ?? 1, x.file ? avatarxClipName(String(x.file).replace(/\.glb$/i, '')) : null]).sort());
       // Where the prop stays when kept on (store keep_on, AvatarX 0.4.59 worn props): passed as the store gives it.
       const keep = keepOn.get(want.prop) || null;
+      // A spring or hit the page does not show back (before 0.4.210) is sent with the clips' next change, not every round.
+      const extra = (k) => want[k] && there?.[k] !== undefined && JSON.stringify(want[k]) !== JSON.stringify(there[k]);
       const more = sort(not) !== sort(there?.unsupported) || seats(families) !== seats(there?.families)
-        || JSON.stringify(keep) !== JSON.stringify(there?.keep_on ?? null);
+        || JSON.stringify(keep) !== JSON.stringify(there?.keep_on ?? null) || extra('spring') || extra('hit')
+        || ((want.spring || want.hit) && there && !('spring' in there) && !('hit' in there) && !sentExtra.has(name));
       // A keep_on placement may name its own build (book_closed.glb, a body's crown fit): it goes up beside the prop.
       const keepFiles = new Set([...Object.values(keep?.placements || {}), ...Object.values(keep?.bodies || {})].map(x => x?.file).filter(Boolean));
       for (const b of keepFiles) {
@@ -218,7 +225,9 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(b)}`, build, 'application/octet-stream');
       }
       if (!there || changed || more) {
-        const full = { clips: want.clips, ...(not.length ? { unsupported_on: not } : {}), ...(want.families.length ? { families } : {}), ...(keep ? { keep_on: keep } : {}) };
+        const full = { clips: want.clips, ...(not.length ? { unsupported_on: not } : {}), ...(want.families.length ? { families } : {}), ...(keep ? { keep_on: keep } : {}),
+          ...(want.spring ? { spring: want.spring } : {}), ...(want.hit ? { hit: want.hit } : {}) };
+        if (want.spring || want.hit) sentExtra.add(name);
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}`, JSON.stringify(full));
       }
       done.push(name);
