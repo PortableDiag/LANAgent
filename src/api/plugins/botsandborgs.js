@@ -5539,7 +5539,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // (2026-12-04). This room's own name is only where the thing is ("sit on the stool in the record shop").
     const others = (await this.ownedSets().catch(() => [])).flatMap(x => [x.spec.title, String(x.spec.id || '').replace(/-/g, ' ')])
       .filter(n => n && flatWords(n).trim().length > 3 && flatWords(n) !== flatWords(room.room || ''));
-    if (others.some(n => flatWords(read.words).includes(flatWords(n)))) return null;
+    // Unless this room has a thing or place named at least as fully (4784 #620): a place inside the room is walked to,
+    // never read as another map.
+    const heard = flatWords(read.words);
+    const bare = (l) => flatWords(l).replace(/^ (?:the|a|an) /, ' ');
+    const own = Math.max(0, ...room.things.flatMap(t => [t.label, ...(t.aka || [])]).filter(Boolean).map(bare).filter(l => l.trim().length > 3 && heard.includes(l)).map(l => l.length));
+    const other = Math.max(0, ...others.map(bare).filter(n => heard.includes(n)).map(n => n.length));
+    if (other && other > own) return null;
     // "Seat me at the table" (AvatarX 0.4.83): the owner is seated, through his own sit-at. Never on a guest's words.
     const seat = inMeeting ? null : seatOwnerRequest(read.words, room.things, { pointed: read.pointed });
     if (seat) return this.seatOwner(seat, room);

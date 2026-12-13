@@ -480,3 +480,20 @@ test('sizeRequest: the body size in VR (AvatarX 0.4.199)', () => {
   for (const t of ['make the text bigger', 'make the watch smaller', 'make the picture bigger', 'what size is the file', 'the room is bigger'])
     assert.equal(sizeRequest(t), null, t);
 });
+
+test('useRequest: places inside the room said any way, never another map (4784 #620)', () => {
+  const things = [
+    { mark: 'living-room', label: 'living room', verbs: ['stand'] }, { mark: 'kitchen', label: 'kitchen', verbs: ['stand'] },
+    { mark: 'basement', label: 'basement', verbs: ['stand'] }, { mark: 'upstairs', label: 'upstairs', verbs: ['stand'] },
+    { mark: 'lab', label: 'lab', verbs: ['stand'] }, { mark: 'shed', label: 'shed', verbs: ['stand'] },
+    { mark: '@place:farmhouse', label: 'the farmhouse', aka: ['farmhouse'], verbs: ['stand'], place: true }];
+  const at = (t) => useRequest(t, things)?.mark;
+  assert.equal(at('go inside the farmhouse'), '@place:farmhouse');
+  assert.equal(at('go down to the basement'), 'basement');
+  assert.equal(at('go into the lab'), 'lab');
+  assert.equal(at('meet me in the kitchen'), 'kitchen');
+  assert.equal(at('go upstairs'), 'upstairs');
+  assert.equal(at('head over to the shed'), 'shed');
+  assert.deepEqual(useRequest('go to the power room', things), { missing: 'power room' }, 'room alone names nothing');
+  assert.equal(useRequest('go out in the rain', things), null, 'not a place here, and not said to be missing');
+});

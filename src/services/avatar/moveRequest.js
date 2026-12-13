@@ -324,7 +324,11 @@ export function useRequest(text, things = [], { pointed = null } = {}) {
   const said = flatWords(raw);
   if (/ (?:stand|get|jump|hop) up | get (?:off|out of) (?:the|that|your) | stop (?:sitting|playing|using) | leave (?:the|that) (?:chair|seat|deck|turntable|mic) /.test(said)) return { mark: 'none' };
   if (/ (?:what|which) (?:can you|could you) (?:use|sit|play) | (?:can|could|do) you (?:see|like|think) /.test(said)) return null;
-  const verb = / (?:sit|sitting|seat|play|playing|use|using|go to|walk to|head to|get on|stand on|stand at|stand by|climb on|jump on|spin|sing at|take a seat|have a seat|lounge|relax|chill) /.test(said);
+  // Going somewhere inside the room said any way (4784 #620: "go inside the farmhouse" reloaded the Farmhouse): "go into
+  // the lab", "go down to the basement", "head over to the shed", "meet me in the kitchen", "go upstairs".
+  const goes = / (?:go|walk|head|run|move|come|get|climb|wander) (?:back |over |down |up |out |right |on )?(?:to|into|inside|in|onto|towards?|inside of) | meet me (?:in|at|on|by|inside) | (?:go|walk|head|run|come|climb) (?:back )?(?:upstairs|downstairs|up the stairs|down the stairs) /.test(said);
+  const plain = / (?:sit|sitting|seat|play|playing|use|using|go to|walk to|head to|get on|stand on|stand at|stand by|climb on|jump on|spin|sing at|take a seat|have a seat|lounge|relax|chill) /.test(said);
+  const verb = goes || plain;
   // "Dance on the pole", "dance at the pole" (the club sets, 2026-12-04): a dance verb uses only a thing made for dancing.
   // Any other answer is not ours: "dance on the catwalk" (a dance mark AvatarX can't walk to yet) is still a dance.
   // Table things (the Night Train's newspaper and cup, 3910 #8228-#8231): "read the newspaper", "drink your coffee",
@@ -351,14 +355,16 @@ export function useRequest(text, things = [], { pointed = null } = {}) {
   // Else the thing sharing the MOST words: "the ringside center armchair" is center armchair 1, not left armchair 1,
   // which shares only "ringside"/"armchair" (2026-12-04). A tie keeps the room's order.
   // Words of 3 letters count too ("cup", "mug", "bar"), not the small ones every sentence has.
-  const SMALL = new Set(['the', 'and', 'for', 'you', 'your', 'its', 'one', 'two', 'with', 'from', 'that', 'this']);
+  // "room", "floor", "area" alone name nothing: "the power room" is not the living room (4784 #620).
+  const SMALL = new Set(['the', 'and', 'for', 'you', 'your', 'its', 'one', 'two', 'with', 'from', 'that', 'this', 'room', 'rooms', 'floor', 'area', 'place', 'side', 'part', 'level']);
   const shared = (t) => [t.label, ...(t.aka || [])].map(l => flatWords(l).trim().split(' ').filter(w => (w.length >= 3 && !SMALL.has(w)) || /^\d+$/.test(w)).filter(w => said.includes(` ${w} `)).length).reduce((a, b) => Math.max(a, b), 0);
   const best = things.reduce((b, t) => { const n = shared(t); return n > b.n ? { t, n } : b; }, { t: null, n: 0 });
   const hit = things.find(t => said.includes(flatWords(t.label))) || best.t;
   if (hit) return { mark: hit.mark };
   // A thing named that this room lacks ("sit in the hot tub" in the Record Shop) is said so, not swapped for the stool.
   const named = / (?:in|on|at|by|to|into|onto) (?:the|a|an|that|this|your) ((?:[a-z0-9]+ ?){1,3}) $/.exec(said.replace(/ (?:please|now|for me|for a bit|for a while) /g, ' '));
-  if (named) return { missing: named[1].trim() };
+  // Only the long-standing verbs say "there's no X here": "go out in the rain" is not a place in this room.
+  if (named && plain) return { missing: named[1].trim() };
   // "sit down", "take a seat": the one thing here made for sitting.
   if (/ (?:sit|sit down|take a seat|have a seat) /.test(said)) {
     const seats = things.filter(t => t.verbs.includes('sit'));
