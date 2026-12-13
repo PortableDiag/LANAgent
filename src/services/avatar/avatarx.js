@@ -67,10 +67,13 @@ export async function avatarxBusy(opts = {}) {
 /** The agent-API caller, or null when AvatarX is not set up here. */
 export const avatarxCaller = (opts) => connect(opts);
 
-/** AvatarX's name for a clip: its file stem, lower case, [a-z0-9_-] (AvatarX store::clean_name). */
+/** AvatarX's name for a clip: its file stem, lower case, [a-z0-9_-] (AvatarX store::clean_name), at most 120 chars. AvatarX
+ * 0.4.207 keeps 120 (3910 #9089): at 60, "weapon-<gun>-with-<shield>-standing-<action>" cut to one name for six clips. An
+ * older page still cuts to 60 itself. */
+export const CLIP_NAME_MAX = 120;
 export function avatarxClipName(file) {
   const stem = path.basename(String(file || '')).replace(/\.(vrma|fbx)$/i, '');
-  return stem.split('').map(c => /[A-Za-z0-9_-]/.test(c) ? c.toLowerCase() : '_').join('').slice(0, 60);
+  return stem.split('').map(c => /[A-Za-z0-9_-]/.test(c) ? c.toLowerCase() : '_').join('').slice(0, CLIP_NAME_MAX);
 }
 
 /**
@@ -93,7 +96,7 @@ export async function pushClipsToAvatarX(clips, opts = {}) {
     let name = avatarxClipName(c.name || c.file);
     if (!name) continue;
     // bnb- once a built-in had the name: keep that name though AvatarX has since dropped the built-in (its wave, 0.3.4).
-    if (builtIn.has(name) || have.has(`bnb-${name}`.slice(0, 60))) name = `bnb-${name}`.slice(0, 60);
+    if (builtIn.has(name) || have.has(`bnb-${name}`.slice(0, CLIP_NAME_MAX))) name = `bnb-${name}`.slice(0, CLIP_NAME_MAX);
     if (!have.has(name) || c.replace) {
       const up = await call('POST', `/agent/v1/animations?name=${encodeURIComponent(name)}`, await fs.readFile(c.file), 'application/octet-stream');
       name = up.animation || name;
