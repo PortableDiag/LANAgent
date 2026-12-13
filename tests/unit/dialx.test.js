@@ -12,7 +12,7 @@ import { TextXHub } from '../../src/services/textx/textxHub.js';
 import { memoryStore } from '../../src/services/textx/textxStore.js';
 import { createTransport } from '../../src/services/textx/textxTransport.js';
 import { agentAudio, callClock, memoryCallStore, isoWithOffset, parseTurn, CALL_SESSION, DIALX_TOOLS, splitMessage, DialXCalls } from '../../src/services/textx/dialx.js';
-import DialXPlugin, { briefsFor } from '../../src/api/plugins/dialx.js';
+import DialXPlugin, { briefsFor, ringNote } from '../../src/api/plugins/dialx.js';
 
 process.env.OWNER_NAME = process.env.OWNER_NAME || 'Pat';
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -269,6 +269,8 @@ test('plugin: "Alice, you and Orbit call Wayne" is one call_together with Orbit 
   assert.equal(together.args.contact_id, 'k7');
   assert.equal(together.args.requested_by_owner, true);
   assert.ok(!('briefs' in together.args), 'no briefs when the owner gave none');
+  assert.ok(together.args.ring_note.startsWith('ALICE'), 'the ring screen names the caller');
+  assert.ok(!/day/.test(together.args.ring_note), 'never the purpose');
   assert.ok(!calls.some(c => c.name === 'dialx.schedule_call'), 'not an ordinary call');
   assert.match(r.result, /Calling Wayne Williams now with ALICE and Orbit/);
 });
@@ -1498,4 +1500,10 @@ test('call 129: the clock never tells the model to say goodbye to the owner', ()
   assert.match(callClock({ startedAtMs }), /say a warm goodbye now/, 'a call to someone else winds down');
   assert.equal(callClock({ startedAtMs, test: true }), '');
   assert.equal(callClock({ startedAtMs, ownerCall: true }), '');
+});
+
+test('ringNote: who calls and for whom, never why (4293 #673)', () => {
+  assert.equal(ringNote('ALICE', 'Pat'), 'ALICE, calling for Pat');
+  assert.equal(ringNote('ALICE', ''), 'ALICE, an AI assistant, calling');
+  assert.ok(ringNote('A'.repeat(100), 'Pat').length <= 80);
 });

@@ -105,6 +105,16 @@ function when(iso) {
  * DialX 0.7.107 call_together `briefs`: the owner's words for each agent on the call ("ALICE take notes, Orbit do
  * the talking"), keyed by name. Only agents actually on the call (or this agent) are kept, as plain strings; null when none.
  */
+/**
+ * What a DialX friend's ring screen shows (`ring_note`, TextXBridge 0.4.141, 4293 #673): who is calling and for whom,
+ * never why. The purpose can carry the owner's private reasons, so it is never put here. At most 80 chars.
+ */
+export function ringNote(self = '', owner = '') {
+  const me = String(self || '').trim() || 'An AI assistant';
+  const them = String(owner || '').trim();
+  return (them ? `${me}, calling for ${them}` : `${me}, an AI assistant, calling`).slice(0, 80);
+}
+
 export function briefsFor(briefs, agents = [], self = '') {
   if (!briefs || typeof briefs !== 'object' || Array.isArray(briefs)) return null;
   const on = new Map([...agents, self].filter(Boolean).map(n => [String(n).toLowerCase(), String(n)]));
@@ -837,6 +847,7 @@ export default class DialXPlugin extends BasePlugin {
       ...(pick.contact.id != null ? { contact_id: pick.contact.id } : { number: pick.contact.number }),
       ...(at ? { at: isoWithOffset(at, localZone()) } : {}),
       purpose: purpose || line,
+      ring_note: ringNote(this.agent?.config?.name || process.env.AGENT_NAME, process.env.OWNER_NAME),
       opening: line,
       voicemail: vmText, // the transcript of voicemail_audio_b64, or what the phone speaks without it
       ...(audio ? { opening_audio_b64: audio.audio_b64 } : {}),
@@ -1034,7 +1045,7 @@ export default class DialXPlugin extends BasePlugin {
     const vm = await this.togetherVoicemail({ pick, said, voicemail, purpose });
     const r = await this.tool('dialx.call_together', {
       ...(pick.contact.id != null ? { contact_id: pick.contact.id } : { number: pick.contact.number }),
-      purpose, with: others, requested_by_owner: true, ...(briefs ? { briefs } : {}), ...vm
+      purpose, ring_note: ringNote(this.agent?.config?.name || process.env.AGENT_NAME, process.env.OWNER_NAME), with: others, requested_by_owner: true, ...(briefs ? { briefs } : {}), ...vm
     });
     if (!r.ok) {
       this.logger.warn(`dialx call_together to ${name} refused: ${r.error?.code || 'no code'} ${r.error?.message || ''}`);
