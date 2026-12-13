@@ -5373,6 +5373,10 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const out = [];
     for (const item of await this.libraryItems()) {
       const dir = path.join(this.libraryDir(), safeName(item.variant));
+      // A pack's own pack.json (bnb-npc-pack/1): AvatarX 0.4.200 takes the pack whole and shows it as one watch key.
+      const packFile = item.files.find(f => f.kind === 'npc-pack');
+      let pack = null;
+      if (packFile) { try { const j = JSON.parse(await fs.readFile(path.join(dir, packFile.name), 'utf8')); if (j?.id) pack = j; } catch { pack = null; } }
       for (const specFile of item.files.filter(f => f.kind === 'npc-spec')) {
         const prefix = specFile.name.slice(0, specFile.name.length - 'npc.json'.length);
         let spec = null;
@@ -5382,7 +5386,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
           .map(f => ({ name: f.name.slice(prefix.length), path: path.join(dir, f.name) }));
         const which = prefix ? `${item.variant}/${prefix.trim()}` : item.variant;
         if (!spec?.id || !files.some(f => /\.glb$/i.test(f.name))) { this.logger.warn(`botsandborgs: the enemy ${which} is not used: no npc.json id or no model`); continue; }
-        out.push({ item, spec, files });
+        out.push({ item, spec, files, ...(pack && prefix ? { pack } : {}) });
       }
     }
     return out;

@@ -35,4 +35,27 @@ test('an enemy pack (bnb-npc-pack/1) gives each enemy its own spec and model, be
   assert.equal(fs.readFileSync(cat.files.find(f => f.name === 'npc.glb').path, 'utf8'), 'model of um-blob-cat');
   assert.equal(npcs.find(n => n.spec.id === 'um-flying-dragon').spec.flies, true);
   assert.deepEqual(npcs.find(n => n.spec.id === 'zombie').files.map(f => f.name), ['npc.glb']);
+  assert.equal(cat.pack.id, 'ultimate-monsters'); assert.equal(npcs.find(n => n.spec.id === 'zombie').pack, undefined);
+
+  // AvatarX 0.4.200: the pack goes whole in one POST, the single on its own; nothing again unchanged; a 400 falls back.
+  const { pushNpcsToAvatarX } = await import('../../src/services/avatar/avatarx.js');
+  const keyFile = path.join(root, 'k'); fs.writeFileSync(keyFile, 'k');
+  let held = []; let refuse = false; const sent = [];
+  const fetchFn = async (u, o) => {
+    if (o.method === 'GET') return { ok: true, status: 200, json: async () => ({ npcs: held }) };
+    const z = await JSZip.loadAsync(o.body); const names = Object.keys(z.files).filter(n => !z.files[n].dir).sort(); sent.push(names);
+    if (refuse && names.includes('pack.json')) return { ok: false, status: 400, text: async () => 'no packs', json: async () => ({ error: 'no packs' }) };
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const opts = { url: 'https://ax', keyFile, fetchFn };
+  const first = await pushNpcsToAvatarX(npcs, opts);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0], ['pack.json', 'um-big-orc/npc.glb', 'um-big-orc/npc.json', 'um-blob-cat/bite.ogg', 'um-blob-cat/npc.glb', 'um-blob-cat/npc.json', 'um-flying-dragon/npc.glb', 'um-flying-dragon/npc.json']);
+  assert.deepEqual(sent[1], ['npc.glb', 'npc.json']);
+  assert.deepEqual(Object.keys(first).sort(), ['um-big-orc', 'um-blob-cat', 'um-flying-dragon', 'zombie']);
+  held = Object.keys(first).map(id => ({ id })); await pushNpcsToAvatarX(npcs, { ...opts, sent: first }); assert.equal(sent.length, 2, 'not again');
+  held = []; refuse = true; sent.length = 0;
+  const fell = await pushNpcsToAvatarX(npcs, opts);
+  assert.equal(sent.length, 5, 'the pack refused, then 3 enemies and the single one by one');
+  assert.deepEqual(Object.keys(fell).sort(), ['um-big-orc', 'um-blob-cat', 'um-flying-dragon', 'zombie']);
 });

@@ -593,12 +593,39 @@ export async function pushNpcsToAvatarX(npcs, { sent = {}, ...opts } = {}) {
   if (!Array.isArray(state.npcs)) return 'unsupported';
   const there = new Set(state.npcs.map(n => (typeof n === 'string' ? n : n?.id)).filter(Boolean));
   const out = {};
-  for (const { spec, files } of npcs) {
+  const { default: JSZip } = await import('jszip');
+  const keyOf = async ({ spec, files }) => {
     const sizes = await Promise.all(files.map(f => fs.stat(f.path).then(st => st.size).catch(() => 0)));
-    const key = `${JSON.stringify(spec).length}:${files.map((f, i) => `${f.name}=${sizes[i]}`).sort().join(',')}`;
+    return `${JSON.stringify(spec).length}:${files.map((f, i) => `${f.name}=${sizes[i]}`).sort().join(',')}`;
+  };
+  // A pack (bnb-npc-pack/1, AvatarX 0.4.200, 3910 #9041) goes whole in one POST, so the watch shows it as one key that
+  // opens its own page. Each folder is named by its enemy's id. A 400 (an older page) falls back to one enemy at a time.
+  const packs = new Map();
+  for (const n of npcs) if (n.pack?.id) packs.set(n.pack.id, [...(packs.get(n.pack.id) || []), n]);
+  const single = new Set(npcs.filter(n => !n.pack?.id));
+  for (const [packId, members] of packs) {
+    const keys = await Promise.all(members.map(keyOf));
+    if (members.every((m, i) => there.has(m.spec.id) && sent[m.spec.id] === keys[i])) { members.forEach((m, i) => { out[m.spec.id] = keys[i]; }); continue; }
+    try {
+      const zip = new JSZip();
+      zip.file('pack.json', JSON.stringify(members[0].pack));
+      for (const m of members) {
+        zip.file(`${m.spec.id}/npc.json`, JSON.stringify(m.spec));
+        for (const f of m.files) zip.file(`${m.spec.id}/${f.name}`, await fs.readFile(f.path));
+      }
+      await call('POST', '/agent/v1/npcs', await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' }), 'application/zip');
+      members.forEach((m, i) => { out[m.spec.id] = keys[i]; });
+      logger.info(`AvatarX: added the enemy pack ${members[0].pack.title || packId} (${members.length})`);
+    } catch (e) {
+      if (e.status === 400) { logger.warn(`AvatarX: the enemy pack ${packId} not taken whole (${e.message}), one at a time instead`); members.forEach(m => single.add(m)); }
+      else logger.warn(`AvatarX: the enemy pack ${packId} not given: ${e.message}`);
+    }
+  }
+  for (const n of single) {
+    const { spec, files } = n;
+    const key = await keyOf(n);
     if (there.has(spec.id) && sent[spec.id] === key) { out[spec.id] = key; continue; }
     try {
-      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       zip.file('npc.json', JSON.stringify(spec));
       for (const f of files) zip.file(f.name, await fs.readFile(f.path));
