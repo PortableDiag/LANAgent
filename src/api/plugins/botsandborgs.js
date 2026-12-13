@@ -4016,7 +4016,15 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   async takeNewPacks(opts = {}) {
     // One at a time: the six-hourly run and the quarter-hourly one never take the same pack twice.
     if (this._takingNew) return this._takingNew;
-    this._takingNew = this.takeNewPacksNow(opts).finally(() => { this._takingNew = null; });
+    // Every round also offers the page each owned set and enemy it lacks: one AvatarX refused (a check since fixed on its
+    // side, Farmhouse v3 and Pripyat's tower cameras 2026-12-12) is retried here, not only when the store changes it.
+    this._takingNew = this.takeNewPacksNow(opts)
+      .then(async (taken) => {
+        await this.pushSets().catch(e => this.logger.warn(`botsandborgs: AvatarX sets not added: ${e.message}`));
+        await this.pushNpcs().catch(e => this.logger.warn(`botsandborgs: AvatarX enemies not added: ${e.message}`));
+        return taken;
+      })
+      .finally(() => { this._takingNew = null; });
     return this._takingNew;
   }
 
@@ -5378,8 +5386,10 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const sent = (await PluginSettings.getCached(this.name, 'avatarxNpcs').catch(() => null))?.sent || {};
     const now = await pushNpcsToAvatarX(npcs, { sent });
     if (typeof now === 'object') {
-      if (JSON.stringify(now) !== JSON.stringify(sent)) await PluginSettings.setCached(this.name, 'avatarxNpcs', { sent: now });
-      this.logger.info(`botsandborgs: AvatarX holds ${Object.keys(now).length} enemies`);
+      if (JSON.stringify(now) !== JSON.stringify(sent)) {
+        await PluginSettings.setCached(this.name, 'avatarxNpcs', { sent: now });
+        this.logger.info(`botsandborgs: AvatarX holds ${Object.keys(now).length} enemies`);
+      }
     }
     return now;
   }
@@ -5457,8 +5467,10 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const sent = (await PluginSettings.getCached(this.name, 'avatarxSets').catch(() => null))?.sent || {};
     const now = await pushSetsToAvatarX(sets, { sent });
     if (typeof now === 'object') {
-      if (JSON.stringify(now) !== JSON.stringify(sent)) await PluginSettings.setCached(this.name, 'avatarxSets', { sent: now });
-      this.logger.info(`botsandborgs: AvatarX holds ${Object.keys(now).length} sets`);
+      if (JSON.stringify(now) !== JSON.stringify(sent)) {
+        await PluginSettings.setCached(this.name, 'avatarxSets', { sent: now });
+        this.logger.info(`botsandborgs: AvatarX holds ${Object.keys(now).length} sets`);
+      }
     }
     return now;
   }
