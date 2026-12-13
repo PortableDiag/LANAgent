@@ -5402,7 +5402,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (typeof now === 'object') {
       if (JSON.stringify(now) !== JSON.stringify(sent)) {
         await PluginSettings.setCached(this.name, 'avatarxNpcs', { sent: now });
-        this.logger.info(`botsandborgs: AvatarX holds ${Object.keys(now).length} enemies`);
+        this.logger.info(`botsandborgs: AvatarX holds ${Object.keys(now).filter(k => !k.startsWith('pack:')).length} enemies`);
       }
     }
     return now;

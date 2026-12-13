@@ -52,10 +52,28 @@ test('an enemy pack (bnb-npc-pack/1) gives each enemy its own spec and model, be
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[0], ['pack.json', 'um-big-orc/npc.glb', 'um-big-orc/npc.json', 'um-blob-cat/bite.ogg', 'um-blob-cat/npc.glb', 'um-blob-cat/npc.json', 'um-flying-dragon/npc.glb', 'um-flying-dragon/npc.json']);
   assert.deepEqual(sent[1], ['npc.glb', 'npc.json']);
-  assert.deepEqual(Object.keys(first).sort(), ['um-big-orc', 'um-blob-cat', 'um-flying-dragon', 'zombie']);
-  held = Object.keys(first).map(id => ({ id })); await pushNpcsToAvatarX(npcs, { ...opts, sent: first }); assert.equal(sent.length, 2, 'not again');
+  assert.deepEqual(Object.keys(first).sort(), ['pack:ultimate-monsters', 'um-big-orc', 'um-blob-cat', 'um-flying-dragon', 'zombie']);
+  held = Object.keys(first).filter(k => !k.startsWith('pack:')).map(id => ({ id, ...(id.startsWith('um-') ? { pack: 'ultimate-monsters' } : {}) })); await pushNpcsToAvatarX(npcs, { ...opts, sent: first }); assert.equal(sent.length, 2, 'not again');
+  // Held but untagged (they went loose before): the whole POST again; tagged ones are left alone.
+  sent.length = 0; held = Object.keys(first).map(id => ({ id, ...(id.startsWith('um-') ? { pack: 'ultimate-monsters' } : {}) }));
+  await pushNpcsToAvatarX(npcs, { ...opts, sent: { ...first, 'pack:ultimate-monsters': undefined } }); assert.equal(sent.length, 0, 'tagged: nothing again');
   held = []; refuse = true; sent.length = 0;
   const fell = await pushNpcsToAvatarX(npcs, opts);
   assert.equal(sent.length, 5, 'the pack refused, then 3 enemies and the single one by one');
-  assert.deepEqual(Object.keys(fell).sort(), ['um-big-orc', 'um-blob-cat', 'um-flying-dragon', 'zombie']);
+  assert.deepEqual(Object.keys(fell).filter(k => !k.startsWith('pack:')).sort(), ['um-big-orc', 'um-blob-cat', 'um-flying-dragon', 'zombie']);
+  assert.match(fell['pack:ultimate-monsters'], /^loose:\d{4}-/);
+  // Loose and refused today: nothing again today.
+  held = Object.keys(first).filter(k => !k.startsWith('pack:')).map(id => ({ id })); sent.length = 0;
+  const same = await pushNpcsToAvatarX(npcs, { ...opts, sent: fell }); assert.equal(sent.length, 0, 'not again today');
+  // A new day: one whole POST, and when it is refused the loose enemies are not sent again one by one.
+  sent.length = 0;
+  const later = await pushNpcsToAvatarX(npcs, { ...opts, sent: { ...same, 'pack:ultimate-monsters': 'loose:2000-01-01' } });
+  assert.equal(sent.length, 1, 'only the whole pack'); assert.ok(sent[0].includes('pack.json'));
+  assert.match(later['pack:ultimate-monsters'], /^loose:\d{4}-/);
+  // The page fixed: the whole POST goes in and the marker is gone.
+  refuse = false; sent.length = 0;
+  const fixed = await pushNpcsToAvatarX(npcs, { ...opts, sent: { ...same, 'pack:ultimate-monsters': 'loose:2000-01-01' } });
+  assert.equal(sent.length, 1); assert.equal(fixed['pack:ultimate-monsters'], 'whole');
+  // Taken whole, and the page lists no pack tag: not sent again.
+  sent.length = 0; await pushNpcsToAvatarX(npcs, { ...opts, sent: fixed }); assert.equal(sent.length, 0, 'whole: not again');
 });

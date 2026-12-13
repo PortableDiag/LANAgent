@@ -591,7 +591,7 @@ export async function pushNpcsToAvatarX(npcs, { sent = {}, ...opts } = {}) {
   if (!call) return 'not connected';
   const state = await call('GET', '/agent/v1/state');
   if (!Array.isArray(state.npcs)) return 'unsupported';
-  const there = new Set(state.npcs.map(n => (typeof n === 'string' ? n : n?.id)).filter(Boolean));
+  const there = new Map(state.npcs.map(n => (typeof n === 'string' ? [n, {}] : [n?.id, n || {}])).filter(([id]) => id));
   const out = {};
   const { default: JSZip } = await import('jszip');
   const keyOf = async ({ spec, files }) => {
@@ -603,9 +603,17 @@ export async function pushNpcsToAvatarX(npcs, { sent = {}, ...opts } = {}) {
   const packs = new Map();
   for (const n of npcs) if (n.pack?.id) packs.set(n.pack.id, [...(packs.get(n.pack.id) || []), n]);
   const single = new Set(npcs.filter(n => !n.pack?.id));
+  const today = new Date().toISOString().slice(0, 10);
   for (const [packId, members] of packs) {
     const keys = await Promise.all(members.map(keyOf));
-    if (members.every((m, i) => there.has(m.spec.id) && sent[m.spec.id] === keys[i])) { members.forEach((m, i) => { out[m.spec.id] = keys[i]; }); continue; }
+    const held = members.every((m, i) => there.has(m.spec.id) && sent[m.spec.id] === keys[i]);
+    const keep = () => members.forEach((m, i) => { out[m.spec.id] = keys[i]; });
+    // Held and tagged with this pack: done. Held loose (a refused whole POST fell back, 2026-12-13): the whole POST is
+    // tried again once a day, so a fixed page gets the pack key without anyone asking; the loose ones stay meanwhile.
+    const loose = String(sent[`pack:${packId}`] || '');
+    // Taken whole before (marked 'whole', in case the page lists no pack tag) or tagged: done.
+    if (held && (loose === 'whole' || members.every(m => there.get(m.spec.id)?.pack === packId))) { keep(); if (loose === 'whole') out[`pack:${packId}`] = loose; continue; }
+    if (held && loose === `loose:${today}`) { keep(); out[`pack:${packId}`] = loose; continue; }
     try {
       const zip = new JSZip();
       zip.file('pack.json', JSON.stringify(members[0].pack));
@@ -615,9 +623,16 @@ export async function pushNpcsToAvatarX(npcs, { sent = {}, ...opts } = {}) {
       }
       await call('POST', '/agent/v1/npcs', await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' }), 'application/zip');
       members.forEach((m, i) => { out[m.spec.id] = keys[i]; });
+      out[`pack:${packId}`] = 'whole';
       logger.info(`AvatarX: added the enemy pack ${members[0].pack.title || packId} (${members.length})`);
     } catch (e) {
-      if (e.status === 400) { logger.warn(`AvatarX: the enemy pack ${packId} not taken whole (${e.message}), one at a time instead`); members.forEach(m => single.add(m)); }
+      if (e.status === 400) {
+        out[`pack:${packId}`] = `loose:${today}`;
+        const missing = members.filter((m, i) => !(there.has(m.spec.id) && sent[m.spec.id] === keys[i]));
+        members.forEach((m, i) => { if (!missing.includes(m)) out[m.spec.id] = keys[i]; });
+        logger.warn(`AvatarX: the enemy pack ${packId} not taken whole (${e.message})${missing.length ? `, ${missing.length} one at a time instead` : ', its enemies stay loose; tried again tomorrow'}`);
+        missing.forEach(m => single.add(m));
+      }
       else logger.warn(`AvatarX: the enemy pack ${packId} not given: ${e.message}`);
     }
   }
