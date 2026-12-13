@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { comeHereRequest, npcRequest, flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { comeHereRequest, npcRequest, sizeRequest, VR_SIZES, flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -4865,6 +4865,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const labels = [...new Set(files.map(f => f.label).filter(Boolean))];
     if (!labels.length) return null;
     const recent = this._move && Date.now() - this._move.at < 5 * 60 * 1000 ? this._move : null;
+    const sized = inMeeting ? null : await this.sizeByWords(text).catch(e => { this.logger.warn(`botsandborgs: size not read: ${e.message}`); return null; });
+    if (sized) return sized;
     const enemy = await this.npcByWords(text, { inMeeting }).catch(e => { this.logger.warn(`botsandborgs: enemies not read: ${e.message}`); return null; });
     if (enemy) return enemy;
     const hands = await this.handsByWords(text, { pointed, inMeeting }).catch(e => { this.logger.warn(`botsandborgs: wear/grab not read: ${e.message}`); return null; });
@@ -5392,6 +5394,29 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       }
     }
     return now;
+  }
+
+  /**
+   * "Make yourself bigger", "normal size", "twice as big" (AvatarX 0.4.199): the body's size in VR, times his height.
+   * The page cannot be read back, so the last size set here is kept to step from (1 until one is set).
+   */
+  async sizeByWords(said) {
+    const ask = sizeRequest(said);
+    if (!ask) return null;
+    const { vrSizeOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    const was = Number((await PluginSettings.getCached(this.name, 'vrSize').catch(() => null))?.size) || 1;
+    let size = ask.size;
+    if (ask.step) {
+      const i = VR_SIZES.indexOf(VR_SIZES.includes(was) ? was : 1);
+      size = VR_SIZES[Math.max(0, Math.min(VR_SIZES.length - 1, i + ask.step))];
+      if (size === was) return ask.step > 0 ? "I'm as big as I go: three times your height." : "I'm as small as I go: half your height.";
+    }
+    const r = await vrSizeOnAvatarX(size, this.avatarxOpts);
+    if (r == null) return null;
+    if (r === 'no page') return 'Put the headset on and ask again: my size is for VR.';
+    await PluginSettings.setCached(this.name, 'vrSize', { size }).catch(() => {});
+    this.logger.info(`botsandborgs: VR size ${size} on AvatarX`);
+    return size === 1 ? 'Back to normal size.' : `Now ${size} times your height.`;
   }
 
   /**

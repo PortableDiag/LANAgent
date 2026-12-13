@@ -637,6 +637,15 @@ export async function fightOnAvatarX(opts = {}) {
   catch (e) { if (e.status === 404) return null; throw e; }
 }
 
+/** The body's size in VR (0.4.199): POST /agent/v1/vr-size {size}, one of 0.5..3 times his height. → AvatarX's answer,
+ * 'no page' (409), or null without AvatarX. The page has no field to read it back. */
+export async function vrSizeOnAvatarX(size, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  try { return await call('POST', '/agent/v1/vr-size', JSON.stringify({ size })); }
+  catch (e) { if (e.status === 409) return 'no page'; throw e; }
+}
+
 /** Bring `n` of an enemy in, 6 m in front of the owner (POST /agent/v1/npcs/spawn). → AvatarX's answer, 'no page', or null. */
 export async function spawnNpcOnAvatarX(id, n = 1, opts = {}) {
   const call = await connect(opts);

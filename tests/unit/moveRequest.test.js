@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { comeHereRequest, npcRequest, captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
+import { comeHereRequest, npcRequest, sizeRequest, captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -466,4 +466,17 @@ test('useRequest: a place the room only names (AvatarX 0.4.193 state.places)', (
   assert.deepEqual(useRequest('go to the soybean field', things), { mark: '@place:soy_field' });
   assert.deepEqual(useRequest('go to the silos', things), { mark: 'silos' });
   assert.deepEqual(useRequest('go to the sky', things), { missing: 'sky' });
+});
+
+test('sizeRequest: the body size in VR (AvatarX 0.4.199)', () => {
+  assert.deepEqual(sizeRequest('make yourself bigger'), { step: 1 });
+  assert.deepEqual(sizeRequest('make yourself a bit smaller please'), { step: -1 });
+  assert.deepEqual(sizeRequest('go back to your normal size'), { size: 1 });
+  assert.deepEqual(sizeRequest('make your size 1x'), { size: 1 });
+  assert.deepEqual(sizeRequest('make yourself twice as big'), { size: 2 });
+  assert.deepEqual(sizeRequest('half size, Alice'), { size: 0.5 });
+  assert.deepEqual(sizeRequest('make yourself half size'), { size: 0.5 });
+  assert.deepEqual(sizeRequest('make yourself 1.5x'), { size: 1.5 });
+  for (const t of ['make the text bigger', 'make the watch smaller', 'make the picture bigger', 'what size is the file', 'the room is bigger'])
+    assert.equal(sizeRequest(t), null, t);
 });

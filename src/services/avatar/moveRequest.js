@@ -250,6 +250,28 @@ export function comeHereRequest(text) {
   return null;
 }
 
+export const VR_SIZES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+/**
+ * The body's size in VR (AvatarX 0.4.199, POST /agent/v1/vr-size, 4784 #619): times the owner's own height.
+ * "make yourself bigger" / "smaller" → { step: 1 | -1 }; "normal size", "life size", "make your size 1x" → { size: 1 };
+ * "make yourself twice as big", "1.5x", "half size" → { size } (the nearest step); else null.
+ */
+export function sizeRequest(text) {
+  const said = flatWords(text).replace(/ (?:alice|please|now|right now|for me|a bit|a little|again) /g, ' ').replace(/ (?:alice|please|now|right now|for me|a bit|a little|again) /g, ' ');
+  if (said.length > 90 || / (?:font|text|window|screen|watch|menu|image|picture|photo|file|room|map|world) /.test(said)) return null;
+  if (!/ (?:you|yourself|your|size|scale) /.test(said)) return null;
+  const nearest = (n) => VR_SIZES.reduce((b, v) => (Math.abs(v - n) < Math.abs(b - n) ? v : b), 1);
+  if (/ (?:normal|regular|life|real|default|usual|human|my) size | (?:back to )?(?:normal|life size) $| size (?:1|one) ?x? | (?:1|one) ?x (?:size|scale)? /.test(said)) return { size: 1 };
+  if (/ (?:twice|double) (?:as big|the size|size|your size) | 2 ?x | two times /.test(said)) return { size: 2 };
+  if (/ (?:three times|triple|3 ?x) /.test(said)) return { size: 3 };
+  if (/ half (?:size|as big|your size) | 0 ?5 ?x /.test(said)) return { size: 0.5 };
+  const x = / (\d(?: \d+)?) ?(?:x|times) /.exec(said);
+  if (x && / (?:make|set|scale|size|be|grow|shrink) /.test(said)) return { size: nearest(Number(x[1].replace(' ', '.'))) };
+  if (/ (?:make|get|grow|go|be|scale) (?:yourself |your body |your size )?(?:bigger|larger|taller) | grow | (?:bigger|larger|taller) (?:size|body) /.test(said)) return { step: 1 };
+  if (/ (?:make|get|go|be|scale) (?:yourself |your body |your size )?(?:smaller|shorter|tinier) | shrink /.test(said)) return { step: -1 };
+  return null;
+}
+
 const COUNTS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, few: 3 };
 /**
  * Enemies on AvatarX (0.4.171, 4784 #573). `npcs` = the page's [{ id, title }].
