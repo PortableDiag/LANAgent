@@ -460,3 +460,10 @@ test('npcRequest: the fight report', () => {
   for (const t of ['how did the fight go', 'How many did you kill?', 'fight report', "what's the score", 'how many are left', 'kill count', 'how many zombies are still alive'])
     assert.deepEqual(npcRequest(t, []), { report: true }, t);
 });
+
+test('useRequest: a place the room only names (AvatarX 0.4.193 state.places)', () => {
+  const things = [{ mark: 'silos', label: 'silos', verbs: ['stand'] }, { mark: '@place:soy_field', label: 'soybean field', aka: ['soy field'], verbs: ['stand'], place: true }];
+  assert.deepEqual(useRequest('go to the soybean field', things), { mark: '@place:soy_field' });
+  assert.deepEqual(useRequest('go to the silos', things), { mark: 'silos' });
+  assert.deepEqual(useRequest('go to the sky', things), { missing: 'sky' });
+});

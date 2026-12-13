@@ -5512,6 +5512,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!thing.haveClip) return `I don't have the move for ${the(thing.label)} yet.`;
     await useOnAvatarX(thing.mark);
     this.logger.info(`botsandborgs: using ${the(thing.label)} in ${room.room} on AvatarX`);
+    // A named place (0.4.193) is walked to, not stood on: "the soybean field", not "on the soybean field".
+    if (thing.place) return `Heading to ${the(thing.label)}.`;
     return `On ${the(thing.label)} now.`;
   }
 

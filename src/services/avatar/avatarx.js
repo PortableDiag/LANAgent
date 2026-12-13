@@ -653,6 +653,8 @@ export async function attackModeOnAvatarX(on, opts = {}) {
   catch (e) { if (e.status === 409) return 'no page'; throw e; }
 }
 
+const flatLabel = (l) => String(l || '').toLowerCase().replace(/^(?:the|an?) /, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
 /**
  * The things in the room showing now that the body can use in place (AvatarX 0.4.48, 2119 #730: a set's marks with
  * `uses`, e.g. sit in its chair, play its deck; 0.4.51 places to stand): { room, things: [{ mark, label, verbs, clip, haveClip }] }, or null.
@@ -685,6 +687,14 @@ export async function roomUsesOnAvatarX(opts = {}) {
     if (i === 0 || m.id === 'main' || m.uses?.clip || !(m.use || []).includes('stand')) return;
     things.push({ mark: m.id, label: doc.labels?.[m.id]?.label || String(m.id).replace(/-/g, ' '), verbs: ['stand'], clip: null, haveClip: true });
   });
+  // Places the room names with no mark (0.4.193, 4784 #600): state.places, built by the open page from labels with floor
+  // to stand on, within 150 m (no sky, no far hills). Walked to by '@place:<node>'; a real mark of that name wins.
+  const marked = new Set(things.map(t => flatLabel(t.label)));
+  for (const pl of Array.isArray(state.places) ? state.places : []) {
+    if (!pl?.node || !pl.label || marked.has(flatLabel(pl.label))) continue;
+    marked.add(flatLabel(pl.label));
+    things.push({ mark: `@place:${pl.node}`, label: pl.label, aka: [String(pl.node).replace(/_/g, ' ')], verbs: ['stand'], clip: null, haveClip: true, place: true });
+  }
   // 0.4.59: things a hand can take from the room (grabbables), the props AvatarX holds and the ones worn now.
   const grabbables = (doc.grabbables || []).filter(g => g?.node).map(g => ({ node: g.node, label: g.label || String(g.node).replace(/_/g, ' '), about: g.about || '' }));
   const props = (state.props || []).map(p => p?.name).filter(Boolean);
