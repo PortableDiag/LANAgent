@@ -612,7 +612,7 @@ export async function pushNpcsToAvatarX(npcs, { sent = {}, ...opts } = {}) {
     // tried again once a day, so a fixed page gets the pack key without anyone asking; the loose ones stay meanwhile.
     const loose = String(sent[`pack:${packId}`] || '');
     // Taken whole before (marked 'whole', in case the page lists no pack tag) or tagged: done.
-    if (held && (loose === 'whole' || members.every(m => there.get(m.spec.id)?.pack === packId))) { keep(); if (loose === 'whole') out[`pack:${packId}`] = loose; continue; }
+    if (held && (loose === 'whole' || members.every(m => { const t = there.get(m.spec.id)?.pack; return (t && typeof t === 'object' ? t.id : t) === packId; }))) { keep(); if (loose === 'whole') out[`pack:${packId}`] = loose; continue; }
     if (held && loose === `loose:${today}`) { keep(); out[`pack:${packId}`] = loose; continue; }
     try {
       const zip = new JSZip();

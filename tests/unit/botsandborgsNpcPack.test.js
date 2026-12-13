@@ -55,7 +55,8 @@ test('an enemy pack (bnb-npc-pack/1) gives each enemy its own spec and model, be
   assert.deepEqual(Object.keys(first).sort(), ['pack:ultimate-monsters', 'um-big-orc', 'um-blob-cat', 'um-flying-dragon', 'zombie']);
   held = Object.keys(first).filter(k => !k.startsWith('pack:')).map(id => ({ id, ...(id.startsWith('um-') ? { pack: 'ultimate-monsters' } : {}) })); await pushNpcsToAvatarX(npcs, { ...opts, sent: first }); assert.equal(sent.length, 2, 'not again');
   // Held but untagged (they went loose before): the whole POST again; tagged ones are left alone.
-  sent.length = 0; held = Object.keys(first).map(id => ({ id, ...(id.startsWith('um-') ? { pack: 'ultimate-monsters' } : {}) }));
+  // AvatarX 0.4.202 lists the tag as { id, title }.
+  sent.length = 0; held = Object.keys(first).filter(k => !k.startsWith('pack:')).map(id => ({ id, ...(id.startsWith('um-') ? { pack: { id: 'ultimate-monsters', title: 'Ultimate Monsters' } } : {}) }));
   await pushNpcsToAvatarX(npcs, { ...opts, sent: { ...first, 'pack:ultimate-monsters': undefined } }); assert.equal(sent.length, 0, 'tagged: nothing again');
   held = []; refuse = true; sent.length = 0;
   const fell = await pushNpcsToAvatarX(npcs, opts);
