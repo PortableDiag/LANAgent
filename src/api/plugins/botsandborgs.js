@@ -3263,7 +3263,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (data.use && !USES.includes(String(data.use).toLowerCase())) data = { ...data, use: undefined };
     // A variant id is a slug ("mech-menagerie-icons-octopus-nautilus"); "robot icon" from the router's extractor is a
     // description, so it becomes the search words and the agent picks (live, 2026-10-28).
-    if (data.variant && !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(String(data.variant))) data = { ...data, query: data.query || data.variant, variant: undefined };
+    // A one-word id is a slug too when it names a store item: the crowbar's id is "crowbar" (store 0.113.1), and it
+    // became search words that bought an avatar in a dry run (2026-12-14).
+    if (data.variant && /^[a-z0-9]+$/.test(String(data.variant))) {
+      const defs = ((await this.api('get', '/api/items/defs').catch(() => null))?.defs || []);
+      if (!defs.some(d => d.id === String(data.variant))) data = { ...data, query: data.query || data.variant, variant: undefined };
+    } else if (data.variant && !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(String(data.variant))) data = { ...data, query: data.query || data.variant, variant: undefined };
     // A store id written in the request ("…in VRM Dance Pack 2 (vrm-dance-pack-2)…") is the thing to buy.
     if (!data.variant) {
       const slug = /\(((?:vrm|bg|mech|agent|bot|call)-[a-z0-9]+(?:-[a-z0-9]+)+)\)/i.exec(asked) || /\b((?:vrm|bg)-[a-z0-9]+(?:-[a-z0-9]+){1,6})\b/.exec(asked);
@@ -3288,7 +3293,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (named === 'vrm') named = variantKind(data.variant, (await this.productOf(String(data.variant)).catch(() => null))?.collection);
     // "Buy yourself a sword / a pistol": a unique item named by words (store 0.97). A bare "weapon" or "gun" with more
     // than one match asks which.
-    if (!data.variant && /\b(sword|longsword|blade|pistol|handgun|gun|rifle|akm|ak-?47|weapon)s?\b/i.test(`${asked} ${data.query || ''}`)) {
+    if (!data.variant && /\b(sword|longsword|blade|pistol|handgun|gun|rifle|akm|ak-?47|crowbar|shield|weapon)s?\b/i.test(`${asked} ${data.query || ''}`)) {
       const defs = ((await this.api('get', '/api/items/defs').catch(() => null))?.defs || []).filter(d => d.active !== false);
       const w = `${asked} ${data.query || ''}`.toLowerCase();
       const cls = (d) => d.components?.weapon?.class;
