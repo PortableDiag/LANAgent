@@ -3263,11 +3263,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (data.use && !USES.includes(String(data.use).toLowerCase())) data = { ...data, use: undefined };
     // A variant id is a slug ("mech-menagerie-icons-octopus-nautilus"); "robot icon" from the router's extractor is a
     // description, so it becomes the search words and the agent picks (live, 2026-10-28).
-    // A one-word id is a slug too when it names a store item: the crowbar's id is "crowbar" (store 0.113.1), and it
+    // A one-word id is a slug too when it names a store item or product: the crowbar's id is "crowbar" (store 0.113.1), and it
     // became search words that bought an avatar in a dry run (2026-12-14).
     if (data.variant && /^[a-z0-9]+$/.test(String(data.variant))) {
       const defs = ((await this.api('get', '/api/items/defs').catch(() => null))?.defs || []);
-      if (!defs.some(d => d.id === String(data.variant))) data = { ...data, query: data.query || data.variant, variant: undefined };
+      // A one-word product variant counts too: the daypack is the props pack `backpack` (store 0.113.2).
+      if (!defs.some(d => d.id === String(data.variant)) && !(await this.productOf(String(data.variant)).catch(() => null))) data = { ...data, query: data.query || data.variant, variant: undefined };
     } else if (data.variant && !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(String(data.variant))) data = { ...data, query: data.query || data.variant, variant: undefined };
     // A store id written in the request ("…in VRM Dance Pack 2 (vrm-dance-pack-2)…") is the thing to buy.
     if (!data.variant) {
@@ -3769,7 +3770,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const d = await this.api('get', '/api/catalog').catch(() => null);
       if (d) this._catalog = { at: now, products: d.products || [] };
     }
-    return (this._catalog?.products || []).find(p => (p.variants || []).some(v => v.id === variant)) || null;
+    const find = () => (this._catalog?.products || []).find(p => (p.variants || []).some(v => v.id === variant)) || null;
+    // A product launched since the last read (the daypack, 0.113.2) is missed by a 10-minute-old catalog: read it again
+    // once a minute at most.
+    if (!find() && this._catalog && now - this._catalog.at > 60000) {
+      const d = await this.api('get', '/api/catalog').catch(() => null);
+      if (d) this._catalog = { at: now, products: d.products || [] };
+    }
+    return find();
   }
 
   /** Download everything an order holds, keep each file, and put any model in the gallery. Returns the library item. */
