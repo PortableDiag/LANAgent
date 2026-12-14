@@ -342,6 +342,18 @@ export function liveExpiry(v) {
 }
 
 /** The passes in a GET /api/live answer, whatever it wraps them in. */
+/**
+ * A pack's stow fields as AvatarX 0.4.224 reads them (4784 #705-#707): where items go in it, how many, the rule, what it
+ * cannot be worn with, the hair it pushes aside, and its move table (the row's `clips` object) as `pack_moves`.
+ */
+export function packExtra(p) {
+  const out = {};
+  for (const k of ['stow_points', 'hair_collider', 'capacity', 'stow_rule', 'conflicts_with']) if (p?.[k] != null) out[k] = p[k];
+  if (p?.pack_moves && typeof p.pack_moves === 'object') out.pack_moves = p.pack_moves;
+  else if (p?.clips && typeof p.clips === 'object' && !Array.isArray(p.clips)) out.pack_moves = p.clips;
+  return out;
+}
+
 export function livePassList(d) {
   const list = Array.isArray(d) ? d : d?.live ?? d?.passes ?? d?.items ?? [];
   return (Array.isArray(list) ? list : [list]).filter(p => p && typeof p === 'object');
@@ -4414,9 +4426,13 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const owned = new Set(items.map(i => i.variant));
     const heldOnly = [];
     for (const p of list) {
-      if (!p?.prop || !p.keep_on || (p.clips || []).length || !p.file || !owned.has(p.buy?.variant)) continue;
-      const file = path.join(this.libraryDir(), safeName(p.buy.variant), path.basename(p.file));
-      if (await fs.stat(file).then(() => true).catch(() => false)) heldOnly.push({ name: p.prop, file });
+      // The daypack (store 0.113.2) names no top-level file: its builds are per body family (files / keep_on placements),
+      // and its `clips` is the pack-move table ({stow, retrieve, unsupported}), not a clip list.
+      const own = p?.file || p?.keep_on?.placements?.standard?.file || Object.values(p?.files && typeof p.files === 'object' ? p.files : {}).find(f => f?.file)?.file;
+      if (!p?.prop || !p.keep_on || (Array.isArray(p.clips) && p.clips.length) || !own || !owned.has(p.buy?.variant)) continue;
+      const file = path.join(this.libraryDir(), safeName(p.buy.variant), path.basename(own));
+      if (!(await fs.stat(file).then(() => true).catch(() => false))) continue;
+      heldOnly.push({ name: p.prop, file, extra: packExtra(p) });
     }
     return { keepOn, heldOnly };
   }

@@ -152,6 +152,8 @@ export function avatarxClipInfo(entry, packEntry = {}) {
  */
 // Props sent with a spring or hit this run of the process, when the page does not echo them: sent once, not each round.
 const sentExtra = new Set();
+// The prop's own fields passed as the store gives them: the balloon's spring and hit (0.4.210), a pack's stow fields (0.4.224).
+const EXTRA_KEYS = ['spring', 'hit', 'stow_points', 'hair_collider', 'capacity', 'stow_rule', 'conflicts_with', 'pack_moves'];
 
 export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), heldOnly = [], ...opts } = {}) {
   const byProp = new Map();
@@ -166,7 +168,7 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
       for (const [k, v] of byProp) if (v.prop === base && v.file === file) name = k;
       if (byProp.has(base) && byProp.get(base).file !== file && name === base) name = `${base}-${path.basename(file, '.glb')}`.slice(0, 60);
       if (!byProp.has(name)) byProp.set(name, { prop: base, file, clips: {}, not: new Map(), families: p.families || [] });
-      for (const k of ['spring', 'hit']) if (p[k] && !byProp.get(name)[k]) byProp.get(name)[k] = p[k];
+      for (const k of EXTRA_KEYS) if (p[k] != null && byProp.get(name)[k] == null) byProp.get(name)[k] = p[k];
       if (p.unsupported_on?.length) byProp.get(name).not.set(avatarxClipName(c.file), p.unsupported_on);
       const at = { bone: p.bone, position: p.position, rotation: p.rotation };
       for (const k of ['scale', 'scale_with', 'ref_hips', 'show', 'prop_loop', 'prop_anim', 'fire_at']) if (p[k] != null) at[k] = p[k];
@@ -176,7 +178,7 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
   // Props held with no clip of their own (store 0.89.3 keep_on: beach-ball, gnome): AvatarX shows them in VR Things.
   for (const h of heldOnly) {
     const name = avatarxClipName(h.name);
-    if (name && !byProp.has(name)) byProp.set(name, { prop: name, file: h.file, clips: {}, not: new Map(), families: [] });
+    if (name && !byProp.has(name)) byProp.set(name, { ...(h.extra || {}), prop: name, file: h.file, clips: {}, not: new Map(), families: [] });
   }
   if (!byProp.size) return [];
   const call = await connect(opts);
@@ -206,10 +208,11 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
       // Where the prop stays when kept on (store keep_on, AvatarX 0.4.59 worn props): passed as the store gives it.
       const keep = keepOn.get(want.prop) || null;
       // A spring or hit the page does not show back (before 0.4.210) is sent with the clips' next change, not every round.
-      const extra = (k) => want[k] && there?.[k] !== undefined && JSON.stringify(want[k]) !== JSON.stringify(there[k]);
+      const extra = (k) => want[k] != null && there?.[k] !== undefined && JSON.stringify(want[k]) !== JSON.stringify(there[k]);
+      const wanted = EXTRA_KEYS.filter(k => want[k] != null);
       const more = sort(not) !== sort(there?.unsupported) || seats(families) !== seats(there?.families)
-        || JSON.stringify(keep) !== JSON.stringify(there?.keep_on ?? null) || extra('spring') || extra('hit')
-        || ((want.spring || want.hit) && there && !('spring' in there) && !('hit' in there) && !sentExtra.has(name));
+        || JSON.stringify(keep) !== JSON.stringify(there?.keep_on ?? null) || wanted.some(extra)
+        || (wanted.length && there && wanted.some(k => !(k in there)) && !sentExtra.has(name));
       // A keep_on placement may name its own build (book_closed.glb, a body's crown fit): it goes up beside the prop.
       const keepFiles = new Set([...Object.values(keep?.placements || {}), ...Object.values(keep?.bodies || {})].map(x => x?.file).filter(Boolean));
       for (const b of keepFiles) {
@@ -226,8 +229,8 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
       }
       if (!there || changed || more) {
         const full = { clips: want.clips, ...(not.length ? { unsupported_on: not } : {}), ...(want.families.length ? { families } : {}), ...(keep ? { keep_on: keep } : {}),
-          ...(want.spring ? { spring: want.spring } : {}), ...(want.hit ? { hit: want.hit } : {}) };
-        if (want.spring || want.hit) sentExtra.add(name);
+          ...Object.fromEntries(wanted.map(k => [k, want[k]])) };
+        if (wanted.length) sentExtra.add(name);
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}`, JSON.stringify(full));
       }
       done.push(name);
