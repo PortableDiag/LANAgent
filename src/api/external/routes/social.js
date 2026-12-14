@@ -166,6 +166,28 @@ router.post('/download',
   }
 );
 
+/**
+ * What a caller needs before paying for a download (ScrapeCache, LANAgent card 5320): the
+ * length in seconds and an estimated size in bytes, from yt-dlp's JSON. The raw JSON itself
+ * (625 KB for one video on 2026-11-04) is never sent. Size: the file's own, else the sum of the
+ * formats yt-dlp would fetch, else null.
+ */
+export function probeFacts(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : null);
+  let size = num(raw.filesize) ?? num(raw.filesize_approx);
+  if (size == null && Array.isArray(raw.requested_formats)) {
+    const parts = raw.requested_formats.map(f => num(f?.filesize) ?? num(f?.filesize_approx));
+    if (parts.length && parts.every(n => n != null)) size = parts.reduce((a, b) => a + b, 0);
+  }
+  return {
+    duration_s: num(raw.duration),
+    size_bytes: size,
+    is_live: raw.is_live === true || raw.live_status === 'is_live',
+    site: typeof raw.extractor_key === 'string' ? raw.extractor_key : null
+  };
+}
+
 // Probe an arbitrary URL — returns which extractor would handle it and (for
 // yt-dlp URLs) basic metadata. No download, no credit charge — useful for
 // the SKYNET API bot to confirm a URL is supported before debiting credits.
@@ -193,7 +215,8 @@ router.post('/probe', creditAuth(false), async (req, res) => {
     if (!ytdlp?.execute) return res.json({ success: true, extractor, available: false });
     // ytdlp plugin already exposes an `info` action that runs --dump-json.
     const r = await ytdlp.execute({ action: 'info', url });
-    return res.json({ success: !!r?.success, extractor, ...(r?.data || r || {}) });
+    if (!r?.success) return res.json({ success: false, extractor, error: r?.error || 'Probe failed' });
+    return res.json({ success: true, extractor, ...(r.data || {}), ...probeFacts(r.raw) });
   } catch (e) {
     return res.status(500).json({ success: false, extractor, error: e.message });
   }

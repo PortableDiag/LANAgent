@@ -437,6 +437,13 @@ function isLikelyBlocked(result) {
  * `basic` stays out: it is the cheap cheerio path, and escalating it would put
  * an FS call behind the highest-volume, lowest-priced tier.
  */
+/** A caller's waitSelector, or null: a CSS selector string, at most 200 characters. */
+export function cleanWaitSelector(v) {
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return t && t.length <= 200 && !/[\u0000-\u001f]/.test(t) ? t : null;
+}
+
 export function fsOnBlockForTier(tier) {
   return tier === 'full' || tier === 'stealth';
 }
@@ -682,7 +689,7 @@ async function fetchTweetJson(id) {
   return null;
 }
 
-async function executeScrape(req, { url, selectors, extractType = 'text', userAgent, usePuppeteer = false, renderTier = false, fsOnBlock = false, fullPage = false, viewport = null, _deadline = 0 }) {
+async function executeScrape(req, { url, selectors, extractType = 'text', userAgent, usePuppeteer = false, renderTier = false, fsOnBlock = false, fullPage = false, viewport = null, waitSelector = null, _deadline = 0 }) {
   // Best-effort budget: once spent, stop reaching for slower fallback layers and
   // return whatever we have. _deadline is an absolute epoch-ms set once by the
   // top-level orchestrator so it spans the initial attempt + every VPN rotation.
@@ -705,9 +712,14 @@ async function executeScrape(req, { url, selectors, extractType = 'text', userAg
   if (userAgent) options.userAgent = userAgent;
   if (selectors) options.selector = selectors;
   if (usePuppeteer) options.usePuppeteer = true;
+  // waitSelector (ScrapeCache card 5319): the browser waits for it before reading the page.
+  // FlareSolverr cannot wait for an element, so a render-tier call that names one is read by
+  // the browser instead of FlareSolverr-first. Basic and full fetch without a browser: unused.
+  const waitFor = (usePuppeteer || renderTier) ? cleanWaitSelector(waitSelector) : null;
+  if (waitFor) { options.waitForSelector = waitFor; options.usePuppeteer = true; }
 
   // Check cache
-  const cacheKey = `${action}:${url}:${JSON.stringify(selectors || '')}:render=${renderTier}:fp=${!!fullPage}`;
+  const cacheKey = `${action}:${url}:${JSON.stringify(selectors || '')}:render=${renderTier}:fp=${!!fullPage}${waitFor ? `:wait=${waitFor}` : ''}`;
   const cached = scrapeCache.get(cacheKey);
   if (cached) return cached.success === false ? replayedFailure(cacheKey, cached) : cached;
 
@@ -757,7 +769,7 @@ async function executeScrape(req, { url, selectors, extractType = 'text', userAg
     // Skip FS-first for plain-http targets — FlareSolverr's Chrome flaps on http
     // over the VPN exit (slow chrome-error), so go straight to the direct fetch
     // below; the FS escalation later still covers a genuine http block.
-    if (renderTier && !/^http:\/\//i.test(url) && await isFlareSolverrAvailable()) {
+    if (renderTier && !waitFor && !/^http:\/\//i.test(url) && await isFlareSolverrAvailable()) {
       try {
         logger.info(`[ExternalScrape] Render tier: trying FlareSolverr for ${url}`);
         rawResult = await flareSolverrWithRetry(scraper, { action, url, options }, url, _deadline);
@@ -1524,6 +1536,7 @@ router.post('/',
   creditAuth(false), // Try credit auth but don't block legacy
   async (req, res) => {
     const { url, tier = 'basic', selectors, extractType = 'text', userAgent, fullPage = false, viewport = null } = req.body;
+    const waitSelector = req.body?.waitSelector ?? req.body?.waitForSelector ?? null;
     const creditCost = TIER_COSTS[tier] || TIER_COSTS.basic;
 
     if (!url || typeof url !== 'string') {
@@ -1559,7 +1572,7 @@ router.post('/',
         // finishes harmlessly in the background (bounded by the same guards).
         const HARD_CAP_MS = SCRAPE_BUDGET_MS + 10000; // 175s
         const result = await Promise.race([
-          executeScrapeWithVpnRotation(req, { url, selectors, extractType, userAgent, usePuppeteer, renderTier, fsOnBlock, fullPage, viewport }, tier),
+          executeScrapeWithVpnRotation(req, { url, selectors, extractType, userAgent, usePuppeteer, renderTier, fsOnBlock, fullPage, viewport, waitSelector }, tier),
           new Promise((resolve) => setTimeout(() => resolve({
             success: false, error: 'Scrape exceeded time budget — all bypass layers too slow', targetError: true, httpStatus: 504, _hardCap: true
           }), HARD_CAP_MS).unref())

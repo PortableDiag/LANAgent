@@ -188,6 +188,78 @@ export function pickMainText(mainText, bodyText) {
   return main;
 }
 
+// A page's article as its embedded data carries it, '' when there is none. Next.js sites ship
+// the article in __NEXT_DATA__ while the page shows only what a metered reader may see:
+// eviemagazine.com showed 278 characters rendered, with 9 KB of article in the data, and was
+// refused on every tier as a JS shell (ScrapeCache 2020, LANAgent card 5319). Read from the
+// headless-CMS rich-text trees (DatoCMS dast, Contentful, Sanity portable text) and JSON-LD
+// articleBody; the longest single article wins, so related posts are not stitched in.
+const RICH_BLOCKS = new Set(['paragraph', 'heading', 'blockquote', 'list-item', 'listItem', 'block', 'code',
+  'heading-1', 'heading-2', 'heading-3', 'heading-4', 'heading-5', 'heading-6', 'quote']);
+function richTextOf(root) {
+  const out = [];
+  let buf = '';
+  const walk = (n, depth) => {
+    if (depth > 60 || n == null) return;
+    if (Array.isArray(n)) { for (const x of n) walk(x, depth + 1); return; }
+    if (typeof n !== 'object') return;
+    const kind = n.type || n.nodeType || n._type;
+    if ((kind === 'span' && typeof (n.value ?? n.text) === 'string') || (kind === 'text' && typeof n.value === 'string')) {
+      buf += n.value ?? n.text;
+      return;
+    }
+    for (const k of ['children', 'content']) if (Array.isArray(n[k])) walk(n[k], depth + 1);
+    if (RICH_BLOCKS.has(kind) && buf.trim()) { out.push(buf.trim()); buf = ''; }
+  };
+  walk(root, 0);
+  if (buf.trim()) out.push(buf.trim());
+  return out.join('\n\n');
+}
+export function embeddedArticleText(html) {
+  if (typeof html !== 'string' || html.length > 8 * 1024 * 1024) return '';
+  const found = [];
+  for (const m of html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const walk = (o, d) => {
+        if (!o || typeof o !== 'object' || d > 8) return;
+        if (Array.isArray(o)) return o.forEach(x => walk(x, d + 1));
+        if (typeof o.articleBody === 'string') found.push(o.articleBody.trim());
+        for (const v of Object.values(o)) if (v && typeof v === 'object') walk(v, d + 1);
+      };
+      walk(JSON.parse(m[1]), 0);
+    } catch { /* not JSON */ }
+  }
+  const nd = html.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (nd) {
+    try {
+      const roots = [];
+      const seek = (o, d) => {
+        if (!o || typeof o !== 'object' || d > 40) return;
+        if (Array.isArray(o)) {
+          if (o.length && o.every(x => x && x._type === 'block')) { roots.push(o); return; }
+          return o.forEach(x => seek(x, d + 1));
+        }
+        if ((o.type === 'root' && Array.isArray(o.children)) || (o.nodeType === 'document' && Array.isArray(o.content))) { roots.push(o); return; }
+        for (const v of Object.values(o)) if (v && typeof v === 'object') seek(v, d + 1);
+      };
+      const data = JSON.parse(nd[1]);
+      seek(data?.props?.pageProps ?? data, 0);
+      for (const r of roots) found.push(richTextOf(r));
+    } catch { /* not JSON */ }
+  }
+  return found.reduce((a, b) => (b.length > a.length ? b : a), '');
+}
+
+/** The page's text, or its embedded article when that is real and much longer (see above). */
+export function withEmbeddedText(result) {
+  const html = result?._rawHtml;
+  const text = String(result?.content?.text || '');
+  if (!result?.success || !html || !result.content) return result;
+  const article = embeddedArticleText(html);
+  if (article.length < 500 || article.length < text.length * 2) return result;
+  return { ...result, content: { ...result.content, text: article, textSource: 'embedded-article' } };
+}
+
 // Chrome's built-in PDF viewer: an empty page holding one <embed type="application/pdf">.
 export function isChromePdfViewer(html) {
   if (!html || typeof html !== 'string' || html.length > 2000) return false;
@@ -622,6 +694,9 @@ export default class ScraperPlugin extends BasePlugin {
       } else {
         result = await this.scrapeWithCheerio(url, options);
       }
+      // A page whose article sits in its data, not its markup (card 5319). Not with a selector:
+      // that asks for one element's text.
+      if (!selector) result = withEmbeddedText(result);
 
       // Cache the successful result
       if (!bypassCache && result) {
@@ -1218,7 +1293,10 @@ export default class ScraperPlugin extends BasePlugin {
       }
 
       if (waitForSelector) {
-        await page.waitForSelector(waitForSelector, { timeout: 10000 });
+        // A selector that never appears (or is not valid CSS) reads the page as it stands, like a
+        // slow page above: a caller's guess at the markup must not turn a live page into a failure.
+        await page.waitForSelector(waitForSelector, { timeout: 10000 })
+          .catch(e => logger.info(`Scrape of ${url}: waitSelector "${waitForSelector}" not seen (${e.message.split('\n')[0]}); reading the page as it is`));
       }
       
       const content = await page.evaluate((selector) => {
