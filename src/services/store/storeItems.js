@@ -347,7 +347,7 @@ export function fitFileUrls(row, extras = {}) {
   return want;
 }
 
-export function itemAttach(it, hold = BLASTER_HOLD, fits = null) {
+export function itemAttach(it, hold = BLASTER_HOLD, fits = null, stow = null) {
   const d = it?.def || {};
   const w = d.components?.weapon || {};
   const cls = ['melee', 'ranged'].includes(w.class) ? w.class : '';
@@ -378,6 +378,8 @@ export function itemAttach(it, hold = BLASTER_HOLD, fits = null) {
   if (parts.length) attach.item.attachments = parts;
   if (skin) attach.item.skin = skin;
   if (fits && Object.keys(fits).length) attach.fits = fits;
+  // How it goes in the daypack (store 0.113.2 props row `stow`, AvatarX 0.4.224): clip_class picks the stow/retrieve move.
+  if (stow && typeof stow === 'object' && typeof stow.clip_class === 'string') attach.stow = stow;
   return attach;
 }
 
@@ -526,6 +528,33 @@ export function itemRequest(text, items = [], worn = []) {
   if (!on || !named.length) return null;
   if (pick.length === 1) return { prop: pick[0].prop };
   return { ask: pick.map(i => i.prop) };
+}
+
+/**
+ * The daypack (AvatarX 0.4.224 POST /agent/v1/backpack): "put the pistol in your backpack", "stow the sword in the pack" /
+ * "take the pistol out of your backpack", "get the sword from your pack" / "what's in your backpack".
+ * → { list: true } | { stow: prop } | { retrieve: prop } | { ask: [props], act } | { act, none: true } | null.
+ */
+export function packRequest(text, items = [], worn = []) {
+  const said = ` ${String(text || '').toLowerCase().replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (!/ (?:back ?pack|day ?pack|rucksack|knapsack|pack)s? /.test(said)) return null;
+  if (/ what(?:'s| is| do you have| have you got)? (?:\S+ ){0,3}in (?:your|the|my) (?:back ?pack|day ?pack|rucksack|knapsack|pack) | (?:check|look in|open) (?:your|the) (?:back ?pack|day ?pack|pack) /.test(said)) return { list: true };
+  const act = / (?:take|get|pull|grab|bring|fetch) (?:\S+ ){0,4}(?:out of|from) (?:your|the|my) | retrieve | unpack /.test(said) ? 'retrieve'
+    : / (?:put|stow|pack|place|stick|slip|store) (?:\S+ ){0,4}(?:in|into|inside|away in) (?:your|the|my) | stow /.test(said) ? 'stow' : null;
+  if (!act) return null;
+  const seen = new Map();
+  for (const i of [...items].sort((a, b) => Number(worn.includes(b.prop)) - Number(worn.includes(a.prop)))) {
+    const k = String(i.name || i.prop).toLowerCase();
+    if (!seen.has(k)) seen.set(k, i);
+  }
+  const list = [...seen.values()];
+  const named = list.filter(i => (i.words || []).some(w => said.includes(` ${w} `) || said.includes(` ${w}s `)));
+  if (named.length === 1) return { [act]: named[0].prop };
+  if (named.length > 1) return { ask: named.map(i => i.prop), act };
+  // "Put it in your backpack": the one weapon held.
+  const held = worn.filter(w => list.some(i => i.prop === w));
+  if (act === 'stow' && / (?:it|that|this|your weapon|the weapon) /.test(said) && held.length === 1) return { stow: held[0] };
+  return { act, none: true };
 }
 
 /** A gun's compatible owned parts and skins (store 0.100, v.compatible), named from the owned list. */
@@ -729,6 +758,9 @@ export class StoreItems {
     if (!call) return sent;
     const out = {};
     const hold = items.length ? await this.blasterHold() : BLASTER_HOLD;
+    // Each item's stow (store 0.113.2: on its props row, same id as the def; not on /api/items/defs).
+    const rows = items.length ? ((await this.p.api('get', '/api/props').catch(() => null))?.props || []) : [];
+    const stowOf = new Map(rows.filter(r => r?.prop && r.stow?.clip_class).map(r => [r.prop, r.stow]));
     const state = items.length ? await call('GET', '/agent/v1/state').catch(() => null) : null;
     const active = (state?.avatars || []).find(a => a?.id === state?.active) || {};
     // Every avatar on the page, the worn one first (owner order, 4784 #491): a model switched to later must already hold
@@ -747,7 +779,7 @@ export class StoreItems {
         fitted = { fits: f.fits || fitted?.fits ? { ...(fitted?.fits || {}), ...(f.fits || {}) } : null, sent: { ...(fitted?.sent || {}), ...(f.sent || {}) } };
       }
       if (fitted) fitted.unfit = noFit;
-      const attach = itemAttach(v, hold, fitted?.fits);
+      const attach = itemAttach(v, hold, fitted?.fits, stowOf.get(v.def?.id));
       const was = sent[v.serial];
       // The page holds the prop without the handling we sent (stored by a page older than 0.4.125, which dropped keys
       // it didn't know): send it again, at most every 6 hours so an old page isn't re-sent the GLB every sync.

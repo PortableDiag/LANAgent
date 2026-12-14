@@ -778,6 +778,23 @@ export async function wearOnAvatarX(prop, { off = false, ...opts } = {}) {
   return r;
 }
 
+/**
+ * The daypack (AvatarX 0.4.224): { action: 'stow' | 'retrieve' | 'list', item?, hand?, point? }. → AvatarX's answer;
+ * a refusal (no_room, not_stowable, not_held, not_in_pack, …) comes back as { error } rather than thrown. null without AvatarX.
+ */
+export async function backpackOnAvatarX(body, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  try {
+    const r = await call('POST', '/agent/v1/backpack', JSON.stringify(body));
+    logger.info(`AvatarX: backpack ${body.action}${body.item ? ` ${body.item}` : ''}`);
+    return r;
+  } catch (e) {
+    if (e.status >= 400 && e.status < 500) return { error: String(e.message).replace(/^.*?\((.*)\)\s*$/, '$1'), status: e.status };
+    throw e;
+  }
+}
+
 /** Take a room thing in the hand (AvatarX 0.4.59 grabbables: node or label), or put everything back ('none'). */
 export async function grabOnAvatarX(thing, opts = {}) {
   const call = await connect(opts);

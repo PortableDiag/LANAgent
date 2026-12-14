@@ -13,7 +13,7 @@ import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
 import { moodChoices, chooseSticker, stickerCouldFit, wallpaperFor } from '../../services/store/selfUse.js';
 import { motionPrompt, parseMotionScript, readJob, reportFailures, motionTags, motionName } from '../../services/store/animSolve.js';
-import { StoreItems, itemRequest } from '../../services/store/storeItems.js';
+import { StoreItems, itemRequest, packRequest } from '../../services/store/storeItems.js';
 import { LINK_ROLES, linkedVariant, linkedModelId, linkedPrefix, contactKey, agentLinks, linkOutfits, readChoice, lockerRef, sha256, linkEnded } from '../../services/store/linkedAgents.js';
 
 /**
@@ -5601,6 +5601,42 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     return `On ${the(thing.label)} now.`;
   }
 
+  /** packRequest's answer done on AvatarX, in words. */
+  async packByWords(pack, owned, room) {
+    const { backpackOnAvatarX, wearOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    const spoken = (p) => String(p).replace(/[_-]+/g, ' ');
+    const nameOf = (p) => spoken(owned.find(i => i.prop === p)?.name || p);
+    if (pack.ask) return `Which one: the ${pack.ask.map(nameOf).join(' or the ')}?`;
+    if (pack.none) return pack.act === 'retrieve' ? 'What should I take out of my backpack?' : 'What should I put in my backpack?';
+    const why = (r) => {
+      const e = String(r?.error || '');
+      if (/no_room/.test(e)) return 'there is no room left in it';
+      if (/not_stowable/.test(e)) return "it doesn't fit in the pack";
+      if (/not_in_pack/.test(e)) return "it isn't in the pack";
+      if (/not_held/.test(e)) return "I'm not holding it";
+      if (/not.?worn|no.?pack|backpack/i.test(e)) return "I'm not wearing the backpack";
+      return e || 'AvatarX refused';
+    };
+    if (pack.list) {
+      const r = await backpackOnAvatarX({ action: 'list' });
+      if (!r) return null;
+      if (r.error) return `I couldn't look in my backpack: ${why(r)}.`;
+      if (!r.worn) return "I'm not wearing my backpack.";
+      const inside = (r.items || []).map(x => `the ${nameOf(x.item || x.name || x)}`);
+      return inside.length ? `In my backpack: ${inside.join(', ')}.` : 'My backpack is empty.';
+    }
+    if (pack.stow) {
+      // Stowing puts away what the hand holds: draw it first when it isn't out.
+      if (!(room.worn || []).includes(pack.stow)) await wearOnAvatarX(pack.stow);
+      const r = await backpackOnAvatarX({ action: 'stow', item: pack.stow });
+      if (!r) return null;
+      return r.error ? `I couldn't put the ${nameOf(pack.stow)} in my backpack: ${why(r)}.` : `Put the ${nameOf(pack.stow)} in my backpack.`;
+    }
+    const r = await backpackOnAvatarX({ action: 'retrieve', item: pack.retrieve });
+    if (!r) return null;
+    return r.error ? `I couldn't take the ${nameOf(pack.retrieve)} out of my backpack: ${why(r)}.` : `Took the ${nameOf(pack.retrieve)} out of my backpack.`;
+  }
+
   /** Seat the owner where he asked, or on a seat the body is not on ('any'), or stand him up ('none'). */
   async seatOwner(seat, room) {
     const { seatOwnerOnAvatarX, bodyMarkOnAvatarX } = await import('../../services/avatar/avatarx.js');
@@ -5648,6 +5684,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     }
     // Store weapons (Items v1 on AvatarX 0.4.121, 2119 #794): "hold the sword", "put the pistol away", "shoot".
     const owned = (await this.items().avatarProps().catch(() => [])).filter(i => (room.props || []).includes(i.prop));
+    // The daypack (AvatarX 0.4.224): read first, so "take the pistol out of your backpack" is not a draw.
+    const pack = packRequest(said, owned, room.worn || []);
+    if (pack) return this.packByWords(pack, owned, room);
     const item = itemRequest(said, owned, room.worn || []);
     if (item?.ask) return `Which one: the ${item.ask.map(p => spoken(owned.find(i => i.prop === p)?.name || p)).join(' or the ')}?`;
     if (item?.off) { await wearOnAvatarX(item.prop, { off: true }); return `Put the ${spoken(owned.find(i => i.prop === item.prop)?.name || item.prop)} away.`; }
