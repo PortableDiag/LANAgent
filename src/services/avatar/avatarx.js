@@ -186,6 +186,17 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
   const state = await call('GET', '/agent/v1/state');
   if (!Array.isArray(state.props)) return 'unsupported';
   const held = new Map(state.props.map(p => [p.name, p]));
+  // What went up, by content: AvatarX's rev is "<bytes>-<ms>", so a refit glb of the same size (the daypack's white and
+  // Netrunner builds, store 0.113.3) looked unchanged. Kept beside the props; a file with no record goes up once.
+  const shaFile = path.join(vrmDir, 'props', '.avatarx-sent.json');
+  const sentSha = await fs.readFile(shaFile, 'utf8').then(JSON.parse).catch(() => ({}));
+  let shaDirty = false;
+  const isUp = (key, buf, rev) => {
+    const sha = crypto.createHash('sha256').update(buf).digest('hex');
+    if (String(rev || '').startsWith(`${buf.length}-`) && sentSha[key] === sha) return true;
+    return false;
+  };
+  const wentUp = (key, buf) => { sentSha[key] = crypto.createHash('sha256').update(buf).digest('hex'); shaDirty = true; };
   const same = (a, b) => ['bone', 'position', 'rotation', 'scale_with', 'ref_hips', 'show', 'prop_loop', 'prop_anim', 'fire_at'].every(k => JSON.stringify(a?.[k]) === JSON.stringify(b?.[k]))
     && (a?.scale ?? 1) === (b?.scale ?? 1);
   const done = [];
@@ -193,9 +204,10 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
     try {
       const glb = await fs.readFile(want.file);
       const there = held.get(name);
-      if (!there || !String(there.rev || '').startsWith(`${glb.length}-`)) {
+      if (!there || !isUp(name, glb, there.rev)) {
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}`, glb, 'application/octet-stream');
-        logger.info(`AvatarX: added prop ${name}`);
+        wentUp(name, glb);
+        logger.info(`AvatarX: ${there ? 'updated' : 'added'} prop ${name}`);
       }
       const clipsThere = there?.clips || {};
       const changed = Object.keys(want.clips).length !== Object.keys(clipsThere).length
@@ -218,14 +230,16 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
       for (const b of keepFiles) {
         const build = await fs.readFile(path.join(path.dirname(want.file), b)).catch(() => null);
         if (!build) continue;
-        if (String(there?.files?.[avatarxClipName(b.replace(/\.glb$/i, ''))] || '').startsWith(`${build.length}-`)) continue;
+        if (isUp(`${name}/${b}`, build, there?.files?.[avatarxClipName(b.replace(/\.glb$/i, ''))])) continue;
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(b)}`, build, 'application/octet-stream');
+        wentUp(`${name}/${b}`, build);
       }
       const builds = new Set(want.families.map(f => f.file).filter(Boolean));
       for (const b of builds) {
         const build = await fs.readFile(path.join(path.dirname(want.file), b));
-        if (String(there?.files?.[avatarxClipName(b.replace(/\.glb$/i, ''))] || '').startsWith(`${build.length}-`)) continue;
+        if (isUp(`${name}/${b}`, build, there?.files?.[avatarxClipName(b.replace(/\.glb$/i, ''))])) continue;
         await call('POST', `/agent/v1/props?name=${encodeURIComponent(name)}&file=${encodeURIComponent(b)}`, build, 'application/octet-stream');
+        wentUp(`${name}/${b}`, build);
       }
       if (!there || changed || more) {
         const full = { clips: want.clips, ...(not.length ? { unsupported_on: not } : {}), ...(want.families.length ? { families } : {}), ...(keep ? { keep_on: keep } : {}),
@@ -238,6 +252,7 @@ export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), h
       logger.warn(`AvatarX: prop ${name} not given: ${e.message}`);
     }
   }
+  if (shaDirty) await fs.mkdir(path.dirname(shaFile), { recursive: true }).then(() => fs.writeFile(shaFile, JSON.stringify(sentSha))).catch(e => logger.warn(`AvatarX: prop record not kept: ${e.message}`));
   return done;
 }
 
