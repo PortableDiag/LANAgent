@@ -242,8 +242,18 @@ export function itemMech(meta = {}, clip, extras = {}) {
   const mech = {};
   const nodes = {};
   for (const [n, tr] of Object.entries(meta.weapon_node_tracks || {})) {
-    if (!tr || typeof tr !== 'object' || (tr.type || 'translation') !== 'translation' || !NODE_NAME.test(n)) continue;
+    if (!tr || typeof tr !== 'object' || !NODE_NAME.test(n)) continue;
+    const type = tr.type || 'translation';
     const axis = nums(tr.axis, 3);
+    if (type === 'rotation') {
+      // A hinged part (store 0.33.15, AvatarX 0.4.230): the Barrett bipod in its prone clips. Axis and pivot are in the
+      // weapon model's root space; the page turns the node about the pivot by the track's angle.
+      const pivot = nums(tr.pivot_m, 3);
+      const track = (tr.keys || []).filter(k => isNum(k?.t) && isNum(k?.angle_deg)).map(k => [round(k.t, 4), round(k.angle_deg, 3)]);
+      if (axis && pivot && track.length) nodes[n] = { kind: 'rotate', axis, pivot_m: pivot, track: track.slice(0, 64) };
+      continue;
+    }
+    if (type !== 'translation') continue;
     const keys = (tr.keys || []).filter(k => isNum(k?.t) && isNum(k?.distance_m)).map(k => [round(k.t, 4), round(k.distance_m, 6)]);
     if (axis && keys.length) nodes[n] = { axis, keys: keys.slice(0, 64) };
   }
