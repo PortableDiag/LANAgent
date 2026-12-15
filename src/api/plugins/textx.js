@@ -57,10 +57,12 @@ const ERROR_TEXT = {
   timeout: "The phone didn't answer. It may be offline; TextX picks up queued requests within about 15 minutes.",
   expired: 'The request expired before the phone saw it. Ask again.',
   rate_limited: 'The phone is rate-limiting this agent. Try again in a minute.',
-  duplicate: 'That exact request is already waiting for you on the phone.'
+  duplicate: 'That exact request is already waiting for you on the phone.',
+  // TextX 0.6.0: a person the owner marked as one no agent may text (kept by number, groups included).
+  agent_blocked: "You've blocked agents from texting that person in TextX, so nothing was sent. Only you can lift it: in TextX, the conversation menu › Block agents from texting."
 };
 
-function errorResult(r) {
+export function errorResult(r) {
   const code = r?.error?.code || 'internal';
   if (code === 'not_allowed' && r?.device?.name) {
     return { success: false, error: `TextX on ${r.device.name} has not allowed that. Turn it on there: Settings › Assistants › this agent.` };
@@ -355,9 +357,9 @@ export default class TextXPlugin extends BasePlugin {
       // TextX 0.4.32: the rest of the app. Each tool is off until the owner turns its group on.
       {
         command: 'thread',
-        description: 'Change a shared conversation on the phone: pin or unpin, archive, mute (until a time, or "off"), snooze until a time, set a reminder, mark unread, rename a group, or set how this agent replies there (replyMode text, voice, both or video: a video of its avatar speaking)',
-        usage: 'thread({ thread: "Family", pinned: true, archived: false, muted: true, mutedUntil: "2026-10-24T08:00", snoozedUntil: "…", remindAt: "…", unread: true, name: "New group name", replyMode: "video" })',
-        examples: ['reply with video in my conversation with Sam', 'answer Jo by voice from now on', 'go back to text replies with Sam', 'pin my conversation with Sam', 'mute the family chat until tomorrow morning', 'archive the texts with the plumber', 'remind me about Wayne\'s text at 6pm', 'rename the group chat to Poker night', 'snooze the landlord thread until Monday', 'mark the Sam conversation unread']
+        description: 'Change a shared conversation on the phone: pin or unpin, archive, mute (until a time, or "off"), snooze until a time, set a reminder, mark unread, rename a group, set how this agent replies there (replyMode text, voice, both or video: a video of its avatar speaking), or stop every agent texting that person (agentsBlocked: true; only the owner can lift it, on the phone)',
+        usage: 'thread({ thread: "Family", pinned: true, archived: false, muted: true, mutedUntil: "2026-10-24T08:00", snoozedUntil: "…", remindAt: "…", unread: true, name: "New group name", replyMode: "video", agentsBlocked: true })',
+        examples: ['reply with video in my conversation with Sam', 'answer Jo by voice from now on', 'go back to text replies with Sam', 'pin my conversation with Sam', 'mute the family chat until tomorrow morning', 'archive the texts with the plumber', 'remind me about Wayne\'s text at 6pm', 'rename the group chat to Poker night', 'snooze the landlord thread until Monday', 'mark the Sam conversation unread', 'don\'t let any agent text Sam', 'stop agents texting the landlord']
       },
       {
         command: 'customize',
@@ -1449,6 +1451,7 @@ export default class TextXPlugin extends BasePlugin {
     if (st.snoozed_until) bits.push(`snoozed until ${st.snoozed_until}`);
     if (st.remind_at) bits.push(`reminder at ${st.remind_at}`);
     if (st.name) bits.push(`named "${st.name}"`);
+    if (st.agents_blocked) bits.push('no agent may text there');
     return bits.length ? bits.join(', ') : 'no pin, mute, snooze or reminder';
   }
 
@@ -1465,13 +1468,17 @@ export default class TextXPlugin extends BasePlugin {
     if (data.snoozedUntil != null) args.snoozed_until = this.timeArg(data.snoozedUntil, request);
     if (data.remindAt != null) args.remind_at = this.timeArg(data.remindAt, request);
     if (data.name) args.name = String(data.name);
+    // TextX 0.6.0: an agent may block agents from texting someone, never lift it (only the owner can, on the phone).
+    const blockAgents = typeof data.agentsBlocked === 'boolean' ? data.agentsBlocked : typeof data.agents_blocked === 'boolean' ? data.agents_blocked : null;
+    if (blockAgents === false) return { success: false, error: 'Only you can let agents text them again: in TextX, the conversation menu › Block agents from texting.' };
+    if (blockAgents === true) args.agents_blocked = true;
     // TextX 0.4.93/0.4.94: this agent's own reply forms in a picked conversation, when the owner says so ("reply with
     // video here", "answer Sam with text and voice", "all three"). Any mix of text, voice and video.
     const forms = this.replyFormsAsked(data, request);
     if (forms?.error) return { success: false, error: forms.error };
     if (forms) args.reply_forms = forms;
     for (const k of Object.keys(args)) if (args[k] === undefined) delete args[k];
-    if (Object.keys(args).length === 1) return { success: false, error: 'What should change: pin, archive, mute, snooze, reminder, unread, name or how I reply?' };
+    if (Object.keys(args).length === 1) return { success: false, error: 'What should change: pin, archive, mute, snooze, reminder, unread, name, how I reply, or blocking agents from texting there?' };
     const r = await this.call('update_thread', args);
     if (!r.ok && r.error?.code === 'not_picked') return { success: false, error: `I only see "${f.thread.title}" through All conversations. Pick it for me in TextX first, then I can change how I reply there.` };
     if (!r.ok) return errorResult(r);
