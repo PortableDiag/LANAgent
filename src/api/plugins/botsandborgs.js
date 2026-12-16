@@ -750,7 +750,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   // ── HTTP ────────────────────────────────────────────────────────────────────────────────
   userAgent() { return `LANAgent-${this.agent?.config?.name || process.env.AGENT_NAME || 'agent'}/${this.agent?.version || '1'}`; }
 
-  async api(method, route, { body, key, idem } = {}) {
+  /** `once`: never repeat the call, not even after a rate-limit wait (fault and report posts, storeDiag.js). */
+  async api(method, route, { body, key, idem, once = false } = {}) {
     const headers = { 'User-Agent': this.userAgent(), Accept: 'application/json' };
     if (body) headers['Content-Type'] = 'application/json';
     if (key) headers.Authorization = `Bearer ${key}`;
@@ -760,7 +761,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // The store's rate limit is a wait, not a failure: DELTA's reply to the owner was "too many requests; retry in 12s
     // (rate_limited)" (2026-11-17). Up to two waits of at most 30 s; an order carries its Idempotency-Key, so a retry
     // never buys twice.
-    for (let tries = 0; r.status === 429 && tries < 2; tries++) {
+    for (let tries = 0; !once && r.status === 429 && tries < 2; tries++) {
       const wait = Math.min(30, Number(r.data?.retry_after ?? r.headers?.['retry-after']) || 12);
       this.logger.info(`botsandborgs: the store asked to wait ${wait}s (rate limit); retrying ${method.toUpperCase()} ${route.split('?')[0]}`);
       await new Promise(res => setTimeout(res, wait * 1000));
@@ -935,6 +936,12 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
           } });
         this._games.begin();
       })).catch(e => this.logger.warn(`botsandborgs: store games not relayed: ${e.message}`));
+      // Page faults and 'Report a problem' (AvatarX 0.4.243, store 0.115.1): the same hand-carrying, see storeDiag.js.
+      import('../../services/store/storeDiag.js').then(({ StoreDiag, storeDiagOff }) => import('../../services/avatar/avatarx.js').then(({ avatarxCaller }) => {
+        if (this._diag || storeDiagOff()) return;
+        this._diag = new StoreDiag({ caller: () => avatarxCaller().catch(() => null), api: (m, r, o) => this.api(m, r, o), key: () => this.accountKey(), logger: this.logger });
+        this._diag.begin();
+      })).catch(e => this.logger.warn(`botsandborgs: page faults and reports not carried: ${e.message}`));
     }
   }
 
@@ -956,6 +963,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   async cleanup() {
     clearTimeout(this._liveFirst); clearTimeout(this._relist); clearInterval(this._liveTimer); clearInterval(this._feedTimer); clearInterval(this._newTimer); clearInterval(this._linkTimer); clearInterval(this._itemsTimer);
     this._games?.stop(); this._games = null;
+    this._diag?.stop(); this._diag = null;
   }
 
   /**

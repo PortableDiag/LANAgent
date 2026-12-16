@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1123] - 2026-12-16
+
+### Added
+- The AvatarX page's faults and its one-press 'Report a problem' reach the store (AvatarX 0.4.243, store 0.115.1). The page holds no store key, so the agent carries both with its own account: once a minute it takes the page's waiting error lines and posts them once (never again, whatever the store answers); every few seconds it looks for problem reports, posts each one and tells the page the store's report id or the store's reason. Only what the page composed leaves the machine (error lines, its own log lines, one picture of the view): never chat, speech or typed text. The store's link token is neither logged nor passed on. `STORE_DIAG=0` turns it off, and the page then stops offering a report. New `src/services/store/storeDiag.js`.
+
 ## [2.25.1122] - 2026-12-16
 
 ### Added
