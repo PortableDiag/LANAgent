@@ -492,7 +492,7 @@ router.post('/:id/pause', async (req, res) => {
       return res.status(503).json({ error: 'Sub-agent orchestrator not available' });
     }
 
-    const result = await orchestrator.pauseAgent(req.params.id);
+    const result = await orchestrator.pauseAgent(req.params.id, req.body?.reason);
     res.json(result);
   } catch (error) {
     logger.error('Failed to pause sub-agent:', error);

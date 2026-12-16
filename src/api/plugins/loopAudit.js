@@ -1,6 +1,14 @@
 import { BasePlugin } from '../core/basePlugin.js';
 import { auditProject } from '@cobusgreyling/loop-audit/dist/auditor.js';
 import NodeCache from 'node-cache';
+import path from 'path';
+import { PluginSettings } from '../../models/PluginSettings.js';
+
+// Audit history lives in PluginSettings, never in the audited tree: a file written there would
+// dirty a git checkout (the self-update timer needs the repo clean) and land in its next commit.
+const HISTORY_KEY = 'auditHistory';
+const HISTORY_PER_TARGET = 100;
+const HISTORY_TARGETS = 50;
 
 export default class LoopAuditPlugin extends BasePlugin {
   constructor(agent) {
@@ -23,6 +31,16 @@ export default class LoopAuditPlugin extends BasePlugin {
         command: 'clearAuditCache',
         description: 'Clear cached audit results to force a fresh audit',
         usage: 'clearAuditCache [targetDirectory]'
+      },
+      {
+        command: 'auditHistory',
+        description: 'Retrieve stored audit history for a project, sorted by date',
+        usage: 'auditHistory({ target: "/path/to/project", limit: 10 })'
+      },
+      {
+        command: 'auditTrend',
+        description: 'Whether a project\'s audit score is improving or declining across its recorded audits',
+        usage: 'auditTrend({ target: "/path/to/project" })'
       }
     ];
     this.cache = new NodeCache({ stdTTL: 1800 });
@@ -42,10 +60,16 @@ export default class LoopAuditPlugin extends BasePlugin {
         case 'clearAuditCache':
           return await this.clearAuditCache(target);
 
+        case 'auditHistory':
+          return await this.getAuditHistory(target, Number(params.limit) || null);
+
+        case 'auditTrend':
+          return await this.getAuditTrend(target);
+
         default:
           return {
             success: false,
-            error: 'Unknown action. Supported actions: auditScore, getAuditLevels, clearAuditCache'
+            error: 'Unknown action. Supported actions: auditScore, getAuditLevels, clearAuditCache, auditHistory, auditTrend'
           };
       }
     } catch (error) {
@@ -88,6 +112,11 @@ export default class LoopAuditPlugin extends BasePlugin {
 
     try {
       const result = await auditProject(targetDir);
+
+      // Record audit history (fire and forget, but log errors)
+      this._recordAuditHistory(targetDir, result).catch(err =>
+        this.logger.error('Failed to record audit history:', err)
+      );
 
       // Show findings at or above the requested level. An unrecognised level is refused
       // rather than silently returning everything (or nothing): a filter that quietly
@@ -180,5 +209,66 @@ export default class LoopAuditPlugin extends BasePlugin {
         error: error.message
       };
     }
+  }
+
+  /** [{ target, audits: [...] }] — an array, not an object keyed by path: paths carry dots. */
+  async _loadHistory() {
+    const saved = await PluginSettings.getCached(this.name, HISTORY_KEY).catch(() => null);
+    return Array.isArray(saved) ? saved : [];
+  }
+
+  async _auditsOf(targetDir) {
+    const key = path.resolve(targetDir);
+    return { key, audits: (await this._loadHistory()).find(h => h.target === key)?.audits || [] };
+  }
+
+  /** Append a fresh (uncached) audit result to the target's history, capped per target. */
+  async _recordAuditHistory(targetDir, auditResult) {
+    const key = path.resolve(targetDir);
+    const all = await this._loadHistory();
+    const audits = [...(all.find(h => h.target === key)?.audits || []), {
+      timestamp: new Date().toISOString(),
+      score: auditResult.score,
+      level: auditResult.level,
+      failing: (auditResult.findings || []).filter(f => f.level === 'fail').map(f => f.message)
+    }].slice(-HISTORY_PER_TARGET);
+    // Most recently audited target first; the oldest targets drop off.
+    const next = [{ target: key, audits }, ...all.filter(h => h.target !== key)].slice(0, HISTORY_TARGETS);
+    await PluginSettings.setCached(this.name, HISTORY_KEY, next);
+  }
+
+  /** Stored audits of a target, most recent first. */
+  async getAuditHistory(targetDir = '.', limit = null) {
+    const { key, audits } = await this._auditsOf(targetDir);
+    let history = [...audits].reverse();
+    if (limit && limit > 0) history = history.slice(0, limit);
+    return history.length
+      ? { success: true, target: key, history, count: history.length }
+      : { success: true, target: key, history: [], count: 0, message: `No audits recorded for ${key} yet` };
+  }
+
+  /** Score direction across the stored audits of a target. */
+  async getAuditTrend(targetDir = '.') {
+    const { key, audits: history } = await this._auditsOf(targetDir);
+    if (history.length < 2) {
+      return { success: true, target: key, trend: 'insufficient data', totalAudits: history.length,
+        message: 'Need at least 2 audits to determine a trend' };
+    }
+    const scores = history.map(h => h.score);
+    const differences = scores.slice(1).map((s, i) => s - scores[i]);
+    const trend = differences.every(d => d === 0) ? 'stable'
+      : differences.every(d => d >= 0) ? 'improving'
+      : differences.every(d => d <= 0) ? 'declining' : 'mixed';
+    const averageChange = differences.reduce((sum, d) => sum + d, 0) / differences.length;
+    return {
+      success: true,
+      target: key,
+      trend,
+      averageChange: Math.round(averageChange * 100) / 100,
+      differences,
+      firstScore: scores[0],
+      lastScore: scores[scores.length - 1],
+      totalAudits: history.length
+    };
   }
 }

@@ -2,6 +2,41 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1122] - 2026-12-16
+
+### Added
+- Reminders: "every weekday" / "monday to friday" repeats on working days only, and the first one never lands on a weekend (#2956).
+- Skill notices: a "Reject all pending" button, with its handler (#2965).
+- domainIntel `httpHeaders`: rates a site's security headers. It goes through the public-address check on every redirect, so it cannot be pointed at a private network (#2970).
+- maps: `routeBatch` (up to 10 routes, turn-by-turn only on request) and structured address geocoding when no free text is given (#2995, #2969).
+- vision `ask` accepts `url` / `urls`, fetched through the same public-address check and typed from the bytes (#2980).
+- currencylayer: `convertHistoricalCurrency`, computed through USD so it works on the free plan (#2955).
+- feeds: `pause` / `resume`; a paused feed stays listed (#2951).
+- follow-ups accept an absolute `at` time; one more than 24 hours out is refused instead of silently moved (#2976).
+- Telegram: `/askbots` asks up to 5 trusted bots at once (#2997); topics still waiting for a title survive a restart (#2988).
+- Paid text-to-speech: optional `allowFallback: true` replaces an unavailable model with another of the SAME tier, so the price never changes; the reply names the model used (#2943).
+- `GET /api/connections/:id` (one saved SSH connection, never its password or key) (#2996); `GET /api/system/reports/compare-latest` (#3027).
+- loopAudit: `auditHistory` / `auditTrend`, kept in plugin settings (#3003).
+- Sub-agents: pause and resume record the reason; resume always returns to idle (#2940).
+- Startup warns when the Node.js inspector is enabled (#3001).
+- `UNCENSORED_API_URL` overrides the Uncensored AI endpoint (#2974).
+
+### Fixed
+- Knowledge packs change status with one guarded write, closing a double-import race and keeping an operator's decision from being overwritten by the AI verdict (#2950).
+- A provider switched away from and back again flushes its token usage on the timer again (#2959).
+- Missing days in the improvement metrics are backfilled in the background after start (#3011).
+- A partial-edit self-modification prompt lists the target file's own API first (#2964).
+- fetchPublic's opt-in retry honours Retry-After up to 30 s (#2981); spoken-name matching uses one whole-word rule (#2953).
+
+### Changed (2.25.1121)
+- The multi-step plan no longer waits on the model's long thinking. Measured on the same 12 requests, twice each way: 12/12 planned right either way, median 1.0 to 1.5 s without thinking against 3.2 to 5.3 s with it, worst 4.6 s against 15 s. This also removes the case where the plan thought through its whole budget and answered nothing (35 s, then another model). The intent pick keeps thinking: without it 52 of 56 requests were routed right against 55 of 56, and three plain questions went to a plugin ("write me a haiku about rain" to music generation). `ROUTING_REASONING=on|off` still sets both.
+- A plan step's log lines name its plugin and action (`Executing step 1/4 (network.scan): …`, and the same on a failed step). A step that hung for 60 s had left no trace of what it ran.
+
+### Added (2.25.1120)
+- Routing calls can skip the model's long thinking. The intent pick (a one-number answer) and the multi-step plan (short JSON) ran at the main model's default thinking: routing took a median 5 s and 11 to 16 s at the 90th percentile, and in a meeting on 2026-12-15 one plan thought for 35 s and answered nothing before another model was asked (a 105 s reply). `ROUTING_REASONING=off|on` decides (default on, unchanged, until both are measured on the same requests); a model that cannot turn thinking off ignores it. New `src/utils/routingThinking.js`.
+- `POST /api/test/route` (dry run, nothing executed): `routeReasoning: true|false` sets the thinking for that one request, `aiOnly: true` skips the vector match so the classifier is always asked, `plan: true` returns the multi-step plan (`isMultiStep`, `steps`) instead of the intent; replies carry `ms` and `aiMs`.
+- `scripts/testing/intent-check.mjs`: `--think` / `--no-think`, `--ai-only`, `--serial` (honest timings), `--plan` (scores the multi-step analysis on 12 requests); the summary line shows the classifier's median and worst time.
+
 ## [2.25.1005] - 2026-12-05
 
 ### Added

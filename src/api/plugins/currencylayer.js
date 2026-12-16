@@ -47,6 +47,16 @@ export default class CurrencylayerPlugin extends BasePlugin {
         ]
       },
       {
+        command: 'convertHistoricalCurrency',
+        description: 'Convert an amount using historical exchange rates for a specific date',
+        usage: 'convertHistoricalCurrency({ from: "USD", to: "EUR", amount: 100, date: "2023-01-01" })',
+        examples: [
+          'convert 100 USD to EUR on 2023-01-01',
+          'how much was 50 GBP in CAD on 2022-12-31',
+          'historical currency conversion from USD to JPY for 2023-06-15'
+        ]
+      },
+      {
         command: 'getRateTrends',
         description: 'Retrieve exchange rate trends over a specified period',
         usage: 'getRateTrends({ startDate: "2023-01-01", endDate: "2023-01-31", currencies: "EUR,GBP", source: "USD" })',
@@ -134,6 +144,8 @@ export default class CurrencylayerPlugin extends BasePlugin {
           return await this.getHistoricalRates(data);
         case 'convertCurrency':
           return await this.convertCurrency(data);
+        case 'convertHistoricalCurrency':
+          return await this.convertHistoricalCurrency(data);
         case 'getRateTrends':
           return await this.getRateTrends(data);
         case 'getCurrencyFluctuations':
@@ -227,6 +239,43 @@ export default class CurrencylayerPlugin extends BasePlugin {
     } else {
       throw new Error(response.data.error?.info || 'Failed to convert currency');
     }
+  }
+
+  /**
+   * Convert an amount at a past date's rate. Asks /historical for both currencies against USD
+   * and divides, so any pair works on plans that only allow the USD source; USD itself is 1.
+   */
+  async convertHistoricalCurrency({ from, to, amount, date }) {
+    if (!from || !to || amount === undefined || amount === null || amount === '' || !date) {
+      return { success: false, error: 'from, to, amount, and date parameters are required' };
+    }
+    const value = Number(amount);
+    if (!Number.isFinite(value)) return { success: false, error: `amount must be a number, got "${amount}"` };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return { success: false, error: 'date must be YYYY-MM-DD' };
+    const src = String(from).trim().toUpperCase();
+    const dst = String(to).trim().toUpperCase();
+
+    const url = `${this.config.baseUrl}/historical`;
+    const response = await retryOperation(() => axios.get(url, {
+      params: {
+        access_key: this.config.apiKey,
+        date,
+        source: 'USD',
+        currencies: [...new Set([src, dst].filter(c => c !== 'USD'))].join(',') || 'EUR'
+      }
+    }), { retries: 3, context: 'currencylayer convertHistoricalCurrency' });
+
+    if (!response.data.success) {
+      throw new Error(response.data.error?.info || 'Failed to get historical rates for conversion');
+    }
+    const perUsd = (c) => (c === 'USD' ? 1 : Number(response.data.quotes?.[`USD${c}`]));
+    const fromRate = perUsd(src);
+    const toRate = perUsd(dst);
+    if (!Number.isFinite(fromRate) || !Number.isFinite(toRate) || fromRate <= 0) {
+      return { success: false, error: `Rate not found for ${src} to ${dst} on ${date}` };
+    }
+    const rate = toRate / fromRate;
+    return { success: true, data: value * rate, info: { from: src, to: dst, amount: value, date, rate } };
   }
 
   async getRateTrends({ startDate, endDate, currencies = 'EUR,GBP', source = 'USD' }) {

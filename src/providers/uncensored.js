@@ -4,7 +4,11 @@ import { logger } from '../utils/logger.js';
 import { retryOperation } from '../utils/retryUtils.js';
 import NodeCache from 'node-cache';
 
-const BASE_URL = 'https://mkstqjtsujvcaobdksxs.functions.supabase.co/functions/v1/uncensoredlm-api';
+/**
+ * Default production endpoint for the Uncensored AI API.
+ * Can be overridden via config.baseUrl or the UNCENSORED_API_URL environment variable.
+ */
+const DEFAULT_BASE_URL = 'https://mkstqjtsujvcaobdksxs.functions.supabase.co/functions/v1/uncensoredlm-api';
 
 export class UncensoredProvider extends BaseProvider {
   // Longest rate-limit window we'll sleep through in-band; longer windows
@@ -24,6 +28,27 @@ export class UncensoredProvider extends BaseProvider {
       remaining: null,
       resetTime: 0
     };
+
+    // Configurable API endpoint – config.baseUrl takes precedence, then env, then default.
+    const rawUrl = config.baseUrl || process.env.UNCENSORED_API_URL || DEFAULT_BASE_URL;
+    this.baseUrl = this._normalizeUrl(rawUrl);
+  }
+
+  /**
+   * Normalize a base URL: trim whitespace, remove trailing slashes, and
+   * ensure it starts with http(s).  Throws on obviously invalid input.
+   * @param {string} url
+   * @returns {string}
+   */
+  _normalizeUrl(url) {
+    const trimmed = String(url).trim();
+    if (!trimmed) {
+      throw new Error('Uncensored API base URL cannot be empty');
+    }
+    if (!/^https?:\/\//i.test(trimmed)) {
+      throw new Error(`Uncensored API base URL must start with http:// or https://, got: ${trimmed}`);
+    }
+    return trimmed.replace(/\/+$/, '');
   }
 
   async initialize() {
@@ -149,7 +174,7 @@ export class UncensoredProvider extends BaseProvider {
       const model = options.model || this.models.chat;
 
       const response = await retryOperation(async () => {
-        const res = await axios.post(BASE_URL, {
+        const res = await axios.post(this.baseUrl, {
           model,
           messages,
           max_tokens: options.maxTokens || 1000,
@@ -224,7 +249,7 @@ export class UncensoredProvider extends BaseProvider {
 
   /**
    * Health check — extends the BaseProvider shape (sync, metrics fields)
-   * with rate-limit visibility rather than replacing it.
+   * with rate-limit visibility and the active API endpoint profile.
    * @returns {Object} Health status
    */
   healthCheck() {
@@ -232,6 +257,7 @@ export class UncensoredProvider extends BaseProvider {
     return {
       ...super.healthCheck(),
       configured: !!this.apiKey,
+      endpoint: this.baseUrl,
       rateLimit: {
         limit: this.rateLimiter.limit,
         remaining: this.rateLimiter.remaining,

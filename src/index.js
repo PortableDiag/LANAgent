@@ -11,7 +11,7 @@ installResilientDns();
 import dotenv from 'dotenv';
 import { Agent } from './core/agent.js';
 import { logger } from './utils/logger.js';
-import { unpatchedNodeWarning } from './utils/nodeSecurity.js';
+import { unpatchedNodeWarning, debuggerWarning } from './utils/nodeSecurity.js';
 
 // Load environment variables
 import path from 'path';
@@ -55,6 +55,8 @@ async function start() {
     logger.info('Starting LAN Agent...');
     const nodeWarning = unpatchedNodeWarning();
     if (nodeWarning) logger.warn(nodeWarning);
+    const inspectorWarning = debuggerWarning();
+    if (inspectorWarning) logger.warn(inspectorWarning);
     
     const agent = new Agent();
     await agent.initialize();

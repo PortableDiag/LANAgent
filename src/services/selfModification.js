@@ -2020,16 +2020,17 @@ Pick the single most relevant existing file that should be enhanced.`;
   /**
    * CODEBASE CONTEXT block for a generation prompt (see selfModContext.js), cached
    * per target so the retry attempts of one generation reuse it. `content` may be
-   * null, in which case the target is read from disk. Never throws.
+   * null, in which case the target is read from disk. includeOwnSurface: for prompts that
+   * show only excerpts of the target (partial edits). Never throws.
    */
-  async codeContextFor(targetFile, content) {
+  async codeContextFor(targetFile, content, { includeOwnSurface = false } = {}) {
     if (!targetFile) return '';
     try {
       const abs = path.isAbsolute(targetFile) ? targetFile : path.join(this.developmentPath, targetFile);
       const src = content ?? await fs.readFile(abs, 'utf8');
-      const key = `${abs}:${src.length}`;
+      const key = `${abs}:${src.length}:${includeOwnSurface}`;
       if (this._codeContextCache?.key === key) return this._codeContextCache.value;
-      const value = await buildCodeContext({ repoRoot: this.developmentPath, targetFile: abs, content: src });
+      const value = await buildCodeContext({ repoRoot: this.developmentPath, targetFile: abs, content: src, includeOwnSurface });
       this._codeContextCache = { key, value };
       return value;
     } catch (err) {
@@ -2712,7 +2713,7 @@ Rules:
     const specificInstructions = this.getSpecificInstructions(improvement.type, attempt);
     const githubContext = await this.buildGithubContext(improvement);
 
-    const codeContext = await this.codeContextFor(targetFile, null);
+    const codeContext = await this.codeContextFor(targetFile, null, { includeOwnSurface: true });
     const excerptText = excerpts
       .map(e => `=== EXCERPT: lines ${e.startLine}-${e.endLine} of ${targetFile} ===\n${e.text}\n=== END EXCERPT ===`)
       .join('\n\n');

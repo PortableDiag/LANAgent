@@ -1,4 +1,7 @@
 import { logger } from '../../utils/logger.js';
+import { readFileSync } from 'fs';
+import { writeFile, rename, mkdir } from 'fs/promises';
+import path from 'path';
 
 /**
  * Private-chat topics (Bot API: `has_topics_enabled` in getMe, needs @BotFather). Each topic is
@@ -29,10 +32,21 @@ export function cleanTitle(raw, text) {
 }
 
 export class TopicTitler {
-  constructor({ telegram, generate = null }) {
+  /**
+   * @param {object} options
+   * @param {object} options.telegram - Telegram API client
+   * @param {function} [options.generate=null] - AI title generation function
+   * @param {string} [options.storagePath=null] - JSON file that keeps topics still waiting
+   *   for a title, so a restart between "topic created" and "first message" does not
+   *   leave the topic with its placeholder name forever
+   */
+  constructor({ telegram, generate = null, storagePath = null }) {
     this.telegram = telegram;
     this.generate = generate;
+    this.storagePath = storagePath;
     this.names = new Map();   // `${chat}:${thread}` → the name it was created with
+    this._saveTimer = null;
+    this.load();
   }
 
   /** A forum_topic_created service message: remember the topic's name. */
@@ -40,6 +54,50 @@ export class TopicTitler {
     const name = msg?.forum_topic_created?.name;
     if (!msg?.message_thread_id || name === undefined) return;
     this.names.set(`${msg.chat.id}:${msg.message_thread_id}`, name);
+    if (isPlaceholderName(name)) this._scheduleSave();
+  }
+
+  /** Topics still waiting for a title; only these need to survive a restart. */
+  pending() {
+    const out = {};
+    for (const [key, name] of this.names) {
+      if (name !== null && isPlaceholderName(name)) out[key] = name;
+    }
+    return out;
+  }
+
+  /** Read the pending topics back (once, at construction; the file is a few lines). */
+  load() {
+    if (!this.storagePath) return;
+    try {
+      const data = JSON.parse(readFileSync(this.storagePath, 'utf8'));
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        for (const [key, name] of Object.entries(data)) {
+          if (typeof name === 'string' && !this.names.has(key)) this.names.set(key, name);
+        }
+      }
+    } catch (err) {
+      if (err.code !== 'ENOENT') logger.warn(`[topics] could not read ${this.storagePath}: ${err.message}`);
+    }
+  }
+
+  /** Write the pending topics atomically (temp file + rename). */
+  async save() {
+    if (!this.storagePath) return;
+    const tmp = `${this.storagePath}.tmp`;
+    await mkdir(path.dirname(this.storagePath), { recursive: true });
+    await writeFile(tmp, JSON.stringify(this.pending()), 'utf8');
+    await rename(tmp, this.storagePath);
+  }
+
+  _scheduleSave() {
+    if (!this.storagePath) return;
+    if (this._saveTimer) clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      this.save().catch(err => logger.warn(`[topics] save failed: ${err.message}`));
+    }, 500);
+    this._saveTimer.unref?.();
   }
 
   /** After the first message in a placeholder-named topic: give it a real name, once. */
@@ -48,6 +106,7 @@ export class TopicTitler {
     const name = this.names.get(key);
     if (name === undefined || name === null || !isPlaceholderName(name)) return null;
     this.names.set(key, null);   // once, whatever happens below
+    this._scheduleSave();
     let title = fallbackTitle(text);
     if (this.generate) {
       try {

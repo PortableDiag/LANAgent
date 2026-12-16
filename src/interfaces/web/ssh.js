@@ -27,6 +27,27 @@ router.get('/api/connections', authenticateToken, async (req, res) => {
   }
 });
 
+// Get single SSH Connection by ID. Read from the plugin's list-connections answer, so the
+// response carries the same fields as the list (hasPassword/hasPrivateKey, never the secrets).
+router.get('/api/connections/:id', authenticateToken, async (req, res) => {
+  try {
+    const agent = req.app.locals.agent;
+    const { id } = req.params;
+    const result = await agent.apiManager.executeAPI('ssh', 'execute', { action: 'list-connections' });
+    const connection = result?.success && Array.isArray(result.data) ? result.data.find(c => c.id === id) : null;
+    if (!connection) {
+      return res.status(404).json({ success: false, error: 'Connection not found' });
+    }
+    res.json({ success: true, data: connection });
+  } catch (error) {
+    console.error('SSH get connection API error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to get SSH connection'
+    });
+  }
+});
+
 // Create SSH Connection with optional tags
 router.post('/api/connections', authenticateToken, async (req, res) => {
   try {

@@ -3,7 +3,7 @@ import { Telegraf, Markup, Scenes, session } from "telegraf";
 import { message } from 'telegraf/filters';
 import { logger } from "../../utils/logger.js";
 import { ownerAnnoyed as memesAnnoyed } from "../../api/plugins/memes.js";
-import { getServerHost } from "../../utils/paths.js";
+import { getServerHost, DATA_PATH } from "../../utils/paths.js";
 import { MultiUserSupport } from './multiUserSupport.js';
 import { chatActionMiddleware } from './chatActionKeepalive.js';
 import { startReactionAck } from './reactionAck.js';
@@ -231,7 +231,11 @@ export class TelegramDashboard extends TelegramInterface {
     });
 
     // Private-chat topics: remember new topics' names, so a placeholder one can be titled
-    this.topicTitler = new TopicTitler({ telegram: this.bot.telegram, generate: (p, o) => this.agent.providerManager.generateResponse(p, o) });
+    this.topicTitler = new TopicTitler({
+      telegram: this.bot.telegram,
+      generate: (p, o) => this.agent.providerManager.generateResponse(p, o),
+      storagePath: `${DATA_PATH}/telegram-topics-pending.json`
+    });
     this.bot.use((ctx, next) => {
       if (ctx.isMaster && ctx.message?.forum_topic_created) this.topicTitler.noteCreated(ctx.message);
       return next();
@@ -367,7 +371,8 @@ export class TelegramDashboard extends TelegramInterface {
         `/dev - Development planning (master only)\n` +
         `/diagnostics - System health diagnostics\n` +
         `/agents - Bot-to-bot, guest mode and topics switches\n` +
-        `/askbot @bot question - Ask a trusted agent\n\n` +
+        `/askbot @bot question - Ask a trusted agent\n` +
+        `/askbots @bot1 @bot2 question - Ask up to 5 agents at once\n\n` +
         `*Natural Language Examples:*\n` +
         `• "Show system status"\n` +
         `• "Add task: Deploy new feature"\n` +
@@ -1990,6 +1995,14 @@ export class TelegramDashboard extends TelegramInterface {
       const names = await getSkillsService().approveAll();
       await ctx.editMessageReplyMarkup(undefined).catch(() => {});
       await ctx.reply(names.length ? `✅ Approved ${names.length} skill(s): ${names.join(', ')}` : 'No skills were waiting.');
+    });
+    this.bot.action('skill_no_all', async (ctx) => {
+      ctx.answerCbQuery().catch(() => {});
+      if (!ctx.isMaster) return;
+      const { getSkillsService } = await import('../../services/skills/skillsService.js');
+      const names = await getSkillsService().rejectAll();
+      await ctx.editMessageReplyMarkup(undefined).catch(() => {});
+      await ctx.reply(names.length ? `🗑 Rejected ${names.length} skill(s): ${names.join(', ')}` : 'No skills were waiting.');
     });
 
     this.bot.action(/^clarify_(\d+)$/, async (ctx) => {

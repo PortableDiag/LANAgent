@@ -314,4 +314,59 @@ knowledgePackSchema.statics.getAnalytics = async function(filter = {}) {
   }
 };
 
+/**
+ * Allowed status moves. 'failed' is reachable from any non-terminal state
+ * (handled in transitionStatus), so it is not repeated here.
+ */
+export const KNOWLEDGE_PACK_TRANSITIONS = Object.freeze({
+  draft: ['published'],
+  published: [],
+  transferring: ['awaiting_approval', 'evaluating', 'rejected'],
+  awaiting_approval: ['evaluating', 'approved', 'rejected'],
+  evaluating: ['awaiting_approval', 'approved', 'rejected'],
+  approved: ['importing'],
+  importing: ['imported'],
+  imported: [],
+  rejected: [],
+  failed: []
+});
+const KNOWLEDGE_PACK_TERMINAL = ['imported', 'rejected', 'failed'];
+
+/**
+ * Atomically move a pack from an expected status to the next one.
+ * The status is part of the update filter, so when two workers race (the
+ * operator approving while the AI evaluation finishes, or two imports of the
+ * same approved pack) exactly one wins and the other gets null.
+ *
+ * @param {string|ObjectId} docId - the pack's _id
+ * @param {string|string[]} expectedStatus - status(es) the pack must be in now
+ * @param {string} nextStatus - status to move to
+ * @param {Object} [updates={}] - extra fields set in the same write
+ * @returns {Promise<Object|null>} the updated document, or null when the pack
+ *   is gone or no longer in the expected status
+ * @throws {Error} when the move is not allowed from any expected status
+ */
+knowledgePackSchema.statics.transitionStatus = async function(docId, expectedStatus, nextStatus, updates = {}) {
+  const expected = Array.isArray(expectedStatus) ? expectedStatus : [expectedStatus];
+  for (const from of expected) {
+    const ok = nextStatus === 'failed'
+      ? KNOWLEDGE_PACK_TRANSITIONS[from] !== undefined && !KNOWLEDGE_PACK_TERMINAL.includes(from)
+      : (KNOWLEDGE_PACK_TRANSITIONS[from] || []).includes(nextStatus);
+    if (!ok) throw new Error(`Invalid knowledge pack status transition: ${from} -> ${nextStatus}`);
+  }
+
+  const set = { ...updates, status: nextStatus };
+  if (KNOWLEDGE_PACK_TERMINAL.includes(nextStatus) && !set.completedAt) set.completedAt = new Date();
+
+  const result = await this.findOneAndUpdate(
+    { _id: docId, status: expected.length === 1 ? expected[0] : { $in: expected } },
+    { $set: set },
+    { new: true }
+  );
+  if (!result) {
+    logger.info(`Knowledge pack ${docId}: not moved to '${nextStatus}' (no longer ${expected.join('/')})`);
+  }
+  return result;
+};
+
 export const KnowledgePack = mongoose.model('KnowledgePack', knowledgePackSchema);

@@ -448,15 +448,16 @@ class KnowledgePackSharing {
         const evaluation = await this._evaluatePackSafety(incoming.pack);
         incoming.pack.aiEvaluation = evaluation;
 
+        // The operator may approve or reject while the evaluation runs; a
+        // guarded move means the AI verdict never overrides that decision.
         if (evaluation.safe && evaluation.useful) {
-          incoming.pack.status = 'approved';
-          await incoming.pack.save();
+          const moved = await KnowledgePack.transitionStatus(incoming.pack._id, 'evaluating', 'approved', { aiEvaluation: evaluation });
           // AI-approved, not operator-approved: its skills are active only from a trusted sender
-          await this.importPack(incoming.pack._id, { operatorApproved: false });
+          if (moved) await this.importPack(incoming.pack._id, { operatorApproved: false });
         } else {
-          incoming.pack.status = evaluation.safe ? 'awaiting_approval' : 'rejected';
-          await incoming.pack.save();
-          logger.info(`P2P knowledge pack "${incoming.pack.title}" ${evaluation.safe ? 'awaiting approval' : 'rejected by AI'}: ${evaluation.reasoning}`);
+          const next = evaluation.safe ? 'awaiting_approval' : 'rejected';
+          const moved = await KnowledgePack.transitionStatus(incoming.pack._id, 'evaluating', next, { aiEvaluation: evaluation });
+          if (moved) logger.info(`P2P knowledge pack "${incoming.pack.title}" ${evaluation.safe ? 'awaiting approval' : 'rejected by AI'}: ${evaluation.reasoning}`);
         }
       } else {
         // Manual approval (default)
@@ -632,13 +633,10 @@ Respond in exactly this JSON format:
    * Approve a pending pack and trigger import
    */
   async approvePack(docId) {
-    const pack = await KnowledgePack.findById(docId);
-    if (!pack || !['awaiting_approval', 'evaluating'].includes(pack.status)) {
+    const pack = await KnowledgePack.transitionStatus(docId, ['awaiting_approval', 'evaluating'], 'approved');
+    if (!pack) {
       return false;
     }
-
-    pack.status = 'approved';
-    await pack.save();
 
     return this.importPack(docId, { operatorApproved: true });
   }
@@ -647,16 +645,12 @@ Respond in exactly this JSON format:
    * Reject a pending pack
    */
   async rejectPack(docId) {
-    const pack = await KnowledgePack.findById(docId);
-    if (!pack || !['awaiting_approval', 'evaluating'].includes(pack.status)) {
+    // Clear stored content in the same guarded write
+    const pack = await KnowledgePack.transitionStatus(docId, ['awaiting_approval', 'evaluating'], 'rejected',
+      { memories: [], skills: [], completedAt: new Date() });
+    if (!pack) {
       return false;
     }
-
-    pack.status = 'rejected';
-    pack.memories = []; // Clear stored content
-    pack.skills = [];
-    pack.completedAt = new Date();
-    await pack.save();
 
     logger.info(`P2P knowledge pack "${pack.title}" rejected by user`);
     return true;
@@ -671,13 +665,11 @@ Respond in exactly this JSON format:
    * @param {{operatorApproved?: boolean}} [opts]
    */
   async importPack(docId, { operatorApproved = false } = {}) {
-    const pack = await KnowledgePack.findById(docId);
-    if (!pack || !['approved'].includes(pack.status)) {
+    // Guarded approved -> importing: a second import of the same pack gets null
+    const pack = await KnowledgePack.transitionStatus(docId, 'approved', 'importing');
+    if (!pack) {
       return false;
     }
-
-    pack.status = 'importing';
-    await pack.save();
 
     const importStart = Date.now();
     const memories = pack.memories || [];

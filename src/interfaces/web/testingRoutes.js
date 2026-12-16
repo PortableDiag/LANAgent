@@ -66,15 +66,26 @@ export function setupTestingRoutes(app, agent) {
       const text = String(req.body?.text || '').trim();
       if (!text) return res.status(400).json({ success: false, error: 'text is required' });
       const context = { userId: 'intent-check', interface: 'web', dryRun: true };
+      // routeReasoning true|false: this one request's routing calls think or don't (routingThinking.js).
+      if (typeof req.body?.routeReasoning === 'boolean') context.routeReasoning = req.body.routeReasoning;
+      const startedAt = Date.now();
+      // plan:true: only the multi-step analysis, as a dry run (the plan is returned, never run).
+      if (req.body?.plan === true) {
+        const plan = await agent.pluginChainProcessor?.analyzeComplexTask(text, context).catch(e => ({ error: e.message }));
+        return res.json({ success: true, data: { text, via: 'plan', ms: Date.now() - startedAt, isMultiStep: !!plan?.isMultiStep,
+          steps: (plan?.steps || []).map(s => `${s.plugin}.${s.action}`), error: plan?.error || null } });
+      }
       let via = 'vector';
       // The router's own first look, before any model.
       let intent = avatarVideoIntent(text, { store: !!agent.apiManager?.getPlugin?.('botsandborgs') });
       if (intent) via = 'direct';
-      intent ||= agent.vectorIntentDetector?.enabled ? await agent.vectorIntentDetector.detectIntent(text, context).catch(() => null) : null;
+      // aiOnly:true skips the vector match, so every request reaches the classifier.
+      intent ||= agent.vectorIntentDetector?.enabled && req.body?.aiOnly !== true ? await agent.vectorIntentDetector.detectIntent(text, context).catch(() => null) : null;
       // The router's own override: a request that opens by asking for a text never keeps a non-TextX
       // vector match. Without it this dry run reported dialx.voicePreview for "Alice text Wayne…".
       if (intent && intent.plugin !== 'textx' && isTextRequest(text)) intent = null;
-      if (!intent) { via = 'ai'; intent = await agent.aiIntentDetector?.detect(text, context).catch(() => null); }
+      let aiMs = null;
+      if (!intent) { via = 'ai'; const t = Date.now(); intent = await agent.aiIntentDetector?.detect(text, context).catch(() => null); aiMs = Date.now() - t; }
       // reasoning:true adds the reasoning agent's first step on the same request, executed never: a
       // comparison of the router with the agent loop (2026-10-28).
       let reasoning;
@@ -82,7 +93,7 @@ export function setupTestingRoutes(app, agent) {
         reasoning = await agent.reactAgent.firstStep(text, { ...context, originalInput: text }).catch(e => ({ error: e.message }));
       }
       res.json({ success: true, data: { text, via, plugin: intent?.plugin || null, action: intent?.action || null,
-        intent: intent?.intent || null, confidence: intent?.confidence ?? null,
+        intent: intent?.intent || null, confidence: intent?.confidence ?? null, ms: Date.now() - startedAt, aiMs,
         ...(req.body?.reasoning === true ? { params: intent?.parameters || intent?.params || null, reasoning: reasoning || null } : {}) } });
     } catch (error) {
       logger.error('Route dry-run error:', error);

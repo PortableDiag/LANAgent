@@ -235,6 +235,12 @@ export class BaseProvider extends EventEmitter {
 
   activate() {
     this.isActive = true;
+    // deactivate() clears the flush timer; a provider switched away from and
+    // back again would otherwise only flush token usage at the queue threshold.
+    if (!this._flushTimer) {
+      this._flushTimer = setInterval(() => this.flushTokenUsageQueue(), this.queueFlushInterval);
+      this._flushTimer.unref?.();
+    }
     this.emit("activated");
   }
 

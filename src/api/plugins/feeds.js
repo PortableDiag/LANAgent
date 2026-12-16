@@ -28,6 +28,12 @@ export default class FeedsPlugin extends BasePlugin {
       { command: 'unwatch', description: 'Stop watching a feed',
         usage: 'unwatch({ name: "<the watched feed\'s name>" })  // or url / id',
         examples: ['stop watching that feed', 'unfollow the example blog feed'] },
+      { command: 'pause', description: 'Pause checking a feed watch temporarily without deleting it',
+        usage: 'pause({ name: "<watch name>" })  // or url / id',
+        examples: ['pause watching that feed', 'temporarily stop checking the blog feed'] },
+      { command: 'resume', description: 'Resume checking a paused feed watch',
+        usage: 'resume({ name: "<watch name>", interval: "2h" })  // or url / id; interval optional',
+        examples: ['resume watching that feed', 'start checking the blog feed again'] },
       { command: 'list', description: 'List the feeds being watched',
         usage: 'list', examples: ['what feeds am I watching', 'list my rss watches'] },
       { command: 'check', description: 'Check watched feeds now instead of waiting for the schedule (one, or all of them)',
@@ -49,9 +55,11 @@ export default class FeedsPlugin extends BasePlugin {
         case 'discover': return await this.discover(p);
         case 'watch': return await this.watch(p);
         case 'unwatch': return await this.unwatch(p);
+        case 'pause': return await this.pause(p);
+        case 'resume': return await this.resume(p);
         case 'list': return await this.list();
         case 'check': return await this.check(p);
-        default: return { success: false, error: `Unknown action '${action}'. Use: read, discover, watch, unwatch, list, check` };
+        default: return { success: false, error: `Unknown action '${action}'. Use: read, discover, watch, unwatch, pause, resume, list, check` };
       }
     } catch (error) {
       this.logger.warn(`feeds ${action} failed: ${error.message}`);
@@ -120,10 +128,34 @@ export default class FeedsPlugin extends BasePlugin {
     return { success: true, result: `Stopped watching ${w.name || w.url}` };
   }
 
+  /**
+   * Pause a feed watch without deleting it: the scheduled check only reads active watches
+   * (WebWatchService.checkDue), so active=false stops it while keeping its seen items, keywords
+   * and interval. An explicit check of that one feed still works. Same contract as priceWatch.
+   */
+  async pause(p) {
+    const w = await findWatch('feed', p);
+    const label = w.name || w.url;
+    if (w.active === false) return { success: true, watch: describe(w), result: `${label} is already paused.` };
+    w.active = false;
+    await w.save();
+    return { success: true, watch: describe(w), result: `Paused ${label}. It will not be checked again until resumed.` };
+  }
+
+  /** Resume a paused feed watch, keeping its interval unless a new one is given. */
+  async resume(p) {
+    const w = await findWatch('feed', p);
+    const every = interval(p.interval);
+    if (every !== undefined) w.intervalMin = every;
+    w.active = true;
+    await w.save();
+    return { success: true, watch: describe(w), result: `Resumed ${w.name || w.url}, checking every ${w.intervalMin} min.` };
+  }
+
   async list() {
     const all = await WebWatch.find({ kind: 'feed' }).sort({ createdAt: 1 });
     return { success: true, watches: all.map(describe),
-      result: all.length ? all.map(w => `• ${w.name || w.url} — every ${w.intervalMin} min${w.lastError ? ` (last error: ${w.lastError})` : ''}\n  ${w.url}`).join('\n') : 'No feeds are being watched.' };
+      result: all.length ? all.map(w => `• ${w.name || w.url} — every ${w.intervalMin} min${w.active === false ? ' — paused' : ''}${w.lastError ? ` (last error: ${w.lastError})` : ''}\n  ${w.url}`).join('\n') : 'No feeds are being watched.' };
   }
 
   async check(p) {

@@ -8,6 +8,7 @@ import { getAgentFeatures, setAgentFeatures, trustPeer, untrustPeer, ignoreBot, 
  *   /trustbot @bot  /untrustbot @bot
  *   /unignorebot @bot             stop ignoring a bot (it gets the Trust / Ignore prompt again)
  *   /askbot @bot <question>       ask another agent
+ *   /askbots @bot1 @bot2 ... <question>  ask multiple agents simultaneously (max 5)
  *   /peerskills @bot              what skills it offers
  *   /getskill @bot <name…>        ask it for skills (they arrive pending your approval)
  *   /sendskill @bot <name>        send it one of ours (privacy-audited ones only)
@@ -54,6 +55,28 @@ export function splitBotArg(text) {
   return { bot: normalizeUsername(m[1]), rest: m[2].trim() };
 }
 
+export const MAX_ASKBOTS = 5;
+
+/**
+ * "/askbots @bot1 @bot2 ... rest of the line" -> { bots, rest, dropped }
+ * Bots are de-duplicated and capped at MAX_ASKBOTS; `dropped` lists the ones cut.
+ * Returns null when there is no bot or no question.
+ */
+export function splitBotsArg(text) {
+  const parts = String(text || '').trim().split(/\s+/);
+  if (parts.length < 2 || !parts[0].startsWith('/')) return null;
+  const bots = [];
+  let i = 1;
+  while (i < parts.length && parts[i].startsWith('@')) {
+    const u = normalizeUsername(parts[i]);
+    if (u && !bots.includes(u)) bots.push(u);
+    i++;
+  }
+  const rest = parts.slice(i).join(' ').trim();
+  if (!bots.length || !rest) return null;
+  return { bots: bots.slice(0, MAX_ASKBOTS), rest, dropped: bots.slice(MAX_ASKBOTS) };
+}
+
 export function installAgentCommands(bot, { isMaster, getLink, getBotInfo }) {
   const showCard = async (ctx) => {
     const card = formatAgentsCard(await getAgentFeatures(), (await getBotInfo()) || {});
@@ -89,6 +112,27 @@ export function installAgentCommands(bot, { isMaster, getLink, getBotInfo }) {
     const sent = await sendRich(ctx.telegram, ctx.chat.id, `**@${u} answered:**\n\n${answer}`, { threadId: ctx.message?.message_thread_id });
     if (!sent) await ctx.reply(`@${u} answered:\n\n${answer}`);
   }, '/askbot @their_bot your question'));
+  bot.command('askbots', ownerOnly(async (ctx) => {
+    const parsed = splitBotsArg(ctx.message?.text);
+    if (!parsed) return ctx.reply(`Usage: /askbots @bot1 @bot2 ... your question (up to ${MAX_ASKBOTS} bots)`);
+    const { bots, rest, dropped } = parsed;
+    logger.info(`[agents] askbots: asking ${bots.length} bot(s) [${bots.join(', ')}]`);
+    await ctx.reply(`⏳ Asking ${bots.map(b => '@' + b).join(', ')}…` +
+      (dropped.length ? ` (not asking ${dropped.map(b => '@' + b).join(', ')}: ${MAX_ASKBOTS} at most)` : ''));
+    const link = getLink();
+    // No retry: a peer that got the question may already be answering it, and each
+    // ask already waits up to its own timeout.
+    const results = await Promise.allSettled(bots.map(u => link.ask(u, rest)));
+    const parts = bots.map((u, i) => results[i].status === 'fulfilled'
+      ? { u, text: `**@${u} answered:**\n\n${results[i].value}` }
+      : { u, text: `**@${u} failed:** ${results[i].reason?.message || results[i].reason}` });
+    const threadId = ctx.message?.message_thread_id;
+    const sent = await sendRich(ctx.telegram, ctx.chat.id, parts.map(p => p.text).join('\n\n'), { threadId });
+    if (!sent) {
+      // Plain fallback: one message per bot, each inside Telegram's 4096-character limit
+      for (const p of parts) await ctx.reply(p.text.replace(/\*\*/g, '').slice(0, 4000));
+    }
+  }));
   bot.command('peerskills', withBot(async (ctx, { bot: u }) => {
     const skills = await getLink().listSkills(u);
     await ctx.reply(skills.length

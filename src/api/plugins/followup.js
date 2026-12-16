@@ -2,6 +2,20 @@ import { BasePlugin } from '../core/basePlugin.js';
 import { scheduleFollowUp, FOLLOW_UP_DELAYS_MIN } from '../../services/followUps.js';
 
 const MAX_BATCH = 10;
+const MAX_AHEAD_MIN = 24 * 60; // scheduleFollowUp clamps to a day
+
+/**
+ * Turn an absolute `at` time into minutes from now. Returns { minutes } or { error }.
+ * A time beyond the one-day ceiling is refused rather than silently moved earlier.
+ */
+export function minutesUntil(at, now = Date.now()) {
+  const t = new Date(at).getTime();
+  if (Number.isNaN(t)) return { error: 'Invalid at time: give an ISO 8601 date-time such as 2026-12-25T15:00:00Z' };
+  const minutes = (t - now) / 60000;
+  if (minutes <= 0) return { error: 'The at time must be in the future' };
+  if (minutes > MAX_AHEAD_MIN) return { error: 'The at time must be within 24 hours; follow-ups do not reach further' };
+  return { minutes };
+}
 
 /**
  * Schedule a check-back the agent has promised ("I'll poll again and report"). Without it the
@@ -16,8 +30,8 @@ export default class FollowUpPlugin extends BasePlugin {
     this.commands = [
       {
         command: 'schedule',
-        description: `Come back later and check: the task is re-run by you at ${FOLLOW_UP_DELAYS_MIN.join(', ')} minutes until it is done. Use this whenever you tell someone you will check again or report back`,
-        usage: 'schedule({ task: "Check whether reapption task ac32c752 got a reaction and report it to the operator", inMinutes: 5 })',
+        description: `Come back later and check: the task is re-run by you at ${FOLLOW_UP_DELAYS_MIN.join(', ')} minutes until it is done. Use this whenever you tell someone you will check again or report back. You can also give an absolute time within the next 24 hours with 'at' (ISO 8601 date-time) instead of inMinutes.`,
+        usage: 'schedule({ task: "Check whether reapption task ac32c752 got a reaction and report it to the operator", inMinutes: 5 }) or schedule({ task: "...", at: "2026-12-25T15:00:00Z" })',
         examples: ['check back on this later', 'remind yourself to poll the task', 'follow up when the job finishes', 'report back once it is ready']
       },
       {
@@ -30,11 +44,20 @@ export default class FollowUpPlugin extends BasePlugin {
   }
 
   async execute(params = {}) {
-    const { action, task, inMinutes, _context = {}, tasks } = params;
+    const { action, task, inMinutes, at, _context = {}, tasks } = params;
 
     if (action === 'schedule') {
       if (!String(task || '').trim()) return { success: false, error: 'schedule needs the task to check' };
-      const when = await scheduleFollowUp(this.agent, { task, context: _context, inMinutes, reason: 'scheduled by the agent' });
+
+      let effectiveInMinutes = inMinutes;
+      // An absolute 'at' takes precedence over inMinutes
+      if (at) {
+        const r = minutesUntil(at);
+        if (r.error) return { success: false, error: r.error };
+        effectiveInMinutes = r.minutes;
+      }
+
+      const when = await scheduleFollowUp(this.agent, { task, context: _context, inMinutes: effectiveInMinutes, reason: 'scheduled by the agent' });
       if (!when) return { success: false, error: 'The scheduler is not running, so no follow-up could be scheduled' };
       return { success: true, scheduledFor: when.toISOString(), result: `Follow-up scheduled for ${when.toISOString()}` };
     }
@@ -54,10 +77,21 @@ export default class FollowUpPlugin extends BasePlugin {
             results.push({ task: item?.task, success: false, error: 'Each task item must have a non-empty task string' });
             continue;
           }
+
+          let itemInMinutes = item.inMinutes;
+          if (item.at) {
+            const r = minutesUntil(item.at);
+            if (r.error) {
+              results.push({ task: item.task, success: false, error: r.error });
+              continue;
+            }
+            itemInMinutes = r.minutes;
+          }
+
           const when = await scheduleFollowUp(this.agent, {
             task: item.task,
             context: _context,
-            inMinutes: item.inMinutes,
+            inMinutes: itemInMinutes,
             reason: 'batch scheduled by agent'
           });
           if (!when) {

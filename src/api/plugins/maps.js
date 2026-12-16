@@ -1,9 +1,12 @@
 import { BasePlugin } from '../core/basePlugin.js';
 import { extractParams } from '../../services/webtools/extractParams.js';
-import { geocode, reverse, route, timezone, nearby, resolvePoint, haversine, elevation } from '../../services/webtools/osm.js';
+import { geocode, STRUCTURED_FIELDS, reverse, route, timezone, nearby, resolvePoint, haversine, elevation } from '../../services/webtools/osm.js';
 
 const MAX_BATCH_SIZE = 25;
 const BATCH_CONCURRENCY = 4;
+// Each route geocodes two places through Nominatim, which osm.js serialises 1.1 s apart
+// process-wide, so a route batch is capped lower than the other batches (10 routes ≈ 22 s).
+const MAX_ROUTE_BATCH = 10;
 
 /**
  * Run asynchronous work over a collection with a bounded number of workers.
@@ -39,6 +42,16 @@ async function mapWithConcurrency(items, concurrency, worker) {
   return results;
 }
 
+/** "Driving: 3.2 km, about 12 min" plus the endpoints and, when present, the directions. */
+function formatRoute(r) {
+  const h = Math.floor(r.durationMin / 60), m = r.durationMin % 60;
+  const time = h ? `${h} h ${m} min` : `${m} min`;
+  return `${r.mode === 'car' ? 'Driving' : r.mode === 'bike' ? 'Cycling' : 'Walking'}: ${r.distanceKm} km, about ${time}\nFrom: ${r.from.name}\nTo: ${r.to.name}${r.directions.length ? `\n\n${r.directions.map((d, i) => `${i + 1}. ${d}`).join('\n')}` : ''}`;
+}
+
+/** A route endpoint as the caller gave it, readable in a chat line. */
+const placeLabel = (v) => (v && typeof v === 'object' ? (v.name || `${v.lat},${v.lon ?? v.lng}`) : String(v ?? '?'));
+
 /** One chat line per batch item: the input, then its answer or its error. */
 function summarizeBatch(results, label) {
   if (!results.length) return 'Nothing to look up.';
@@ -57,7 +70,7 @@ export default class MapsPlugin extends BasePlugin {
     this.description = 'OpenStreetMap maps: geocode places, directions and travel time, nearby places, distances, time zones and elevation';
     this.commands = [
       { command: 'geocode', description: 'Find a place or address and give its coordinates',
-        usage: 'geocode({ query: "Eiffel Tower" })', examples: ['where is the eiffel tower', 'get the coordinates of 10 downing street', 'find this address on the map'] },
+        usage: 'geocode({ query: "Eiffel Tower" })  // or address parts: geocode({ street: "10 Downing St", city: "London", country: "UK" }) — street, city, county, state, country, postalcode', examples: ['where is the eiffel tower', 'get the coordinates of 10 downing street', 'find this address on the map'] },
       { command: 'reverse', description: 'Say what address or place is at a latitude/longitude',
         usage: 'reverse({ lat: 48.8584, lon: 2.2945 })', examples: ['what is at 48.8584, 2.2945', 'which address are these coordinates'] },
       { command: 'geocodeBatch', description: 'Find up to 25 places or addresses in one request',
@@ -67,6 +80,9 @@ export default class MapsPlugin extends BasePlugin {
       { command: 'route', description: 'Directions, distance and travel time between two places by car, bike or on foot',
         usage: 'route({ from: "Louvre, Paris", to: "Eiffel Tower", mode: "car" })  // mode: car | bike | foot',
         examples: ['how long to drive from the louvre to the eiffel tower', 'directions from here to the station on foot', 'how far is it to cycle from A to B'] },
+      { command: 'routeBatch', description: 'Distance and travel time for up to 10 origin/destination pairs in one request (directions: true adds turn-by-turn steps)',
+        usage: 'routeBatch({ routes: [{ from: "Louvre, Paris", to: "Eiffel Tower", mode: "car" }], directions: false })',
+        examples: ['get directions for multiple routes at once', 'batch route from A to B and C to D'] },
       { command: 'nearby', description: 'Find places of a kind near somewhere (cafes, pharmacies, fuel, EV charging, supermarkets, parks…)',
         usage: 'nearby({ near: "Times Square", what: "pharmacy", radius: 1000 })',
         examples: ['find a pharmacy near times square', 'coffee shops near the office', 'nearest ev charging station to this address'] },
@@ -148,12 +164,49 @@ export default class MapsPlugin extends BasePlugin {
     return { success: true, results, result: summarizeBatch(results, r => Array.isArray(r.point) ? r.point.join(', ') : `${r.point?.lat ?? r.point?.latitude}, ${r.point?.lon ?? r.point?.lng ?? r.point?.longitude}`) };
   }
 
+  /**
+   * Distance and travel time for several origin/destination pairs, each result kept separately.
+   * Turn-by-turn directions are left out unless `directions: true` (ten lists of steps would
+   * drown a chat reply).
+   *
+   * @param {{routes: Array<{from, to, mode?}>, directions?: boolean}} params
+   * @param {{routeFn?: Function}} [deps] - injectable router for tests
+   * @returns {Promise<Object>}
+   */
+  async routeBatch(params = {}, { routeFn = route } = {}) {
+    if (!Array.isArray(params.routes)) {
+      return { success: false, error: 'routes must be an array' };
+    }
+    if (params.routes.length > MAX_ROUTE_BATCH) {
+      return { success: false, error: `routes may contain at most ${MAX_ROUTE_BATCH} items` };
+    }
+    const steps = params.directions === true;
+
+    const results = await mapWithConcurrency(params.routes, BATCH_CONCURRENCY, async (item, index) => {
+      const from = item?.from ?? item?.origin ?? item?.start;
+      const to = item?.to ?? item?.destination ?? item?.end;
+      try {
+        if (from == null || to == null) throw new Error('each route needs a from and a to');
+        const mode = item.mode || item.profile || 'car';
+        const r = await routeFn(from, to, { mode, steps });
+        return { success: true, index, from, to, mode: r.mode, route: r, result: formatRoute(r) };
+      } catch (error) {
+        return { success: false, index, from, to, error: error.message };
+      }
+    });
+
+    return { success: true, results, result: summarizeBatch(results, r => `${placeLabel(r.from)} → ${placeLabel(r.to)}`) };
+  }
+
   async execute(params = {}) {
     const { action, ...p } = await extractParams(this, params.action, params);
     try {
       switch (action) {
         case 'geocode': {
-          const places = await geocode(p.query || p.place || p.address || p.location, { limit: p.limit });
+          // Free text when given; otherwise address parts (street, city, postalcode…) as a structured search.
+          const text = p.query || p.place || p.address || p.location;
+          const parts = !text && STRUCTURED_FIELDS.some(k => p[k]) ? Object.fromEntries(STRUCTURED_FIELDS.map(k => [k, p[k]])) : null;
+          const places = await geocode(parts || text, { limit: p.limit });
           return { success: true, places, result: places.length ? places.map(x => `${x.address} — ${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}`).join('\n') : 'No match on the map.' };
         }
         case 'reverse': {
@@ -166,10 +219,10 @@ export default class MapsPlugin extends BasePlugin {
           return await this.reverseBatch(p);
         case 'route': {
           const r = await route(p.from || p.origin || p.start, p.to || p.destination || p.end, { mode: p.mode || p.profile });
-          const h = Math.floor(r.durationMin / 60), m = r.durationMin % 60;
-          const time = h ? `${h} h ${m} min` : `${m} min`;
-          return { success: true, ...r, result: `${r.mode === 'car' ? 'Driving' : r.mode === 'bike' ? 'Cycling' : 'Walking'}: ${r.distanceKm} km, about ${time}\nFrom: ${r.from.name}\nTo: ${r.to.name}${r.directions.length ? `\n\n${r.directions.map((d, i) => `${i + 1}. ${d}`).join('\n')}` : ''}` };
+          return { success: true, ...r, result: formatRoute(r) };
         }
+        case 'routeBatch':
+          return await this.routeBatch(p);
         case 'nearby': {
           const r = await nearby(p.near || p.location || p.place, p.what || p.category || p.type || p.query, { radius: p.radius, limit: p.limit });
           return { success: true, ...r, result: r.places.length ? r.places.map(x => `• ${x.name} — ${x.distanceM} m${x.address ? `, ${x.address}` : ''}${x.openingHours ? ` (${x.openingHours})` : ''}`).join('\n') : `Nothing tagged ${r.category} within ${r.radiusM} m.` };
@@ -192,7 +245,7 @@ export default class MapsPlugin extends BasePlugin {
           return { success: true, place: pt.name, lat: pt.lat, lon: pt.lon, elevationM: m, elevationFt: Math.round(m * 3.28084), result: `${pt.name}: ${Math.round(m)} m (${Math.round(m * 3.28084)} ft) above sea level` };
         }
         default:
-          return { success: false, error: `Unknown action '${action}'. Use: geocode, reverse, geocodeBatch, reverseBatch, route, nearby, distance, timezone, elevation` };
+          return { success: false, error: `Unknown action '${action}'. Use: geocode, reverse, geocodeBatch, reverseBatch, route, routeBatch, nearby, distance, timezone, elevation` };
       }
     } catch (error) {
       this.logger.warn(`maps ${action} failed: ${error.message}`);

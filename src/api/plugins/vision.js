@@ -2,6 +2,7 @@ import { BasePlugin } from '../core/basePlugin.js';
 import { DATA_PATH, TEMP_PATH, UPLOADS_PATH, WORKSPACE_PATH, DEPLOY_PATH } from '../../utils/paths.js';
 import fs from 'fs/promises';
 import path from 'path';
+import { fetchPublic } from '../../services/webtools/fetchPublic.js';
 
 /**
  * Ask the agent's vision model a question about a local picture: a frame ffmpeg extracted, a
@@ -15,6 +16,9 @@ const ALLOWED_MIME_TYPES = [...new Set(Object.values(MIME))];
 // Decoded size cap for inline images; providerManager shrinks big pictures, but a
 // multi-hundred-MB string should never reach the decoder.
 const MAX_BASE64_BYTES = 20 * 1024 * 1024;
+// Limits for remote image downloads
+const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+const DOWNLOAD_TIMEOUT_MS = 30000; // 30 seconds
 
 /** Identify an image by its first bytes, so a caller need not name the type. */
 function sniffMime(buf) {
@@ -49,6 +53,31 @@ function decodeBase64Image(input, declaredMime) {
   return { buf, mime: sniffed };
 }
 
+/**
+ * Download an image through fetchPublic, which refuses private/loopback/link-local
+ * targets on every redirect hop (an agent-supplied URL must not reach the LAN).
+ * The type is read from the bytes, as for base64: a Content-Type header that
+ * says image/png on an HTML error page must not reach the vision model.
+ *
+ * @param {string} url
+ * @param {Function} [fetcher=fetchPublic] - injection point for tests
+ * @returns {Promise<{buf: Buffer, mime: string}>}
+ */
+export async function fetchImageFromUrl(url, fetcher = fetchPublic) {
+  if (!/^https?:\/\//i.test(String(url))) throw new Error('url must start with http:// or https://');
+  const res = await fetcher(String(url), {
+    responseType: 'arraybuffer',
+    maxBytes: MAX_DOWNLOAD_BYTES,
+    timeout: DOWNLOAD_TIMEOUT_MS,
+    deadlineMs: DOWNLOAD_TIMEOUT_MS
+  });
+  if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status} fetching image`);
+  const buf = Buffer.from(res.data || []);
+  const mime = sniffMime(buf);
+  if (!mime) throw new Error(`Not a recognised image (${ALLOWED_MIME_TYPES.join(', ')})`);
+  return { buf, mime };
+}
+
 /** Providers answer in different fields (OpenRouter: `analysis`); never stringify the object. */
 function answerText(r) {
   const text = typeof r === 'string' ? r : (r?.analysis ?? r?.content ?? r?.text ?? r?.description ?? '');
@@ -61,13 +90,13 @@ export default class VisionPlugin extends BasePlugin {
     super(agent);
     this.name = 'vision';
     this.version = '1.0.0';
-    this.description = 'Look at a local image file or a base64-encoded image and answer a question about it (what is in it, a facial expression, text, whether something is present)';
+    this.description = 'Look at a local image file, a base64-encoded image, or a remote image URL and answer a question about it (what is in it, a facial expression, text, whether something is present)';
     this.commands = [
       {
         command: 'ask',
-        description: 'Ask the vision model a question about one or more local images (frames from ffmpeg extract, files saved with http.request saveTo) or a base64-encoded image string',
-        usage: 'ask({ path: "/abs/frame_0005.png", question: "Is the person laughing or smiling?" })  // or paths: [ ... ] (up to 8). For base64: ask({ base64: "iVBORw0KGgo..." or "data:image/png;base64,...", question: "..." })  // type is read from the bytes; mimeType optional',
-        examples: ['look at this frame and tell me if the person is laughing', 'describe this image file', 'what does this screenshot show', 'analyze this base64 image']
+        description: 'Ask the vision model a question about one or more local images (frames from ffmpeg extract, files saved with http.request saveTo), a base64-encoded image string, or a remote image URL',
+        usage: 'ask({ path: "/abs/frame_0005.png", question: "Is the person laughing or smiling?" })  // or paths: [ ... ] (up to 8). For base64: ask({ base64: "iVBORw0KGgo..." or "data:image/png;base64,...", question: "..." })  // type is read from the bytes; mimeType optional. For remote URLs: ask({ url: "https://example.com/image.jpg", question: "..." })  // or urls: [ ... ]',
+        examples: ['look at this frame and tell me if the person is laughing', 'describe this image file', 'what does this screenshot show', 'analyze this base64 image', 'analyze an image from a URL']
       }
     ];
   }
@@ -82,8 +111,10 @@ export default class VisionPlugin extends BasePlugin {
       if (inline.error) return { success: false, error: inline.error };
     }
 
-    if (!list.length && !inline) {
-      return { success: false, error: 'ask needs path (or paths) of a local image, or a base64 image' };
+    const urls = [].concat(params.url || params.urls || []).filter(Boolean).slice(0, 8);
+
+    if (!list.length && !inline && !urls.length) {
+      return { success: false, error: 'ask needs path (or paths) of a local image, a base64 image, or a remote image URL' };
     }
 
     const answers = [];
@@ -116,13 +147,24 @@ export default class VisionPlugin extends BasePlugin {
       }
     }
 
+    // Process remote URLs
+    for (const url of urls) {
+      try {
+        const { buf, mime } = await fetchImageFromUrl(url, this.fetcher);
+        const r = await this.agent.providerManager.analyzeImage(buf, question, { mimeType: mime });
+        answers.push({ url, answer: answerText(r) });
+      } catch (err) {
+        answers.push({ url, error: err.message });
+      }
+    }
+
     const ok = answers.filter(a => a.answer);
     return {
       success: ok.length > 0,
       answers,
       ...(ok.length ? {} : { error: answers.map(a => a.error).filter(Boolean)[0] || 'no answer' }),
       result: answers.map(a => {
-        const label = a.path ? path.basename(a.path) : (a.source || 'unknown');
+        const label = a.path ? path.basename(a.path) : (a.url || a.source || 'unknown');
         return `${label}: ${a.answer || `(failed: ${a.error})`}`;
       }).join('\n')
     };

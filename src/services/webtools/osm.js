@@ -49,10 +49,52 @@ const place = r => ({
   osm: r.osm_type && r.osm_id ? `https://www.openstreetmap.org/${r.osm_type}/${r.osm_id}` : null
 });
 
+/** Nominatim's structured-search fields (they cannot be combined with a free-form q). */
+export const STRUCTURED_FIELDS = ['street', 'city', 'county', 'state', 'country', 'postalcode'];
+
+/**
+ * Free-form geocoding via Nominatim. Accepts a string query or, since the structured
+ * upgrade, an object with optional fields: street, city, county, state, country, postalcode.
+ * When an object is passed the call is delegated to {@link geocodeStructured}.
+ */
 export async function geocode(query, { limit = 3 } = {}) {
+  // Delegate structured address objects to the dedicated function
+  if (query && typeof query === 'object' && !Array.isArray(query)) {
+    return geocodeStructured(query, { limit });
+  }
   const q = String(query || '').trim();
   if (!q) throw new Error('a place or address is required');
   const rows = await cached(`geo:${q}:${limit}`, () => nominatim('search', { q, limit: Math.min(Number(limit) || 3, 10), addressdetails: 0 }));
+  return rows.map(place);
+}
+
+/**
+ * Structured geocoding using Nominatim's structured query parameters.
+ * Accepts an object with optional fields: street, city, county, state, country, postalcode.
+ * Returns an array of place objects in the same format as {@link geocode}.
+ *
+ * @param {Object} params - structured address components
+ * @param {string} [params.street] - house number and street name
+ * @param {string} [params.city] - city or town
+ * @param {string} [params.county] - county or district
+ * @param {string} [params.state] - state or province
+ * @param {string} [params.country] - country name or code
+ * @param {string} [params.postalcode] - postal code / ZIP
+ * @param {Object} [options] - options
+ * @param {number} [options.limit=3] - maximum number of results (1-10)
+ * @returns {Promise<Array>} array of place objects
+ */
+export async function geocodeStructured(params, { limit = 3 } = {}) {
+  const q = {};
+  for (const k of STRUCTURED_FIELDS) {
+    const v = params?.[k] == null ? '' : String(params[k]).trim();
+    if (v) q[k] = v;
+  }
+  if (!Object.keys(q).length) throw new Error('at least one structured address component is required');
+  const n = Math.min(Number(limit) || 3, 10);
+  // Same treatment as free-form geocode: one serialised request, cached, never retried — a
+  // retry would re-hit a server whose usage policy is 1 request/second.
+  const rows = await cached(`geoStruct:${JSON.stringify(q)}:${n}`, () => nominatim('search', { ...q, limit: n, addressdetails: 0 }));
   return rows.map(place);
 }
 

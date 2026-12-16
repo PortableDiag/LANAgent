@@ -1,7 +1,7 @@
 /**
  * Paid text-to-speech — billed per started 1,000 characters of input.
  *
- *   POST /api/external/tts          JSON { text, model?, voice?, speed? } → MP3 as base64
+ *   POST /api/external/tts          JSON { text, model?, voice?, speed?, allowFallback? } → MP3 as base64
  *   GET  /api/external/tts/voices   free: models, tiers, prices and the voices each accepts
  *   POST /api/external/tts/estimate free: the credits a POST /tts would charge, after the same checks
  *
@@ -11,6 +11,10 @@
  * 90% of what its tier charges is refused, uncharged, so a provider price change can never
  * sell speech at a loss. Credits only: the flat-price legacy payment path cannot express a
  * per-length price.
+ *
+ * With `allowFallback: true`, a model that is not available right now (missing from the live
+ * catalog, or past the margin guard) is replaced by another available model of the SAME tier,
+ * so the price per 1,000 characters never changes; the response names the model used.
  */
 import { Router } from 'express';
 import { creditAuth } from '../middleware/creditAuth.js';
@@ -74,17 +78,25 @@ async function liveCatalog() {
 /**
  * Validate a speech request against the limits and the live catalog. Shared by POST /tts and
  * POST /tts/estimate so a quote can never accept what the paid call would refuse (or the reverse).
- * Returns { error: { status, body } } or { text, model, info, voice, speed }. Charges nothing.
+ *
+ * With body.allowFallback true, an unavailable model is swapped for the first available model of
+ * the same tier (same price), in TTS_TIERS order, and the result carries fallback + originalModel.
+ * A requested voice the new model does not offer becomes that model's default voice. Never across
+ * tiers: a customer who asked for a standard model is never charged the premium price.
+ *
+ * Returns { error: { status, body } } or { text, model, info, voice, speed, fallback?, originalModel? }.
+ * Charges nothing.
  */
 export async function checkTtsRequest(body, catalog = liveCatalog) {
   const fail = (status, b) => ({ error: { status, body: { success: false, ...b, creditsCharged: 0 } } });
   const text = typeof body?.text === 'string' ? body.text.trim() : '';
-  if (!text) return fail(400, { error: 'Send JSON { "text": "…" } (and optionally model, voice, speed)' });
+  if (!text) return fail(400, { error: 'Send JSON { "text": "…" } (and optionally model, voice, speed, allowFallback)' });
   if (text.length > TTS_MAX_CHARS) {
     return fail(413, { error: `Text is ${text.length} characters; the limit is ${TTS_MAX_CHARS} per request`, maxChars: TTS_MAX_CHARS });
   }
-  const model = body.model ? String(body.model) : TTS_DEFAULT_MODEL;
-  const info = modelInfo(model);
+  const requestedModel = body.model ? String(body.model) : TTS_DEFAULT_MODEL;
+  let model = requestedModel;
+  let info = modelInfo(model);
   if (!info) {
     return fail(400, { error: `Unknown model "${model}". See GET /tts/voices`, models: Object.values(TTS_TIERS).flatMap(t => Object.keys(t.models)) });
   }
@@ -95,23 +107,43 @@ export async function checkTtsRequest(body, catalog = liveCatalog) {
       return fail(400, { error: 'speed must be a number from 0.5 to 2' });
     }
   }
+  const allowFallback = body.allowFallback === true || body.allowFallback === 'true';
 
-  // Live catalog: the voices this model accepts and its current per-character cost.
-  let entry;
+  // Live catalog: the voices each model accepts and its current per-character cost.
+  let live = new Map();
   try {
-    entry = (await catalog()).get(model);
+    live = await catalog();
   } catch (e) {
     logger.warn(`[tts] catalog unavailable: ${e.message}`);
   }
-  if (!entry || !withinMargin(Number(entry.pricing?.prompt), info.creditsPer1k)) {
-    return fail(503, { error: `Model ${model} is not available right now; try another (GET /tts/voices)` });
+  const usable = (m) => {
+    const entry = live.get(m);
+    return entry && withinMargin(Number(entry.pricing?.prompt), info.creditsPer1k) ? entry : null;
+  };
+  let entry = usable(model);
+  if (!entry && allowFallback) {
+    for (const m of Object.keys(TTS_TIERS[info.tier].models)) {
+      if (m === requestedModel || !usable(m)) continue;
+      logger.info(`[tts] fallback: ${requestedModel} unavailable, using ${m} (same tier)`);
+      model = m;
+      info = modelInfo(m);
+      entry = usable(m);
+      break;
+    }
   }
-  const voice = body.voice ? String(body.voice) : info.defaultVoice;
+  if (!entry) {
+    return fail(503, { error: `Model ${requestedModel} is not available right now; try another (GET /tts/voices)` });
+  }
+  const fellBack = model !== requestedModel;
+  let voice = body.voice ? String(body.voice) : info.defaultVoice;
   const voices = entry.voices || [];
   if (voices.length && !voices.includes(voice)) {
-    return fail(400, { error: `Voice "${voice}" is not offered by ${model}`, voices });
+    if (!fellBack) return fail(400, { error: `Voice "${voice}" is not offered by ${model}`, voices });
+    voice = info.defaultVoice;
   }
-  return { text, model, info, voice, speed };
+  return fellBack
+    ? { text, model, info, voice, speed, fallback: true, originalModel: requestedModel }
+    : { text, model, info, voice, speed };
 }
 
 const router = Router();
@@ -151,7 +183,7 @@ router.post('/',
   async (req, res) => {
     const checked = await checkTtsRequest(req.body);
     if (checked.error) return res.status(checked.error.status).json(checked.error.body);
-    const { text, model, info, voice, speed } = checked;
+    const { text, model, info, voice, speed, fallback, originalModel } = checked;
 
     const credits = ttsCredits(text.length, info.creditsPer1k);
     // A reseller (the api.lanagent.net gateway) holds only what its customer can afford and
@@ -189,7 +221,8 @@ router.post('/',
             tier: info.tier,
             characters: text.length,
             creditsCharged: credits,
-            creditsRemaining: account?.credits ?? null
+            creditsRemaining: account?.credits ?? null,
+            ...(fallback && { fallback: true, originalModel })
           });
         } catch (error) {
           logger.error(`[tts] failed after charging ${credits} credits: ${error.message}`);
@@ -214,14 +247,15 @@ router.post('/',
 router.post('/estimate', async (req, res) => {
   const checked = await checkTtsRequest(req.body);
   if (checked.error) return res.status(checked.error.status).json(checked.error.body);
-  const { text, model, info, voice } = checked;
+  const { text, model, info, voice, fallback, originalModel } = checked;
   return res.json({
     success: true,
     creditsRequired: ttsCredits(text.length, info.creditsPer1k),
     model,
     voice,
     tier: info.tier,
-    characters: text.length
+    characters: text.length,
+    ...(fallback && { fallback: true, originalModel })
   });
 });
 

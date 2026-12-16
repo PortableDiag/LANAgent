@@ -8,7 +8,7 @@
  * today" at 10:40 with the default 9:00 sends today's at once and the rest at 9:00.
  */
 
-export const REPEATS = ['daily', 'weekly', 'monthly', 'yearly'];
+export const REPEATS = ['daily', 'weekly', 'monthly', 'yearly', 'weekday'];
 const DEFAULT_HOUR = 9;
 
 const daysIn = (y, m) => new Date(y, m + 1, 0).getDate();
@@ -21,12 +21,15 @@ export function normalizeRepeat(v) {
   if (/^(weekly|week|every ?week)$/.test(s)) return 'weekly';
   if (/^(monthly|month|every ?month)$/.test(s)) return 'monthly';
   if (/^(yearly|annually|annual|year|every ?year)$/.test(s)) return 'yearly';
+  if (/^(weekday|weekdays|every ?weekday)$/.test(s)) return 'weekday';
   return null;
 }
 
 /** The repeat a sentence asks for, or null for a one-off. */
 export function repeatFromText(text) {
   const t = String(text || '').toLowerCase();
+  // Weekdays first: "every monday to friday" must not read as weekly on Mondays.
+  if (/\b(weekdays?|every weekday|mon(day)? (to|through|thru|-) fri(day)?)\b/.test(t)) return 'weekday';
   if (/\b(monthly|every month|each month|once a month|every (\d+(st|nd|rd|th)|first|last) of (the|each|every) month)\b/.test(t)) return 'monthly';
   if (/\b(weekly|every week|each week|once a week|every (mon|tues|wednes|thurs|fri|satur|sun)day)\b/.test(t)) return 'weekly';
   if (/\b(daily|every day|each day|once a day|every (morning|evening|night))\b/.test(t)) return 'daily';
@@ -84,6 +87,14 @@ export function nextOccurrence(from, repeat, anchor) {
     if (c <= f) c = at(f.getFullYear(), f.getMonth(), f.getDate() + ahead + 7);
     return c;
   }
+  if (repeat === 'weekday') {
+    let c = at(f.getFullYear(), f.getMonth(), f.getDate());
+    if (c <= f) c = at(f.getFullYear(), f.getMonth(), f.getDate() + 1);
+    while (c.getDay() === 0 || c.getDay() === 6) {
+      c = at(c.getFullYear(), c.getMonth(), c.getDate() + 1);
+    }
+    return c;
+  }
   if (repeat === 'monthly') {
     for (let i = 0; i < 3; i++) {
       const y = f.getFullYear() + Math.floor((f.getMonth() + i) / 12);
@@ -104,6 +115,9 @@ export function nextOccurrence(from, repeat, anchor) {
 
 /** When the first reminder goes out: the anchor, or in a minute when the anchor is earlier today. */
 export function firstRun(anchorAt, repeat, now = new Date()) {
+  // A weekday reminder never goes out on a Saturday or Sunday, even the first one.
+  const weekend = (d) => d.getDay() === 0 || d.getDay() === 6;
+  if (repeat === 'weekday' && weekend(anchorAt)) return nextOccurrence(anchorAt, repeat, anchorOf(anchorAt));
   if (anchorAt > now) return anchorAt;
   const sameDay = anchorAt.toDateString() === now.toDateString();
   return sameDay ? new Date(now.getTime() + 60 * 1000) : nextOccurrence(now, repeat, anchorOf(anchorAt));
@@ -115,6 +129,7 @@ export function describeRepeat(repeat, anchor) {
   const ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
   if (repeat === 'daily') return `every day at ${time}`;
   if (repeat === 'weekly') return `every ${new Date(2000, 0, 2 + anchor.weekday).toLocaleDateString('en-US', { weekday: 'long' })} at ${time}`;
+  if (repeat === 'weekday') return `every weekday at ${time}`;
   if (repeat === 'monthly') return `on the ${ord(anchor.day)} of each month at ${time}${anchor.day > 28 ? ' (the last day in shorter months)' : ''}`;
   return `every ${new Date(2000, anchor.month, 1).toLocaleDateString('en-US', { month: 'long' })} ${anchor.day} at ${time}`;
 }

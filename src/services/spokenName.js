@@ -8,6 +8,20 @@ export function nameAsSpoken(text, name = process.env.AGENT_NAME || '', spoken =
   const n = String(name || '').trim();
   const said = String(spoken || '').trim() || (/^[A-Z]{4,}$/.test(n) ? n[0] + n.slice(1).toLowerCase() : '');
   if (!n || !said || said === n || !text) return text;
+  return String(text).replace(getNamePattern(n), () => said);
+}
+
+/**
+ * A RegExp (global, unicode) matching the name as a whole word: not inside another word, an
+ * address, a handle or a dotted name ("MALICE", "ALICE_KEY", "ALICE@x.io", "alice.ALICE.dev").
+ * nameAsSpoken uses it; anything else that looks for the name should too, so the boundary
+ * rule lives in one place. Global: use match/replace, or reset lastIndex before test().
+ * @param {string} name - The name to match.
+ * @returns {RegExp} A global, unicode-aware RegExp matching the name as a whole word.
+ */
+export function getNamePattern(name) {
+  const n = String(name || '').trim();
+  if (!n) return /(?!)/gu; // empty regex that never matches
   const safe = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return String(text).replace(new RegExp(`(?<![\\p{L}\\p{N}_@.-])${safe}(?![\\p{L}\\p{N}_@]|[.-][\\p{L}\\p{N}])`, 'gu'), () => said);
+  return new RegExp(`(?<![\\p{L}\\p{N}_@.-])${safe}(?![\\p{L}\\p{N}_@]|[.-][\\p{L}\\p{N}])`, 'gu');
 }

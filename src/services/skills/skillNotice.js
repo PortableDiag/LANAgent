@@ -1,8 +1,8 @@
 /**
  * Tell the operator on Telegram that a skill arrived from outside: taught by another agent in
  * Trellis, or installed from a link. Active (auto-approve on) → the notice says so and offers
- * Reject + "turn off auto-approve"; pending → Approve / Reject / Approve all / Always
- * auto-approve. The buttons are handled in telegramDashboard.js. Best effort, never throws:
+ * Reject + "turn off auto-approve"; pending → Approve / Reject / Approve all / Reject all /
+ * Always auto-approve. The buttons are handled in telegramDashboard.js. Best effort, never throws:
  * without Telegram, "approve skill <name>" and the Skills page still work.
  *
  * Several skills that arrive together (one Trellis message carrying several SKILL.md files)
@@ -53,9 +53,12 @@ export async function sendSkillNotices(agent, notices, { service = getSkillsServ
     }
     if (anyActive) keyboard.push([{ text: '⏸ Turn off auto-approve', callback_data: 'skill_auto_off' }]);
     if (anyPending) {
+      // The count comes from local skill files, so it is read fresh: a cached count would be
+      // wrong on the next notice the moment one skill is approved or rejected.
       const waiting = (await service.pending()).length;
       keyboard.push(
         [{ text: `✅ Approve all pending (${waiting})`, callback_data: 'skill_ok_all' }],
+        [{ text: `🗑 Reject all pending (${waiting})`, callback_data: 'skill_no_all' }],
         [{ text: '⚙️ Always auto-approve', callback_data: 'skill_auto_on' }]
       );
     }

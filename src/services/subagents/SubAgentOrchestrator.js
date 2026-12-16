@@ -485,7 +485,7 @@ export class SubAgentOrchestrator extends EventEmitter {
   /**
    * Pause an agent
    */
-  async pauseAgent(agentId) {
+  async pauseAgent(agentId, reason) {
     const agentDoc = await SubAgent.findById(agentId);
     if (!agentDoc) {
       throw new Error('Agent not found');
@@ -496,8 +496,7 @@ export class SubAgentOrchestrator extends EventEmitter {
       await handler.pause();
     }
 
-    agentDoc.status = 'paused';
-    await agentDoc.save();
+    await agentDoc.pause(reason);
 
     this.emit('agentPaused', { agent: agentDoc.getSummary() });
     return { success: true, message: `Agent ${agentDoc.name} paused` };
@@ -521,8 +520,7 @@ export class SubAgentOrchestrator extends EventEmitter {
       await handler.resume();
     }
 
-    agentDoc.status = 'idle';
-    await agentDoc.save();
+    await agentDoc.resume();
 
     this.emit('agentResumed', { agent: agentDoc.getSummary() });
     return { success: true, message: `Agent ${agentDoc.name} resumed` };

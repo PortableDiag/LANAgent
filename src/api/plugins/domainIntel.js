@@ -1,6 +1,7 @@
 import { BasePlugin } from '../core/basePlugin.js';
 import { extractParams } from '../../services/webtools/extractParams.js';
-import { subdomains, dnsRecords, certificate, tlsPosture, registration, report, securityPosture } from '../../services/webtools/domainIntel.js';
+import { subdomains, dnsRecords, certificate, tlsPosture, registration, report, securityPosture, normaliseDomain } from '../../services/webtools/domainIntel.js';
+import { fetchPublic } from '../../services/webtools/fetchPublic.js';
 
 /** Passive domain intelligence from public records: subdomains, DNS, certificate, registration. */
 export default class DomainIntelPlugin extends BasePlugin {
@@ -24,7 +25,9 @@ export default class DomainIntelPlugin extends BasePlugin {
         usage: 'report({ domain: "example.com" })', examples: ['give me a full report on example.com', 'investigate this domain', 'domain intel on this website'] },
       { command: 'securityPosture', description: 'Score a domain\'s public security posture (0-100): certificate trust and expiry, TLS protocol and cipher, certificate chain, SPF, DMARC policy, CAA, DNSSEC, wildcard certificates, DNS health — with fixes',
         usage: 'securityPosture({ domain: "example.com", includeEvidence: false })', examples: ['how secure is example.com', 'security posture of this domain', 'check the email and certificate security of lanagent.net', 'score the domain security of example.com',
-          'scan example.com for vulnerabilities', 'check this website for security problems'] }
+          'scan example.com for vulnerabilities', 'check this website for security problems'] },
+      { command: 'httpHeaders', description: 'Check HTTP security headers (HSTS, CSP, X-Frame-Options, etc.) for a domain',
+        usage: 'httpHeaders({ domain: "example.com" })', examples: ['check security headers of example.com', 'what http headers does this site have', 'analyze http security headers for lanagent.net'] }
     ];
   }
 
@@ -69,12 +72,69 @@ export default class DomainIntelPlugin extends BasePlugin {
           const lines = r.findings.map(f => `- [${f.severity}] ${f.title} → ${f.recommendation}`);
           return { success: true, ...r, result: `${r.domain}: security score ${r.score}/100 (risk ${r.severity})\n${lines.join('\n') || 'No findings: every checked control is in place.'}` };
         }
+        case 'httpHeaders': {
+          const r = await this.checkHttpHeaders(domain);
+          const lines = r.headers.map(h => `- ${h.name}: ${h.value || '(not set)'} [${h.rating}]${h.recommendation ? ' → ' + h.recommendation : ''}`);
+          return { success: true, ...r, result: `${r.domain} HTTP security headers (${r.summary}):\n${lines.join('\n')}` };
+        }
         default:
-          return { success: false, error: `Unknown action '${action}'. Use: subdomains, dns, certificate, tlsPosture, registration, report, securityPosture` };
+          return { success: false, error: `Unknown action '${action}'. Use: subdomains, dns, certificate, tlsPosture, registration, report, securityPosture, httpHeaders` };
       }
     } catch (error) {
       this.logger.warn(`domainIntel ${action} failed: ${error.message}`);
       return { success: false, error: error.message };
     }
+  }
+
+  /**
+   * Check the HTTP security headers a domain's home page sends. The request goes through
+   * fetchPublic, so the first hop and every redirect must resolve to a public address: a
+   * domain (or a redirect) pointing at the LAN is refused, not fetched.
+   * @param {string} domain - e.g. "example.com" (a URL is accepted and reduced to its host)
+   * @param {{fetch?: Function}} [deps] - injectable fetcher for tests
+   * @returns {Promise<{domain, finalUrl, statusCode, headers: Array, summary: string}>}
+   */
+  async checkHttpHeaders(domain, { fetch = fetchPublic } = {}) {
+    const host = normaliseDomain(domain);
+    const securityHeaders = [
+      { name: 'Strict-Transport-Security', key: 'strict-transport-security',
+        check: (v) => (v ? (/max-age=\s*[1-9]/i.test(v) ? 'good' : 'insecure') : 'missing'),
+        fix: 'Set HSTS with a max-age above 0 (e.g. max-age=31536000)' },
+      { name: 'Content-Security-Policy', key: 'content-security-policy',
+        check: (v) => (v ? 'good' : 'missing') },
+      { name: 'X-Frame-Options', key: 'x-frame-options',
+        check: (v) => (v ? (/^(deny|sameorigin)$/i.test(v.trim()) ? 'good' : 'insecure') : 'missing'),
+        fix: 'Use DENY or SAMEORIGIN' },
+      { name: 'X-Content-Type-Options', key: 'x-content-type-options',
+        check: (v) => (v ? (v.trim().toLowerCase() === 'nosniff' ? 'good' : 'insecure') : 'missing'),
+        fix: 'Should be set to "nosniff"' },
+      { name: 'Referrer-Policy', key: 'referrer-policy',
+        check: (v) => (v ? (/unsafe-url/i.test(v) ? 'insecure' : 'good') : 'missing'),
+        fix: 'Avoid unsafe-url; strict-origin-when-cross-origin is a sound default' },
+      { name: 'Permissions-Policy', key: 'permissions-policy',
+        check: (v) => (v ? 'good' : 'missing') }
+    ];
+
+    const res = await fetch(`https://${host}/`, { timeout: 10000, deadlineMs: 20000, maxRedirects: 5 });
+    const raw = res.headers || {};
+    const get = (k) => {
+      const v = raw[k] ?? raw[k.toLowerCase()];
+      return Array.isArray(v) ? v.join(', ') : (v == null ? null : String(v));
+    };
+
+    const headers = securityHeaders.map(h => {
+      const value = get(h.key);
+      const rating = h.check(value || '');
+      const recommendation = rating === 'missing' ? `Consider adding the ${h.name} header`
+        : rating === 'insecure' ? (h.fix || `Review the ${h.name} value`) : undefined;
+      return { name: h.name, value, rating, recommendation };
+    });
+
+    const missing = headers.filter(h => h.rating === 'missing').length;
+    const insecure = headers.filter(h => h.rating === 'insecure').length;
+    const finalUrl = res.url || `https://${host}/`;
+    const summary = `${headers.length} headers checked: ${headers.length - missing - insecure} good, ${missing} missing, ${insecure} insecure`
+      + (finalUrl.startsWith('http://') ? ' (the site redirected to plain HTTP)' : '');
+    return { domain: host, finalUrl, statusCode: res.status, headers, summary };
   }
 }

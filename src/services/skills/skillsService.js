@@ -183,6 +183,14 @@ export class SkillsService {
     return names;
   }
 
+  /** Reject every pending skill at once (peer ones are remembered so syncs skip them). Returns the names. */
+  async rejectAll() {
+    const names = (await this.pending()).map(s => s.name);
+    const done = [];
+    for (const n of names) if (await this.reject(n)) done.push(n);
+    return done;
+  }
+
   /** Throw away a PENDING skill (a rejected peer-taught one). Active skills use remove(). */
   async reject(name) {
     const skill = await this.get(name);

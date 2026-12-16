@@ -22,6 +22,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { logger } from '../utils/logger.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -29,6 +30,7 @@ const PER_MODULE_CHARS = 1800;
 const DEFAULT_MAX_CHARS = 14000;
 const DEFAULT_MAX_DEPTH = 2;      // 1 = direct imports only
 const DEFAULT_MAX_INDIRECT = 12;  // modules listed beyond the direct imports
+const OWN_SURFACE_CHARS = 4000;   // the target's own API, when the prompt shows only excerpts of it
 const KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'function', 'constructor', 'super', 'new', 'typeof', 'await']);
 
 /**
@@ -122,7 +124,8 @@ async function grepSrc(repoRoot, pattern, extraArgs = []) {
     return stdout;
   } catch (err) {
     // grep exits 1 on "no match" — that is an answer, not a failure.
-    return err?.code === 1 ? '' : '';
+    if (err?.code !== 1) logger.warn(`selfModContext: grep failed for "${pattern}": ${err.message}`);
+    return '';
   }
 }
 
@@ -137,16 +140,27 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * @param {number} [opts.maxChars] - Overall size cap
  * @param {number} [opts.maxDepth] - Import depth to list (1 = direct imports only)
  * @param {number} [opts.maxIndirect] - Cap on modules listed beyond the direct imports
+ * @param {boolean} [opts.includeOwnSurface] - List the target's own exports/definitions first. For
+ *   prompts that show only excerpts of the target (the partial-edit path); a prompt that already
+ *   carries the whole file gains nothing and would spend the size cap on a duplicate.
  * @returns {Promise<string>} The block, or '' if nothing could be gathered
  */
 export async function buildCodeContext({
   repoRoot, targetFile, content, maxChars = DEFAULT_MAX_CHARS,
-  maxDepth = DEFAULT_MAX_DEPTH, maxIndirect = DEFAULT_MAX_INDIRECT
+  maxDepth = DEFAULT_MAX_DEPTH, maxIndirect = DEFAULT_MAX_INDIRECT, includeOwnSurface = false
 }) {
   if (!repoRoot || !targetFile || typeof content !== 'string') return '';
   const targetAbs = path.isAbsolute(targetFile) ? targetFile : path.join(repoRoot, targetFile);
   const targetRel = path.relative(repoRoot, targetAbs);
   const sections = [];
+
+  // 0. The target's own API, first so truncation never drops it — the excerpts alone do not
+  // show what the rest of the file already defines, so a generator re-adds or contradicts it.
+  if (includeOwnSurface) {
+    let own = extractApiSurface(content);
+    if (own.length > OWN_SURFACE_CHARS) own = own.slice(0, OWN_SURFACE_CHARS) + '\n  … (truncated)';
+    if (own) sections.push('CURRENT FILE API — what this file already exports and defines (outside the excerpts too):\n' + own);
+  }
 
   // 1. The real API of what the target imports.
   const apiParts = [];

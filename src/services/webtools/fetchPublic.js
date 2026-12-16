@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { assertPublicUrl } from '../../utils/publicUrl.js';
 import { isRetryableError } from '../../utils/retryUtils.js';
+import { logger } from '../../utils/logger.js';
 
 /**
  * GET a URL that someone else chose (a feed, a product page, a domain to investigate).
@@ -31,6 +32,28 @@ function checkRequestLimits(signal, deadlineAt) {
   }
 }
 
+/**
+ * Parse a Retry-After header value into a delay in milliseconds from now.
+ * Returns null if the value is missing or cannot be parsed.
+ * @param {string} headerValue
+ * @returns {number|null} milliseconds to wait, or null
+ */
+function parseRetryAfter(headerValue) {
+  if (!headerValue) return null;
+  // Try parsing as a number of seconds
+  const seconds = Number(headerValue);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds * 1000;
+  }
+  // Try parsing as an HTTP-date
+  const date = Date.parse(headerValue);
+  if (!isNaN(date)) {
+    const delay = date - Date.now();
+    return delay > 0 ? delay : null;
+  }
+  return null;
+}
+
 export async function fetchPublic(
   url,
   {
@@ -47,7 +70,12 @@ export async function fetchPublic(
     maxRetries = 0,
     retryDelay = 1000,
     retryBackoff = 2,
-    retryableStatuses = [500, 502, 503, 504]
+    retryableStatuses = [429, 500, 502, 503, 504],
+    // A Retry-After on a retryable status lengthens the wait to what the server asked for.
+    // The server is someone else's: an ask above maxRetryAfterMs is not waited out — the
+    // response is handed back as it is, so a hostile host cannot park the caller for an hour.
+    respectRetryAfter = true,
+    maxRetryAfterMs = 30000
   } = {}
 ) {
   if (!Number.isInteger(maxRetries) || maxRetries < 0) {
@@ -106,8 +134,19 @@ export async function fetchPublic(
         break;
       }
 
+      // Compute base wait using exponential backoff
+      let wait = retryDelay * retryBackoff ** attempt;
+
+      if (respectRetryAfter && !error && res?.headers?.['retry-after']) {
+        const serverDelay = parseRetryAfter(res.headers['retry-after']);
+        if (serverDelay !== null) {
+          if (serverDelay > maxRetryAfterMs) break;
+          wait = Math.max(wait, serverDelay);
+          logger.debug(`fetchPublic: Retry-After ${serverDelay}ms, waiting ${wait}ms`);
+        }
+      }
+
       // Never sleep past the deadline: if the wait would cross it, stop now.
-      const wait = retryDelay * retryBackoff ** attempt;
       if (deadlineAt !== null && Date.now() + wait >= deadlineAt) {
         if (error) throw error;
         break;

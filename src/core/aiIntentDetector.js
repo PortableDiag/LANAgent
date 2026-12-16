@@ -1,5 +1,6 @@
 import { asksToUseStoreItem, asksAboutStoreItem } from '../services/store/assetLibrary.js';
 import { logger } from '../utils/logger.js';
+import { routingThinksLess } from '../utils/routingThinking.js';
 import { StructuredOutputParser, JSONOutputParser } from '../services/outputParser.js';
 import { nowInZone, resolveRequestTime } from '../utils/wallClock.js';
 import { schemas } from '../services/outputSchemas.js';
@@ -3549,9 +3550,13 @@ Respond in JSON format:
 
       // Get AI to classify the intent
       const prompt = this.buildIntentPrompt(text, conversationContext);
+      // The answer is one number. At the model's default (high) thinking the pick took 4 to 21 s
+      // (2026-12-15: a meeting waited 30 s for routing alone), but without it plain questions went to plugins
+      // (routingThinking.js has the numbers), so the pick keeps thinking unless told otherwise.
       const response = await this.agent.providerManager.generateResponse(prompt, {
         maxTokens: 10,
-        temperature: 0.1
+        temperature: 0.1,
+        noReasoning: routingThinksLess(context, 'pick')
       });
 
       let intentId = parseInt(response.content.trim());

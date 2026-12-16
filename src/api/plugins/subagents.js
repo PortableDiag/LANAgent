@@ -543,7 +543,7 @@ export default class SubAgentsPlugin extends BasePlugin {
       return { success: false, error: 'Please provide an agent ID' };
     }
 
-    const result = await this.orchestrator.pauseAgent(data.agentId);
+    const result = await this.orchestrator.pauseAgent(data.agentId, data.reason);
     return result;
   }
 

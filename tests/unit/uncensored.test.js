@@ -94,3 +94,47 @@ test('healthCheck extends the base shape with rate-limit info', () => {
   assert.ok('totalRequests' in health);
   assert.ok('isActive' in health);
 });
+
+// --- New tests for configurable endpoints ---
+
+test('_normalizeUrl trims whitespace and removes trailing slashes', () => {
+  const provider = makeProvider();
+  assert.equal(provider._normalizeUrl('  https://example.com/api/  '), 'https://example.com/api');
+  assert.equal(provider._normalizeUrl('http://example.com//'), 'http://example.com');
+});
+
+test('_normalizeUrl throws on empty or invalid URL', () => {
+  const provider = makeProvider();
+  assert.throws(() => provider._normalizeUrl(''), /base URL cannot be empty/);
+  assert.throws(() => provider._normalizeUrl('   '), /base URL cannot be empty/);
+  assert.throws(() => provider._normalizeUrl('example.com'), /must start with http/);
+});
+
+test('constructor resolves baseUrl from config, env, default', () => {
+  const originalEnv = process.env.UNCENSORED_API_URL;
+  try {
+    delete process.env.UNCENSORED_API_URL;
+    // config.baseUrl takes precedence
+    const p1 = new UncensoredProvider({ apiKey: 'k', baseUrl: 'https://custom.example.com/v1' });
+    assert.equal(p1.baseUrl, 'https://custom.example.com/v1');
+    // env var used if no config
+    process.env.UNCENSORED_API_URL = 'https://env.example.com/api';
+    const p2 = new UncensoredProvider({ apiKey: 'k' });
+    assert.equal(p2.baseUrl, 'https://env.example.com/api');
+    // default used if neither
+    delete process.env.UNCENSORED_API_URL;
+    const p3 = new UncensoredProvider({ apiKey: 'k' });
+    assert.equal(p3.baseUrl, 'https://mkstqjtsujvcaobdksxs.functions.supabase.co/functions/v1/uncensoredlm-api');
+  } finally {
+    // Assigning undefined to process.env stores the string 'undefined'; delete instead.
+    if (originalEnv === undefined) delete process.env.UNCENSORED_API_URL;
+    else process.env.UNCENSORED_API_URL = originalEnv;
+  }
+});
+
+test('healthCheck includes the active endpoint', () => {
+  const provider = new UncensoredProvider({ apiKey: 'k', baseUrl: 'https://test.example.com' });
+  provider.apiKey = 'k'; // skip initialize
+  const health = provider.healthCheck();
+  assert.equal(health.endpoint, 'https://test.example.com');
+});

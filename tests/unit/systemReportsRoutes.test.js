@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import router, { diffReports } from '../../src/api/services/systemReports.js';
+import { SystemReport } from '../../src/models/SystemReport.js';
 
 // The last handler of a GET route (the one after authenticateToken).
 function handler(path) {
@@ -62,5 +63,50 @@ describe('GET /reports/:id', () => {
   it('registers /reports/diff before /reports/:id', () => {
     const paths = router.stack.filter(l => l.route).map(l => l.route.path);
     assert.ok(paths.indexOf('/reports/diff') < paths.indexOf('/reports/:id'));
+    assert.ok(paths.indexOf('/reports/compare-latest') < paths.indexOf('/reports/:id'));
+  });
+});
+
+describe('GET /reports/compare-latest', () => {
+  const h = handler('/reports/compare-latest');
+  const withFind = async (results, fn) => {
+    const orig = SystemReport.find;
+    const seen = [];
+    SystemReport.find = (q) => { seen.push(q); const c = { sort: () => c, limit: () => c, lean: async () => results }; return c; };
+    try { await fn(seen); } finally { SystemReport.find = orig; }
+  };
+
+  it('diffs the newest report against the one before it, older first', async () => {
+    const newer = { _id: '2', title: 'New', reportType: 'daily', createdAt: new Date('2026-12-02'), content: { performance: { avgResponseTime: 120 } } };
+    const older = { _id: '1', title: 'Old', reportType: 'daily', createdAt: new Date('2026-12-01'), content: { performance: { avgResponseTime: 100 } } };
+    await withFind([newer, older], async (seen) => {
+      const res = fakeRes();
+      await h({ query: { type: 'daily' } }, res);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(seen[0], { reportType: 'daily' });
+      assert.equal(res.body.report1.id, '1');
+      assert.equal(res.body.report2.id, '2');
+      assert.deepEqual(res.body.diff.performance.avgResponseTime, { report1: 100, report2: 120, absoluteChange: 20, percentageChange: 20 });
+    });
+  });
+
+  it('404s with fewer than two reports', async () => {
+    await withFind([{ _id: '1' }], async () => {
+      const res = fakeRes();
+      await h({ query: {} }, res);
+      assert.equal(res.statusCode, 404);
+      assert.match(res.body.error, /Found 1/);
+    });
+  });
+
+  it('rejects a type outside the enum, and an operator object, before querying', async () => {
+    await withFind([], async (seen) => {
+      for (const type of ['hourly', { $ne: 'daily' }, ['daily']]) {
+        const res = fakeRes();
+        await h({ query: { type } }, res);
+        assert.equal(res.statusCode, 400);
+      }
+      assert.equal(seen.length, 0);
+    });
   });
 });

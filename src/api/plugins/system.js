@@ -77,7 +77,7 @@ export default class SystemPlugin extends BasePlugin {
       },
       {
         command: 'remind',
-        description: 'Set a reminder, once or repeating (daily, weekly, monthly, yearly)',
+        description: 'Set a reminder, once or repeating (daily, weekdays, weekly, monthly, yearly)',
         usage: 'remind({ message: "clean the vacuum bags", minutes: 30 }) or repeating: remind({ message: "clean the vacuum bags", repeat: "monthly", startAt: "today 9:00" })'
       }
     ];

@@ -548,6 +548,38 @@ subAgentSchema.methods.updateConfig = async function(updates = {}) {
   return this;
 };
 
+/**
+ * Pause the agent and record who/why in its history.
+ * Already-paused agents are left alone. Resume always returns to 'idle':
+ * restoring 'running' would make canRun() refuse every later session.
+ *
+ * @param {string} [reason] - Human-readable reason for pausing
+ * @returns {Promise<boolean>} true when the status changed
+ */
+subAgentSchema.methods.pause = async function(reason) {
+  if (this.status === 'paused') return false;
+  const previousStatus = this.status;
+  this.status = 'paused';
+  this.addHistory('paused', { reason: reason || null, previousStatus });
+  logger.info(`Agent ${this.name} paused${reason ? `: ${reason}` : ''}`);
+  await this.save();
+  return true;
+};
+
+/**
+ * Resume a paused agent to 'idle' and record it in its history.
+ *
+ * @returns {Promise<boolean>} true when the status changed
+ */
+subAgentSchema.methods.resume = async function() {
+  if (this.status !== 'paused') return false;
+  this.status = 'idle';
+  this.addHistory('resumed', {});
+  logger.info(`Agent ${this.name} resumed`);
+  await this.save();
+  return true;
+};
+
 const SubAgent = mongoose.model('SubAgent', subAgentSchema);
 
 export default SubAgent;

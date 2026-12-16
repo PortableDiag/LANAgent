@@ -26,6 +26,7 @@ describe('VisionPlugin', () => {
       }
       throw new Error('ENOENT');
     };
+    plugin.fetcher = async () => { throw new Error('fetch should not be called in this test'); };
   });
 
   afterEach(() => {
@@ -120,5 +121,67 @@ describe('VisionPlugin', () => {
     assert.equal(result.answers.length, 2);
     assert.ok(result.answers.find(a => a.source === 'base64'));
     assert.ok(result.answers.find(a => a.path === '/tmp/test.png'));
+  });
+
+  // --- remote image URLs (fetched through fetchPublic; the fetcher is injected here) ---
+
+  const PNG_BYTES = Buffer.from(PNG, 'base64');
+  const reply = (data, status = 200) => async () => ({ status, data, headers: {} });
+
+  it('analyzes a remote image URL, typed from the bytes', async () => {
+    const calls = [];
+    plugin.fetcher = async (url, opts) => { calls.push({ url, opts }); return { status: 200, data: PNG_BYTES, headers: { 'content-type': 'text/html' } }; };
+    const result = await plugin.execute({ action: 'ask', url: 'https://example.com/image', question: 'what is it' });
+    assert.equal(result.success, true);
+    assert.equal(result.answers[0].url, 'https://example.com/image');
+    assert.match(result.answers[0].answer, /what is it \(image\/png\)/);
+    assert.equal(calls[0].opts.responseType, 'arraybuffer');
+    assert.equal(calls[0].opts.maxBytes, 10 * 1024 * 1024);
+  });
+
+  it('rejects a body that is not an image even if the server says it is', async () => {
+    plugin.fetcher = reply(Buffer.from('<html>error</html>'));
+    const result = await plugin.execute({ action: 'ask', url: 'https://example.com/a.png', question: 'q' });
+    assert.equal(result.success, false);
+    assert.match(result.answers[0].error, /Not a recognised image/);
+  });
+
+  it('reports an HTTP error status', async () => {
+    plugin.fetcher = reply(Buffer.alloc(0), 404);
+    const result = await plugin.execute({ action: 'ask', url: 'https://example.com/missing.jpg', question: 'q' });
+    assert.equal(result.success, false);
+    assert.match(result.answers[0].error, /HTTP 404/);
+  });
+
+  it('passes on a fetchPublic refusal (private address, too large, timeout)', async () => {
+    plugin.fetcher = async () => { throw new Error('Refusing to fetch a private address'); };
+    const result = await plugin.execute({ action: 'ask', url: 'http://192.168.0.1/cam.jpg', question: 'q' });
+    assert.equal(result.success, false);
+    assert.match(result.answers[0].error, /private address/);
+  });
+
+  it('refuses non-http schemes without fetching', async () => {
+    let called = false;
+    plugin.fetcher = async () => { called = true; };
+    const result = await plugin.execute({ action: 'ask', url: 'file:///etc/passwd', question: 'q' });
+    assert.equal(result.success, false);
+    assert.equal(called, false);
+  });
+
+  it('the real fetcher refuses a loopback URL', async () => {
+    delete plugin.fetcher;
+    const result = await plugin.execute({ action: 'ask', url: 'http://127.0.0.1/x.png', question: 'q' });
+    assert.equal(result.success, false);
+  });
+
+  it('analyzes several URLs and mixes with path and base64', async () => {
+    plugin.fetcher = reply(PNG_BYTES);
+    const result = await plugin.execute({
+      action: 'ask', path: '/tmp/test.png', base64: PNG,
+      urls: ['https://example.com/1.png', 'https://example.com/2.png'], question: 'combo'
+    });
+    assert.equal(result.success, true);
+    assert.equal(result.answers.length, 4);
+    assert.equal(result.answers.filter(a => a.url).length, 2);
   });
 });

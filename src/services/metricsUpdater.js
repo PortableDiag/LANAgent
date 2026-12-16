@@ -2,12 +2,19 @@ import { logger } from '../utils/logger.js';
 import ImprovementMetrics from '../models/ImprovementMetrics.js';
 import cron from 'node-cron';
 import { retryOperation } from '../utils/retryUtils.js';
+import NodeCache from 'node-cache';
+
+/** Local calendar day, YYYY-MM-DD: ImprovementMetrics stores each day at local midnight. */
+const dayKey = (d) => {
+  const x = new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+};
 
 /**
  * Service for updating pre-computed metrics
  */
 export class MetricsUpdaterService {
-  constructor() {
+  constructor(options = {}) {
     this.updateInterval = '0 */15 * * * *'; // Every 15 minutes
     this.dailyUpdateInterval = '5 0 * * *'; // 12:05 AM daily
     this.isRunning = false;
@@ -21,6 +28,17 @@ export class MetricsUpdaterService {
     // with self-mod / bug-fix runs and isn't a good fit for metrics).
     this._runningCurrent = false;
     this._runningPrev = false;
+
+    // Configuration with environment overrides
+    this.config = {
+      // 0 turns the backfill off.
+      reconcileLookbackDays: Number.isFinite(parseInt(process.env.METRICS_RECONCILE_LOOKBACK_DAYS, 10))
+        ? parseInt(process.env.METRICS_RECONCILE_LOOKBACK_DAYS, 10) : 30,
+      ...options
+    };
+
+    // Cache for expensive metric computations (5 min TTL)
+    this.cache = new NodeCache({ stdTTL: 300, checkperiod: 60 });
   }
 
   /**
@@ -49,6 +67,12 @@ export class MetricsUpdaterService {
         this.start();
 
         this._initialized = true;
+
+        // Backfill days with no record (the agent was down at the 00:05 run). In the background:
+        // initialize() is awaited by the boot chain, and a failed backfill must never stop the
+        // regular schedule.
+        this.reconcileMissingDays().catch(err =>
+          logger.warn(`[MetricsUpdater] missing-day reconciliation failed: ${err.message}`, { service: 'metrics-updater' }));
 
         logger.info('[MetricsUpdater] Metrics updater service initialized successfully', {
           service: 'metrics-updater'
@@ -330,9 +354,128 @@ export class MetricsUpdaterService {
   }
 
   /**
+   * Reconcile missing days in the metrics history.
+   *
+   * Examines a configurable lookback window (default 30 days) and recalculates
+   * any dates that have no usable metric record. Optionally forces recalculation
+   * of all dates in the window.
+   *
+   * @param {Object} [options={}]
+   * @param {number} [options.lookbackDays] - Number of days to look back (overrides config default)
+   * @param {Date}   [options.startDate]    - Explicit start of window (overrides lookbackDays)
+   * @param {Date}   [options.endDate]      - Explicit end of window (defaults to today)
+   * @param {boolean}[options.force=false]  - If true, recalculate every date in the window
+   * @returns {Promise<Object>} Report with examined, recalculated, skipped, and failed dates
+   */
+  async reconcileMissingDays(options = {}) {
+    const lookbackDays = options.lookbackDays ?? this.config.reconcileLookbackDays;
+    const force = options.force === true;
+    if (!options.startDate && !(lookbackDays > 0)) {
+      return { examinedDates: [], recalculatedDates: [], skippedDates: [], failures: [] };
+    }
+
+    // Determine the date window
+    const endDate = options.endDate ? new Date(options.endDate) : new Date();
+    endDate.setHours(23, 59, 59, 999);
+
+    let startDate;
+    if (options.startDate) {
+      startDate = new Date(options.startDate);
+    } else {
+      startDate = new Date(endDate);
+      startDate.setDate(startDate.getDate() - lookbackDays + 1);
+    }
+    startDate.setHours(0, 0, 0, 0);
+
+    logger.info('[MetricsUpdater] Starting missing-day reconciliation', {
+      service: 'metrics-updater',
+      startDate: dayKey(startDate),
+      endDate: dayKey(endDate),
+      force
+    });
+
+    // Fetch existing metrics for the window
+    let existingMetrics;
+    try {
+      existingMetrics = await ImprovementMetrics.getMetricsForRange(startDate, endDate);
+    } catch (error) {
+      logger.error('[MetricsUpdater] Failed to fetch metrics for reconciliation range', error, {
+        service: 'metrics-updater'
+      });
+      throw error;
+    }
+
+    // Build a set of dates that already have a metric record
+    const existingDates = new Set();
+    if (existingMetrics && Array.isArray(existingMetrics)) {
+      for (const metric of existingMetrics) {
+        if (metric && metric.date) {
+          existingDates.add(dayKey(metric.date));
+        }
+      }
+    }
+
+    const report = {
+      examinedDates: [],
+      recalculatedDates: [],
+      skippedDates: [],
+      failures: []
+    };
+
+    // Walk each day in the window
+    const current = new Date(startDate);
+    while (current <= endDate) {
+      const dateStr = dayKey(current);
+      report.examinedDates.push(dateStr);
+
+      const needsRecalc = force || !existingDates.has(dateStr);
+
+      if (!needsRecalc) {
+        report.skippedDates.push(dateStr);
+        current.setDate(current.getDate() + 1);
+        continue;
+      }
+
+      try {
+        // updateMetrics retries its own reads.
+        await ImprovementMetrics.updateMetrics(new Date(current));
+        report.recalculatedDates.push(dateStr);
+        logger.debug('[MetricsUpdater] Reconciled missing metrics', {
+          service: 'metrics-updater',
+          date: dateStr
+        });
+      } catch (error) {
+        report.failures.push({ date: dateStr, error: error.message });
+        logger.error(`[MetricsUpdater] Failed to reconcile metrics for ${dateStr}`, error, {
+          service: 'metrics-updater',
+          date: dateStr
+        });
+      }
+
+      current.setDate(current.getDate() + 1);
+    }
+
+    logger.info('[MetricsUpdater] Missing-day reconciliation complete', {
+      service: 'metrics-updater',
+      examined: report.examinedDates.length,
+      recalculated: report.recalculatedDates.length,
+      skipped: report.skippedDates.length,
+      failures: report.failures.length
+    });
+
+    return report;
+  }
+
+  /**
    * Get improvement statistics for API
    */
   async getImprovementStats(days = 30) {
+    const cacheKey = `improvementStats:${days}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     try {
       const endDate = new Date();
       const startDate = new Date();
@@ -347,7 +490,7 @@ export class MetricsUpdaterService {
       // Calculate trends
       const trends = this.calculateTrends(rangeMetrics);
 
-      return {
+      const stats = {
         current: latestMetrics ? {
           total: latestMetrics.cumulative.total,
           merged: latestMetrics.cumulative.merged,
@@ -371,6 +514,10 @@ export class MetricsUpdaterService {
           byImpact: this.aggregateByImpact(rangeMetrics)
         }
       };
+
+      // Cache the result
+      this.cache.set(cacheKey, stats);
+      return stats;
     } catch (error) {
       logger.error('[MetricsUpdater] Error getting improvement stats:', error);
       return null;

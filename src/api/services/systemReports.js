@@ -11,6 +11,7 @@ import os from 'os';
 import compression from 'compression';
 
 const router = Router();
+const REPORT_TYPES = ['daily', 'weekly', 'monthly', 'custom'];
 const reportCache = new NodeCache({ stdTTL: 300, checkperiod: 60 }); // 5 minute cache
 
 // Rate limiter for API routes
@@ -252,6 +253,56 @@ router.get('/reports/diff', authenticateToken, async (req, res) => {
   } catch (error) {
     logger.error('Failed to compute report diff:', error);
     res.status(500).json({ success: false, error: 'Failed to compute report diff' });
+  }
+});
+
+/**
+ * Compare the two most recent reports of a given type
+ * GET /api/system/reports/compare-latest
+ * 
+ * Query params:
+ * - type: Report type filter (daily, weekly, monthly, custom). If omitted, compares across all types.
+ */
+router.get('/reports/compare-latest', authenticateToken, async (req, res) => {
+  try {
+    const { type } = req.query;
+    const query = {};
+    if (type !== undefined) {
+      // A string from the enum only: ?type[$ne]=x would otherwise reach Mongo as an operator.
+      if (typeof type !== 'string' || !REPORT_TYPES.includes(type)) {
+        return res.status(400).json({ success: false, error: `type must be one of: ${REPORT_TYPES.join(', ')}` });
+      }
+      query.reportType = type;
+    }
+
+    const reports = await SystemReport.find(query)
+      .sort({ createdAt: -1 })
+      .limit(2)
+      .lean();
+
+    if (reports.length < 2) {
+      return res.status(404).json({
+        success: false,
+        error: 'Need at least 2 reports to compare. Found ' + reports.length
+      });
+    }
+
+    // reports[0] is newest, reports[1] is older
+    const older = reports[1];
+    const newer = reports[0];
+
+    res.json({
+      success: true,
+      report1: { id: older._id, title: older.title, reportType: older.reportType, createdAt: older.createdAt },
+      report2: { id: newer._id, title: newer.title, reportType: newer.reportType, createdAt: newer.createdAt },
+      diff: diffReports(older, newer)
+    });
+  } catch (error) {
+    logger.error('Failed to compare latest reports:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to compare latest reports'
+    });
   }
 });
 

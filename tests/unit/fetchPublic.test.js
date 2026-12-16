@@ -207,3 +207,98 @@ test('maxRetries rejects a negative or fractional value', async () => {
   await assert.rejects(fetchPublic(PUBLIC, { maxRetries: -1 }), RangeError);
   await assert.rejects(fetchPublic(PUBLIC, { maxRetries: 1.5 }), RangeError);
 });
+
+test('respects Retry-After seconds on 429 responses', async () => {
+  let attempts = 0;
+  const get = mock.method(axios, 'get', async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return { status: 429, data: 'rate limited', headers: { 'retry-after': '0.03' } };
+    }
+    return { status: 200, data: 'ok', headers: {} };
+  });
+
+  try {
+    const started = Date.now();
+    const res = await fetchPublic(PUBLIC, {
+      maxRetries: 1,
+      retryDelay: 1,
+      respectRetryAfter: true
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(get.mock.callCount(), 2);
+    assert.ok(Date.now() - started >= 20);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
+test('respects Retry-After HTTP-date on 503 responses', async () => {
+  let attempts = 0;
+  // Use a date 2 seconds in the future to guarantee the parsed delay is positive
+  // despite second-precision truncation in toUTCString().
+  const retryAt = new Date(Date.now() + 2000).toUTCString();
+  const get = mock.method(axios, 'get', async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return { status: 503, data: 'busy', headers: { 'retry-after': retryAt } };
+    }
+    return { status: 200, data: 'ok', headers: {} };
+  });
+
+  try {
+    const started = Date.now();
+    const res = await fetchPublic(PUBLIC, {
+      maxRetries: 1,
+      retryDelay: 1,
+      respectRetryAfter: true
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(get.mock.callCount(), 2);
+    // The wait should be at least 1 second (the server asked for ~2s).
+    assert.ok(Date.now() - started >= 1000);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
+test('can disable Retry-After handling', async () => {
+  let attempts = 0;
+  const get = mock.method(axios, 'get', async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return { status: 429, data: 'rate limited', headers: { 'retry-after': '1' } };
+    }
+    return { status: 200, data: 'ok', headers: {} };
+  });
+
+  try {
+    const started = Date.now();
+    const res = await fetchPublic(PUBLIC, {
+      maxRetries: 1,
+      retryDelay: 1,
+      respectRetryAfter: false
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(get.mock.callCount(), 2);
+    assert.ok(Date.now() - started < 500);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
+test('a Retry-After above maxRetryAfterMs is not waited out: the response comes back as it is', async () => {
+  const get = mock.method(axios, 'get', async () => ({ status: 429, data: 'slow down', headers: { 'retry-after': '3600' } }));
+  try {
+    const started = Date.now();
+    const res = await fetchPublic(PUBLIC, { maxRetries: 3, retryDelay: 1 });
+    assert.equal(res.status, 429);
+    assert.equal(get.mock.callCount(), 1);
+    assert.ok(Date.now() - started < 500);
+  } finally {
+    mock.restoreAll();
+  }
+});

@@ -1,4 +1,5 @@
 import { logger } from '../utils/logger.js';
+import { routingThinksLess } from '../utils/routingThinking.js';
 import { StructuredOutputParser } from '../services/outputParser.js';
 import { schemas } from '../services/outputSchemas.js';
 import { asksToSendVoiceNote } from '../api/plugins/textx.js';
@@ -419,9 +420,13 @@ User request:
 
 Analyze the request:`;
 
+      // A plan is short JSON. Thinking at the model's default spent the whole budget once and answered
+      // nothing after 35 s, then another model was asked (2026-12-15, a 105 s meeting reply).
+      const quick = routingThinksLess(context, 'plan');
       const response = await this.agent.providerManager.generateResponse(analysisPrompt, {
-        maxTokens: 800,
-        temperature: 0.3
+        maxTokens: quick ? 1500 : 800,
+        temperature: 0.3,
+        noReasoning: quick
       });
 
       // Parse JSON response with structured parser
@@ -525,7 +530,8 @@ Analyze the request:`;
       const stepNumber = i + 1;
       
       try {
-        logger.info(`Executing step ${stepNumber}/${steps.length}: ${step.description}`);
+        // The step's plugin and action are named: a step that hung for 60 s left no trace of what it had run (2026-12-15).
+        logger.info(`Executing step ${stepNumber}/${steps.length} (${step.plugin}.${step.action}): ${step.description}`);
 
         inheritTrellisTarget(steps, i, results);
 
@@ -572,7 +578,7 @@ Analyze the request:`;
         }
 
       } catch (error) {
-        logger.error(`Step ${stepNumber} execution error:`, error);
+        logger.error(`Step ${stepNumber} (${step.plugin}.${step.action}) execution error:`, error);
         results.push({
           stepNumber,
           description: step.description,
