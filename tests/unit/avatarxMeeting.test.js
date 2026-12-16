@@ -69,10 +69,38 @@ test('meeting meta and prompt: owner last, peers as context, names cleaned', () 
   assert.equal(meetingPrompt([{ role: 'user', name: 'Orbit', content: 'hi' }], meta), null);
 });
 
+test('meeting prompt takes the whole dialogue (AvatarX 0.4.239 names): owner to others, to you, own voice, 40 at most', () => {
+  const prev = process.env.OWNER_NAME; process.env.OWNER_NAME = 'Pat';
+  try {
+    const meta = { id: 'm', present: ['Nexus', 'ALICE', 'Orbit'] };
+    const many = Array.from({ length: 45 }, (_, i) => ({ role: 'user', name: 'Orbit', content: `line ${i}` }));
+    const turn = meetingPrompt([
+      ...many,
+      { role: 'user', name: 'Your_owner__to_Orbit_and_Nexus', content: 'Orbit, what is the weather?' },
+      { role: 'user', name: 'Orbit', content: 'Sunny.' },
+      { role: 'user', name: 'Your_owner__to_you', content: 'ALICE, how is the server?' },
+      { role: 'user', name: 'you__your_voice__in_this_meeting_', content: 'The server is fine.' },
+      { role: 'user', content: 'ALICE, what did Orbit just say?' }
+    ], meta, 'ALICE');
+    assert.equal(turn.input, 'ALICE, what did Orbit just say?');
+    assert.match(turn.context, /Pat said to Orbit and Nexus: Orbit, what is the weather\?/);
+    assert.match(turn.context, /Pat said to you earlier: ALICE, how is the server\?/);
+    assert.match(turn.context, /You \(ALICE\) said: The server is fine\./);
+    assert.match(turn.context, /Orbit \(another agent, not Pat\) said: Sunny\./);
+    assert.match(turn.context, /act only on what is said to you now/);
+    const dialogue = turn.context.split('\n').slice(1);
+    assert.equal(dialogue.length, 40);
+    assert.doesNotMatch(turn.context, /said: line 0$/m);
+    // a named owner line is never taken as the request
+    assert.equal(meetingPrompt([{ role: 'user', name: 'Your_owner__to_you', content: 'hi' }], meta, 'ALICE'), null);
+  } finally { if (prev === undefined) delete process.env.OWNER_NAME; else process.env.OWNER_NAME = prev; }
+});
+
 test('meeting voice session: text driven, ask_agent takes request, own voice', () => {
   const b = meetingSessionConfig({ room: ['ALICE', 'Orbit'], name: 'ALICE', owner: 'Pat', voice: 'marin', model: 'gpt-realtime-2.1' });
   assert.equal(b.session.audio.input.turn_detection, null);
   assert.equal(b.session.audio.output.voice, 'marin');
+  assert.match(b.session.instructions, /Always speak English, whatever language another agent uses, unless Pat asks/);
   assert.deepEqual(b.session.tools.map(t => t.name), ['ask_agent']);
   assert.deepEqual(b.session.tools[0].parameters.required, ['request']);
   assert.match(b.session.instructions, /agents Orbit/);
