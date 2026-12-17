@@ -88,3 +88,99 @@ describe('DCAStrategy - Performance Metrics', () => {
         assert.ok(info.state, 'base info kept');
     });
 });
+
+describe('DCAStrategy - Multi-tier dip buying', () => {
+    let strategy;
+
+    beforeEach(() => {
+        strategy = new DCAStrategy();
+    });
+
+    it('_getDipMultiplier uses single threshold when dipTiers is empty', () => {
+        strategy.config.dipTiers = [];
+        strategy.config.dipThreshold = -5;
+        strategy.config.dipMultiplier = 1.5;
+
+        assert.strictEqual(strategy._getDipMultiplier(-6), 1.5);
+        assert.strictEqual(strategy._getDipMultiplier(-5), 1.5);
+        assert.strictEqual(strategy._getDipMultiplier(-4), null);
+        assert.strictEqual(strategy._getDipMultiplier(0), null);
+    });
+
+    it('_getDipMultiplier picks the correct tier based on priceChange', () => {
+        strategy.config.dipTiers = [
+            { threshold: -5, multiplier: 1.5 },
+            { threshold: -10, multiplier: 2 },
+            { threshold: -20, multiplier: 3 }
+        ];
+
+        assert.strictEqual(strategy._getDipMultiplier(-3), null);
+        assert.strictEqual(strategy._getDipMultiplier(-5), 1.5);
+        assert.strictEqual(strategy._getDipMultiplier(-7), 1.5);
+        assert.strictEqual(strategy._getDipMultiplier(-10), 2);
+        assert.strictEqual(strategy._getDipMultiplier(-15), 2);
+        assert.strictEqual(strategy._getDipMultiplier(-20), 3);
+        assert.strictEqual(strategy._getDipMultiplier(-25), 3);
+    });
+
+    it('_getDipMultiplier returns null when no tier matches', () => {
+        strategy.config.dipTiers = [
+            { threshold: -10, multiplier: 2 }
+        ];
+        assert.strictEqual(strategy._getDipMultiplier(-9), null);
+        assert.strictEqual(strategy._getDipMultiplier(0), null);
+        assert.strictEqual(strategy._getDipMultiplier(5), null);
+    });
+
+    it('_getDipMultiplier handles unsorted tiers by picking the deepest applicable', () => {
+        strategy.config.dipTiers = [
+            { threshold: -20, multiplier: 3 },
+            { threshold: -5, multiplier: 1.5 },
+            { threshold: -10, multiplier: 2 }
+        ];
+
+        assert.strictEqual(strategy._getDipMultiplier(-6), 1.5);
+        assert.strictEqual(strategy._getDipMultiplier(-12), 2);
+        assert.strictEqual(strategy._getDipMultiplier(-22), 3);
+    });
+
+    it('_getDipMultiplier with priceChange exactly at threshold uses that tier', () => {
+        strategy.config.dipTiers = [
+            { threshold: -5, multiplier: 1.5 },
+            { threshold: -10, multiplier: 2 }
+        ];
+        assert.strictEqual(strategy._getDipMultiplier(-5), 1.5);
+        assert.strictEqual(strategy._getDipMultiplier(-10), 2);
+    });
+
+    it('_getDipMultiplier falls back to single multiplier when dipTiers is empty', () => {
+        strategy.config.dipTiers = [];
+        strategy.config.dipThreshold = -8;
+        strategy.config.dipMultiplier = 2.5;
+
+        assert.strictEqual(strategy._getDipMultiplier(-10), 2.5);
+        assert.strictEqual(strategy._getDipMultiplier(-8), 2.5);
+        assert.strictEqual(strategy._getDipMultiplier(-7), null);
+    });
+
+    it('_getDipMultiplier ignores malformed tiers and caps a multiplier at MAX_DIP_MULTIPLIER', () => {
+        strategy.config.dipThreshold = -5;
+        strategy.config.dipMultiplier = 1.5;
+        // a positive threshold, a text multiplier, a zero multiplier and a non-object: none of them is a tier
+        strategy.config.dipTiers = [{ threshold: 5, multiplier: 3 }, { threshold: -10, multiplier: 'lots' }, { threshold: -10, multiplier: 0 }, null];
+        assert.strictEqual(strategy._getDipMultiplier(-12), 1.5, 'no valid tier: the single setting applies');
+        strategy.config.dipTiers = [{ threshold: -10, multiplier: 20 }, { threshold: '-5', multiplier: '1.5' }];
+        assert.strictEqual(strategy._getDipMultiplier(-12), 5, 'a typo cannot buy twenty times the amount');
+        assert.strictEqual(strategy._getDipMultiplier(-6), 1.5, 'numeric strings from a config form are read');
+        strategy.config.dipTiers = 'not a list';
+        assert.strictEqual(strategy._getDipMultiplier(-6), 1.5);
+    });
+
+    it('a dip at the single threshold is still a dip when its multiplier is 1 or less', () => {
+        strategy.config.dipTiers = [];
+        strategy.config.dipThreshold = -5;
+        strategy.config.dipMultiplier = 1;
+        assert.strictEqual(strategy._getDipMultiplier(-6), 1);
+        assert.strictEqual(strategy._getDipMultiplier(-4), null);
+    });
+});

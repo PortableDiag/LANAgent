@@ -13,6 +13,9 @@ import { logger } from '../../../utils/logger.js';
  * - Reduces timing risk and emotional decision-making
  */
 
+/** The most a dip tier may multiply a buy by. */
+export const MAX_DIP_MULTIPLIER = 5;
+
 export class DCAStrategy extends BaseStrategy {
     constructor() {
         super(
@@ -29,6 +32,7 @@ export class DCAStrategy extends BaseStrategy {
             valueAveraging: true,       // Enable value averaging (buy more when cheap)
             dipThreshold: -5,           // Buy extra when price down 5%+
             dipMultiplier: 1.5,         // Buy 1.5x on dips
+            dipTiers: [],               // Multi-tier dip thresholds for value averaging
             riskTolerance: 0.5,         // Risk tolerance level (0 to 1)
             // Per-asset settings
             assetSettings: {
@@ -128,6 +132,27 @@ export class DCAStrategy extends BaseStrategy {
     }
 
     /**
+     * The buy multiplier for a price change, or null when it is not a dip.
+     * With `dipTiers` ([{ threshold: -10, multiplier: 2 }, ...]) the deepest tier the change has reached applies;
+     * without valid tiers the single dipThreshold / dipMultiplier applies, as before.
+     * A tier counts only when its threshold is a negative percent and its multiplier is a number above 0; a multiplier
+     * above MAX_DIP_MULTIPLIER is cut to it, so a typo (20 for 2.0) cannot buy twenty times the amount.
+     * @param {number} priceChange - Percentage price change from baseline
+     * @returns {number|null}
+     */
+    _getDipMultiplier(priceChange) {
+        const tiers = (Array.isArray(this.config.dipTiers) ? this.config.dipTiers : [])
+            .map(t => ({ threshold: Number(t?.threshold), multiplier: Number(t?.multiplier) }))
+            .filter(t => Number.isFinite(t.threshold) && t.threshold < 0 && Number.isFinite(t.multiplier) && t.multiplier > 0)
+            .sort((a, b) => a.threshold - b.threshold); // most negative first: the deepest tier reached wins
+        if (tiers.length > 0) {
+            const tier = tiers.find(t => priceChange <= t.threshold);
+            return tier ? Math.min(tier.multiplier, MAX_DIP_MULTIPLIER) : null;
+        }
+        return priceChange <= this.config.dipThreshold ? this.config.dipMultiplier : null;
+    }
+
+    /**
      * Analyze market for DCA opportunities
      */
     async analyze(marketData, portfolio, network, networkMode, tokenConfig) {
@@ -163,9 +188,10 @@ export class DCAStrategy extends BaseStrategy {
             const baseline = this.getBaseline(network, pricePair, networkMode);
             if (baseline) {
                 const priceChange = ((currentPrice - baseline.price) / baseline.price) * 100;
-                if (priceChange <= this.config.dipThreshold) {
+                const multiplier = this._getDipMultiplier(priceChange);
+                if (multiplier !== null) {
                     analysis.isDip = true;
-                    analysis.buyMultiplier = this.config.dipMultiplier;
+                    analysis.buyMultiplier = multiplier;
                     analysis.priceChange = priceChange;
                 }
             } else {
@@ -348,6 +374,7 @@ export class DCAStrategy extends BaseStrategy {
                 buyAmountUSD: this.config.buyAmountUSD,
                 intervalHours: this.config.buyIntervalHours,
                 valueAveraging: this.config.valueAveraging,
+                dipTiers: this.config.dipTiers,
                 riskTolerance: this.config.riskTolerance
             }
         };

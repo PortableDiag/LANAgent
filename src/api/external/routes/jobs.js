@@ -96,8 +96,85 @@ const batchStatus = async (req, res) => {
     return res.json({ success: true, results });
 };
 
-// Keep the batch route before the parameterized job route.
+// Fund notices taken in a batch are checked in the background, a few at a time: each check reads the chain, and the
+// single-job route answers at once too. A job already waiting is not queued twice; a full queue answers 429.
+const BATCH_FUND_CONCURRENCY = 5;
+const MAX_FUND_QUEUE = 200;
+const fundQueue = [];
+const fundQueued = new Set();
+let fundRunning = 0;
+
+function drainFundQueue() {
+    while (fundRunning < BATCH_FUND_CONCURRENCY && fundQueue.length) {
+        const jobId = fundQueue.shift();
+        fundRunning++;
+        Promise.resolve()
+            .then(() => agenticCommerceService.processFundedJob(jobId, { source: 'api' }))
+            .then(r => logger.info(`Job #${jobId} fund notice: ${r.status}${r.reason ? ` (${r.reason})` : ''}`))
+            .catch(err => logger.warn(`Job #${jobId} fund notice failed: ${err.message}`))
+            .finally(() => { fundRunning--; fundQueued.delete(jobId); drainFundQueue(); });
+    }
+}
+
+/** For tests: resolves when every queued fund notice has been processed. */
+export async function fundQueueIdle() {
+    while (fundRunning > 0 || fundQueue.length) await new Promise(r => setTimeout(r, 5));
+}
+
+/**
+ * POST /api/external/jobs/batch/fund
+ * Body: { jobIds: [1, 2, 3] }
+ * "I funded these": starts the on-chain check for each now instead of at the next poll. Answers 202 at once, like the
+ * single-job route; each job is verified on-chain before any work or gas. Poll each job (or /batch/status) for the result.
+ */
+const batchFund = async (req, res) => {
+    const { jobIds } = req.body || {};
+
+    if (!Array.isArray(jobIds) || jobIds.length === 0) {
+        return res.status(400).json({
+            success: false,
+            error: 'jobIds must be a non-empty array of positive integer IDs',
+            errorCode: 'invalid_job_ids'
+        });
+    }
+
+    if (jobIds.length > MAX_BATCH_SIZE) {
+        return res.status(400).json({
+            success: false,
+            error: `A maximum of ${MAX_BATCH_SIZE} job IDs is allowed per request`,
+            errorCode: 'batch_too_large'
+        });
+    }
+
+    if (jobIds.some((jobId) => !Number.isInteger(jobId) || jobId <= 0)) {
+        return res.status(400).json({
+            success: false,
+            error: 'jobIds must contain only positive integer IDs',
+            errorCode: 'invalid_job_ids'
+        });
+    }
+
+    if (!agenticCommerceService._initialized) {
+        return res.status(503).json({ success: false, error: 'Paid jobs are not enabled on this agent' });
+    }
+
+    const uniqueJobIds = [...new Set(jobIds)];
+    const fresh = uniqueJobIds.filter(id => !fundQueued.has(id));
+    if (fundQueue.length + fresh.length > MAX_FUND_QUEUE) {
+        return res.status(429).json({ success: false, error: 'Too many fund notices are waiting; try again shortly', errorCode: 'fund_queue_full' });
+    }
+    for (const id of fresh) { fundQueued.add(id); fundQueue.push(id); }
+    drainFundQueue();
+
+    res.status(202).json({
+        success: true,
+        results: uniqueJobIds.map(jobId => ({ jobId, status: 'checking', poll: `/api/external/jobs/${jobId}` }))
+    });
+};
+
+// Keep the batch routes before the parameterized job routes.
 router.post('/batch/status', batchStatus);
+router.post('/batch/fund', batchFund);
 
 // --- Public ---
 

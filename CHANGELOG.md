@@ -2,6 +2,25 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1125] - 2026-12-16
+
+Eight self-improvement PRs merged (two as written, six after repair); sixteen closed with reasons.
+
+### Added
+- `GET /api/revenue/records`: filter by several types, categories or networks at once (`types`, `categories`, `networks`, comma-separated or as a list), and by a USD value range (`minUsdValue`, `maxUsdValue`). An empty bound is no bound; a value that is not a number is a 400. (#2967, #3020)
+- `POST /api/external/jobs/batch/fund`: a fund notice for up to 50 paid jobs in one call. It answers 202 at once and checks each job on-chain in the background, five at a time; a job already waiting is not queued twice. (#3007)
+- `POST /api/external/transcode/probe`: a media file's details (container, duration, codecs, bitrates) without converting it, 5 credits, credits only. Every failure in the route returns the credits and the upload is deleted afterwards. Not on the gateway yet. (#3009)
+- Donation QR codes: a BIP21 payment link for bitcoin addresses. (#3026)
+- A position-size reading for rule-based strategies, from the risk per trade and the stop distance. The stop is read whether stored as a positive or a negative percent, the risk must be a fraction between 0 and 1, and the size never exceeds the whole portfolio. Nothing uses it yet. (#3005)
+- Indicators may set their own cache lifetime in seconds (positive only, at most an hour; otherwise the 60 s default). (#2989)
+- The averaging strategy accepts tiers of dip thresholds and multipliers. Malformed tiers are ignored, a multiplier is capped at 5, and with no tiers it behaves as before. Off by default. (#2982)
+
+### Fixed
+- Donation QR images for the same address and amount on two networks no longer share one cached picture. (#3026)
+
+### Known, not changed
+- On every paid upload route, an upload rejected by the shared checks (no file, wrong type, scan) is answered without the refund flag, so those credits are not returned.
+
 ## [2.25.1124] - 2026-12-16
 
 ### Added

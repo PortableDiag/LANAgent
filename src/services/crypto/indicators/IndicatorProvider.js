@@ -12,7 +12,7 @@ const logger = baseLogger.child ? baseLogger.child({ service: 'indicator-provide
 
 class IndicatorProvider {
   constructor() {
-    // Cache with 60 second TTL
+    // Cache with 60 second default TTL; per-indicator TTL can override this
     this.cache = new NodeCache({ stdTTL: 60, checkperiod: 30 });
 
     // Registered indicator functions
@@ -72,7 +72,7 @@ class IndicatorProvider {
    * Register an indicator
    * @param {string} name - Indicator name
    * @param {function} fn - Async function(context) => value
-   * @param {object} metadata - Optional metadata
+   * @param {object} metadata - Optional metadata (supports optional 'ttl' in seconds for per-indicator cache TTL)
    */
   register(name, fn, metadata = {}) {
     this.indicators.set(name, fn);
@@ -89,7 +89,7 @@ class IndicatorProvider {
    * Register a custom user-defined indicator
    * @param {string} name - Indicator name
    * @param {function} fn - Async function(context) => value
-   * @param {object} metadata - Optional metadata
+   * @param {object} metadata - Optional metadata (supports optional 'ttl' in seconds for per-indicator cache TTL)
    */
   registerCustomIndicator(name, fn, metadata = {}) {
     if (this.has(name)) {
@@ -131,7 +131,12 @@ class IndicatorProvider {
     // Execute indicator with retry logic
     try {
       const value = await retryOperation(() => fn(context), { retries: 3, context: `Indicator.${name}` });
-      this.cache.set(cacheKey, value);
+      // Use per-indicator TTL if provided, otherwise fall back to default cache TTL
+      // Only a positive number of seconds counts, capped at an hour: node-cache reads a ttl of 0 as "never expires",
+      // and a market reading must not be kept for ever.
+      const asked = Number(this.metadata.get(name)?.ttl);
+      if (Number.isFinite(asked) && asked > 0) this.cache.set(cacheKey, value, Math.min(asked, 3600));
+      else this.cache.set(cacheKey, value);
       return value;
     } catch (error) {
       logger.warn(`Indicator ${name} failed: ${error.message}`);

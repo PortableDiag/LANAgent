@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import path from 'path';
+import fs from 'fs/promises';
 import { externalAuthMiddleware } from '../middleware/externalAuth.js';
 import { paymentMiddleware } from '../middleware/payment.js';
 import { hybridAuth } from '../middleware/hybridAuth.js';
@@ -175,6 +176,39 @@ router.post('/convert',
     } catch (error) {
       logger.error('Transcode failed:', error);
       res.status(500).json({ success: false, error: 'Transcoding failed' });
+    }
+  }
+);
+
+/**
+ * POST /probe
+ * A media file's details (container, duration, size, bitrate, video and audio codecs) without converting it, read
+ * with ffprobe through the ffmpeg plugin's 'info' action. 5 credits, credits only: there is no on-chain service
+ * entry for it. Every failure answers `targetError: true`, so the credits come back; the upload is deleted after.
+ * Not published on the gateway yet: it needs a route and a catalog line there first.
+ */
+router.post('/probe',
+  ...hybridAuth('media-probe', 5, { policy: 'credit-only' }),
+  upload.single('file'),
+  validateMagicBytes,
+  scanWithVirusTotal,
+  async (req, res) => {
+    const fail = (status, error) => res.status(status).json({ success: false, error, targetError: true });
+    try {
+      if (!req.file?.path) return fail(400, 'A media file is required (multipart field "file")');
+      const ffmpeg = req.app.locals.agent?.apiManager?.apis?.get('ffmpeg');
+      if (!ffmpeg) return fail(503, 'Probe service not available');
+
+      const result = await ffmpeg.execute({ action: 'info', file: req.file.path });
+      // The plugin answers { success, result: text, data: { format, duration, size, bitrate, video?, audio? } }.
+      if (!result?.success || !result.data) return fail(502, 'The file could not be read as media');
+
+      res.json({ success: true, metadata: result.data });
+    } catch (error) {
+      logger.error('Probe failed:', error);
+      fail(500, 'Probe failed');
+    } finally {
+      if (req.file?.path) fs.unlink(req.file.path).catch(() => {});
     }
   }
 );

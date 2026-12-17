@@ -4,6 +4,8 @@
  * Portfolio and position-related indicators for rule-based strategies.
  */
 
+import { logger } from '../../../utils/logger.js';
+
 export class PositionIndicators {
   constructor() {
     this.indicators = new Map();
@@ -167,6 +169,48 @@ export class PositionIndicators {
     }, {
       type: 'number',
       description: 'Current position value in USD',
+      category: 'position'
+    });
+
+    // Position size recommendation based on risk parameters
+    this.register('position_size_recommendation', async (ctx) => {
+      try {
+        if (!ctx.strategy) return 0;
+        const position = ctx.strategy.getPosition(ctx.network);
+        const config = ctx.strategy.config || {};
+        // A fraction of the portfolio (0.02 = 2%). Anything outside (0, 1] is a config mistake (2 meant as 2%): no size.
+        const riskPerTrade = Number(config.riskPerTrade ?? 0.02);
+        // Strategies store the stop as a negative percent (stopLossThreshold: -3), as position_risk_level reads it.
+        const stopLossPercentage = Math.abs(Number(config.stopLossPercentage ?? config.stopLossThreshold ?? 5));
+        const currentPrice = Number(ctx.marketData?.prices?.[ctx.network]?.price) || 0;
+
+        if (!(currentPrice > 0) || !(stopLossPercentage > 0) || !(riskPerTrade > 0 && riskPerTrade <= 1)) return 0;
+
+        // Total portfolio value: stablecoin + native value
+        const nativeValue = (position.nativeAmount || 0) * currentPrice;
+        const portfolioValue = (position.stablecoinAmount || 0) + nativeValue;
+
+        if (portfolioValue <= 0) return 0;
+
+        const riskAmount = portfolioValue * riskPerTrade;
+        const stopDistance = currentPrice * (stopLossPercentage / 100);
+        // Never more than the whole portfolio: a stop tighter than the risk would otherwise ask for leverage.
+        const targetNativeAmount = Math.min(riskAmount / stopDistance, portfolioValue / currentPrice);
+
+        if (position.inStablecoin) {
+          return targetNativeAmount;
+        }
+
+        // Already in position: return additional size needed to reach target
+        const additional = targetNativeAmount - (position.nativeAmount || 0);
+        return Math.max(0, additional);
+      } catch (error) {
+        logger.error('Error calculating position_size_recommendation', { error: error.message, network: ctx.network });
+        return 0;
+      }
+    }, {
+      type: 'number',
+      description: 'Recommended position size in native units based on risk parameters',
       category: 'position'
     });
 

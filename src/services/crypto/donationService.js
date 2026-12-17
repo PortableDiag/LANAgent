@@ -53,7 +53,8 @@ class DonationService {
             errorCorrectionLevel = 'M'
         } = options;
 
-        const cacheKey = `${address}-${size}-${format}-${amount}-${colorDark}-${colorLight}-${errorCorrectionLevel}`;
+        // Include network in cache key to avoid collisions between different chains
+        const cacheKey = `${network}-${address}-${size}-${format}-${amount}-${colorDark}-${colorLight}-${errorCorrectionLevel}`;
         
         // Check cache
         if (this.qrCache.has(cacheKey)) {
@@ -64,9 +65,16 @@ class DonationService {
             // Build payment URI if amount specified
             let qrData = address;
             if (amount) {
-                // Create EIP-681 payment request for Ethereum
+                // Create EIP-681 payment request for Ethereum-compatible chains
                 if (network === 'ethereum' || network === 'bsc' || network === 'polygon') {
                     qrData = `ethereum:${address}?value=${amount}`;
+                    if (message) {
+                        qrData += `&message=${encodeURIComponent(message)}`;
+                    }
+                }
+                // Create BIP21 payment request for Bitcoin
+                else if (network === 'bitcoin' || network === 'btc') {
+                    qrData = `bitcoin:${address}?amount=${amount}`;
                     if (message) {
                         qrData += `&message=${encodeURIComponent(message)}`;
                     }

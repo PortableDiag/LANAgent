@@ -136,6 +136,7 @@ router.get('/admin/dashboard', authenticateToken, async (req, res) => {
       if (path.includes('/scrape')) serviceId = 'web-scraping';
       else if (path.includes('/youtube/download')) serviceId = 'youtube-download';
       else if (path.includes('/youtube/audio')) serviceId = 'youtube-audio';
+      else if (path.includes('/transcode/probe')) serviceId = 'media-probe';
       else if (path.includes('/transcode')) serviceId = 'media-transcode';
       else if (path.includes('/transcribe')) serviceId = 'audio-transcription';
       else if (path.includes('/tts')) serviceId = 'text-to-speech';
