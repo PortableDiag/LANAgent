@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { comeHereRequest, npcRequest, sizeRequest, captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
+import { comeHereRequest, npcRequest, sizeRequest, stayBySideRequest, whereAmIRequest, captureRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, useRequest, wearRequest, grabRequest } from '../../src/services/avatar/moveRequest.js';
 import { autoEmote, _resetEmoteClock } from '../../src/services/avatar/autoEmote.js';
 import { talkInstructions } from '../../src/services/voiceTalk.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
@@ -496,4 +496,21 @@ test('useRequest: places inside the room said any way, never another map (4784 #
   assert.equal(at('head over to the shed'), 'shed');
   assert.deepEqual(useRequest('go to the power room', things), { missing: 'power room' }, 'room alone names nothing');
   assert.equal(useRequest('go out in the rain', things), null, 'not a place here, and not said to be missing');
+});
+
+test('stayBySideRequest: a standing setting, on and off (AvatarX 0.4.245)', () => {
+  for (const on of ['stay by my side', 'Alice, stay by my side please', 'stay right beside me', 'follow me', 'keep by my side', 'turn on stay by my side', 'stay close to me', 'follow me around']) {
+    assert.deepEqual(stayBySideRequest(on), { on: true }, on);
+  }
+  for (const off of ['you can walk freely', 'You can walk freely now.', 'stop following me', 'turn off stay by my side', 'stay by my side off', "you're free to roam around", 'walk freely', "don't stay by my side", 'you can go wherever']) {
+    assert.deepEqual(stayBySideRequest(off), { on: false }, off);
+  }
+  for (const no of ['are you staying by my side', 'why do you follow me', 'follow me on the socials', 'she said stay by my side in the song and then the chorus came in and it went on for a long while after that', 'what does stay by my side do', 'stay here', 'come here', 'walk to the door', 'thanks for sticking with me']) {
+    assert.equal(stayBySideRequest(no), null, no);
+  }
+});
+
+test('whereAmIRequest: where the owner stands', () => {
+  for (const yes of ['where am I', 'Where am I right now?', 'do you know where I am', 'how far am I from you', 'how far are you from me', "what's my position"]) assert.equal(whereAmIRequest(yes), true, yes);
+  for (const no of ['where are you', 'where am I going wrong with this code', 'where is the door', 'how far is the moon from the earth']) assert.equal(whereAmIRequest(no), false, no);
 });

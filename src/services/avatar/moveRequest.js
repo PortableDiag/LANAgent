@@ -250,6 +250,36 @@ export function comeHereRequest(text) {
   return null;
 }
 
+/**
+ * Staying at the owner's side in VR (AvatarX 0.4.245, PATCH /agent/v1/state { stay_by_side }, 4784 #755). A standing
+ * setting, not one walk: "stay by my side", "follow me" → { on: true }; "you can walk freely", "stop following me",
+ * "turn off stay by my side" → { on: false }; else null. A question about it is not an order.
+ */
+export function stayBySideRequest(text) {
+  const tidy = / (?:alice|please|now|right now|for me|okay|ok|hey|from now on|always|just) /g;
+  const said = flatWords(text).replace(tidy, ' ').replace(tidy, ' ');
+  if (said.length > 80) return null;
+  // Talk about the words (a song, something somebody said) is not an order.
+  if (/ (?:said|says|say|sang|sings|song|lyrics?|called|titled|means?|mode do) /.test(said)) return null;
+  if (/^ (?:how|why|when|what|which|who|is|are|was|were|did|does|do you|will you|would you|can i|should) /.test(said)) return null;
+  if (/ (?:turn|switch|shut) (?:the )?(?:stay by my side|follow me|following)(?: mode)? off | (?:turn|switch|shut) off (?:the )?(?:stay by my side|follow me|following)(?: mode)? | stay by my side(?: mode)? off /.test(said)) return { on: false };
+  if (/ you (?:can|may|are free to|re free to) (?:walk|roam|wander|move|go|walk around|roam around|wander around|move around) (?:freely|free|around|wherever|anywhere|on your own|where you (?:like|want|please)|as you (?:like|want|please)) | (?:walk|roam|wander|move)(?: around)? (?:freely|free) | (?:go|feel free to) (?:roam|wander) /.test(said)) return { on: false };
+  if (/ (?:stop|quit|no need to keep|you can stop|don t keep|do not keep|don t|do not) (?:following me|staying (?:by|at|on) my side|stay (?:by|at|on) my side|sticking (?:by|to) my side|tailing me|trailing me) | no more following /.test(said)) return { on: false };
+  if (/ (?:turn|switch) (?:the )?(?:stay by my side|follow me|following)(?: mode)? on | (?:turn|switch) on (?:the )?(?:stay by my side|follow me|following)(?: mode)? | stay by my side(?: mode)? on /.test(said)) return { on: true };
+  if (/ (?:stay|keep|stick|remain|walk|be) (?:right |close )?(?:by|at|on|to) my side | stay (?:right |close )?(?:beside|next to|close to|near) me | (?:follow|keep following|tail|trail) me(?: around| everywhere| wherever i go| where i go)? $| keep (?:following|up with) me (?:around|everywhere|wherever i go) /.test(said)) return { on: true };
+  return null;
+}
+
+/**
+ * "Where am I?", "how far am I from you?" in VR (AvatarX 0.4.245 owner_at, 4784 #756): true when the words ask where
+ * the owner stands. Answered only while he is in VR; otherwise the question is an ordinary one.
+ */
+export function whereAmIRequest(text) {
+  const said = flatWords(text).replace(/ (?:alice|please|right now|now|exactly|currently) /g, ' ');
+  if (said.length > 90) return false;
+  return / where am i (?:standing |at |in here |in the room |in vr )?$| (?:do you know|can you (?:see|tell)|tell me) where i am (?:standing |at )?$| where do you (?:think|see) i am | what (?:is|s) my (?:position|location) (?:in (?:here|the room|vr) )?$| how far (?:away )?(?:am i|are you) from (?:you|me) | how far (?:apart|away) are we /.test(said);
+}
+
 export const VR_SIZES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 /**
  * The body's size in VR (AvatarX 0.4.199, POST /agent/v1/vr-size, 4784 #619): times the owner's own height.

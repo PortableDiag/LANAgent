@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
 import { ROLES, normalizeRole, resolveRoleModel, modelsInUse, autoFillRoles } from '../../services/avatar/avatarRoles.js';
-import { comeHereRequest, npcRequest, sizeRequest, VR_SIZES, flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
+import { comeHereRequest, npcRequest, sizeRequest, stayBySideRequest, whereAmIRequest, VR_SIZES, flatWords, giveRequest, seatOwnerRequest, spotRefineRequest, moveWithSpeech, roomRequest, laserPointRequest, facingRequest, gameRequest, grabRequest, moveRequest, placeRequest, pointedAt, putOnRequest, secondsAsked, spokenLabel, useRequest, wearRequest } from '../../services/avatar/moveRequest.js';
 import fs from 'node:fs/promises';
 import { DATA_PATH } from '../../utils/paths.js';
 import { propsFor, notOnBody, seatFor, variantKind, livePass, applyClipManifest, unpack, installVrm, addToManifest, readVrmInfo, readVrmaInfo, clipLabel, clipLoops, clipGesture, writeStoreAnimations, safeName, toStickerWebp, moodOf, portraitFromPreview, readSetSpec, setNamed, isPrivateModel, detailedModelId, removeFromGallery } from '../../services/store/assetLibrary.js';
@@ -348,7 +348,7 @@ export function liveExpiry(v) {
  */
 export function packExtra(p) {
   const out = {};
-  for (const k of ['stow_points', 'hair_collider', 'capacity', 'stow_rule', 'conflicts_with']) if (p?.[k] != null) out[k] = p[k];
+  for (const k of ['stow_points', 'hair_collider', 'capacity', 'stow_rule', 'conflicts_with', 'optics', 'grabbable', 'grab']) if (p?.[k] != null) out[k] = p[k];
   if (p?.pack_moves && typeof p.pack_moves === 'object') out.pack_moves = p.pack_moves;
   else if (p?.clips && typeof p.clips === 'object' && !Array.isArray(p.clips)) out.pack_moves = p.clips;
   return out;
@@ -4437,7 +4437,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       // The daypack (store 0.113.2) names no top-level file: its builds are per body family (files / keep_on placements),
       // and its `clips` is the pack-move table ({stow, retrieve, unsupported}), not a clip list.
       const own = p?.file || p?.keep_on?.placements?.standard?.file || Object.values(p?.files && typeof p.files === 'object' ? p.files : {}).find(f => f?.file)?.file;
-      if (!p?.prop || !p.keep_on || (Array.isArray(p.clips) && p.clips.length) || !own || !owned.has(p.buy?.variant)) continue;
+      // AvatarX 0.4.245 also holds a clipless prop that has `optics` or is `grabbable` (the range finder: no keep_on).
+      if (!p?.prop || !(p.keep_on || p.optics || p.grabbable === true) || (Array.isArray(p.clips) && p.clips.length) || !own || !owned.has(p.buy?.variant)) continue;
       const file = path.join(this.libraryDir(), safeName(p.buy.variant), path.basename(own));
       if (!(await fs.stat(file).then(() => true).catch(() => false))) continue;
       heldOnly.push({ name: p.prop, file, extra: packExtra(p) });
@@ -4904,6 +4905,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const recent = this._move && Date.now() - this._move.at < 5 * 60 * 1000 ? this._move : null;
     const sized = inMeeting ? null : await this.sizeByWords(text).catch(e => { this.logger.warn(`botsandborgs: size not read: ${e.message}`); return null; });
     if (sized) return sized;
+    const side = inMeeting ? null : await this.sideByWords(text).catch(e => { this.logger.warn(`botsandborgs: stay-by-side not read: ${e.message}`); return null; });
+    if (side) return side;
     const enemy = await this.npcByWords(text, { inMeeting }).catch(e => { this.logger.warn(`botsandborgs: enemies not read: ${e.message}`); return null; });
     if (enemy) return enemy;
     const hands = await this.handsByWords(text, { pointed, inMeeting }).catch(e => { this.logger.warn(`botsandborgs: wear/grab not read: ${e.message}`); return null; });
@@ -5466,6 +5469,26 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     await PluginSettings.setCached(this.name, 'vrSize', { size }).catch(() => {});
     this.logger.info(`botsandborgs: VR size ${size} on AvatarX`);
     return size === 1 ? 'Back to normal size.' : `Now ${size} times your height.`;
+  }
+
+  /**
+   * "Stay by my side" / "you can walk freely" (AvatarX 0.4.245: a standing setting the page keeps), and "where am I?"
+   * answered from the page's live reading of where he stands in VR. Returns the words to answer with, or null.
+   */
+  async sideByWords(said) {
+    const ask = stayBySideRequest(said);
+    if (ask) {
+      const { stayBySideOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const r = await stayBySideOnAvatarX(ask.on, this.avatarxOpts);
+      if (r == null) return null;
+      if (r === 'unsupported') return "This page can't keep me at your side yet; it needs an AvatarX update.";
+      if (r !== ask.on) return ask.on ? "I couldn't switch that on." : "I couldn't switch that off.";
+      this.logger.info(`botsandborgs: stay by side ${ask.on ? 'on' : 'off'} on AvatarX`);
+      return ask.on ? "I'll stay by your side in VR until you tell me I can walk freely." : "Okay, I'll walk freely.";
+    }
+    if (!whereAmIRequest(said)) return null;
+    const { ownerAtOnAvatarX, ownerAtWords } = await import('../../services/avatar/avatarx.js');
+    return ownerAtWords(await ownerAtOnAvatarX(this.avatarxOpts));
   }
 
   /**

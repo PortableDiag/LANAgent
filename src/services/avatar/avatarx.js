@@ -153,7 +153,8 @@ export function avatarxClipInfo(entry, packEntry = {}) {
 // Props sent with a spring or hit this run of the process, when the page does not echo them: sent once, not each round.
 const sentExtra = new Set();
 // The prop's own fields passed as the store gives them: the balloon's spring and hit (0.4.210), a pack's stow fields (0.4.224).
-const EXTRA_KEYS = ['spring', 'hit', 'stow_points', 'hair_collider', 'capacity', 'stow_rule', 'conflicts_with', 'pack_moves'];
+// 0.4.245: `optics`, `grabbable` and `grab` too (the range finder has no clip; the page refuses it without them).
+const EXTRA_KEYS = ['spring', 'hit', 'stow_points', 'hair_collider', 'capacity', 'stow_rule', 'conflicts_with', 'pack_moves', 'optics', 'grabbable', 'grab'];
 
 export async function pushPropsToAvatarX(listed, vrmDir, { keepOn = new Map(), heldOnly = [], ...opts } = {}) {
   const byProp = new Map();
@@ -732,6 +733,40 @@ export async function attackModeOnAvatarX(on, opts = {}) {
   if (!call) return null;
   try { return await call('POST', '/agent/v1/npcs/attack', JSON.stringify({ on: !!on })); }
   catch (e) { if (e.status === 409) return 'no page'; throw e; }
+}
+
+/**
+ * Stay at the owner's side in VR, or walk freely (AvatarX 0.4.245, PATCH /agent/v1/state { stay_by_side }): kept in the
+ * page's state until changed. → true/false as AvatarX now holds it, 'unsupported' (an older AvatarX), or null (not set up).
+ */
+export async function stayBySideOnAvatarX(on, opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  await call('PATCH', '/agent/v1/state', JSON.stringify({ stay_by_side: !!on }));
+  const st = await call('GET', '/agent/v1/state');
+  return typeof st?.stay_by_side === 'boolean' ? st.stay_by_side : 'unsupported';
+}
+
+/**
+ * Where the owner stands in VR, live (AvatarX 0.4.245 `owner_at`: in_vr, set, position, near / near_m, seated,
+ * from_you_m, age_s...). → the object, or null when AvatarX is not set up or is older.
+ */
+export async function ownerAtOnAvatarX(opts = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const st = await call('GET', '/agent/v1/state');
+  return st?.owner_at && typeof st.owner_at === 'object' ? st.owner_at : null;
+}
+
+/** The words for where he is, from owner_at; null when he is not in VR or the reading is old (over 30 s). */
+export function ownerAtWords(at) {
+  if (!at?.in_vr || (Number(at.age_s) || 0) > 30) return null;
+  const m = (n) => { const v = Number(n); return Number.isFinite(v) ? (v < 10 ? `${Math.round(v * 10) / 10}` : `${Math.round(v)}`) : null; };
+  const place = at.near ? (Number(at.near_m) <= 1.5 ? `at ${at.near}` : `${m(at.near_m) ?? 'a few'} metres from ${at.near}`) : null;
+  const far = m(at.from_you_m);
+  const first = place ? `You're ${at.seated ? 'sitting ' : ''}${place}`
+    : `You're ${at.seated ? 'sitting ' : ''}${at.set ? `in ${at.set}` : 'in the room with me'}`;
+  return `${first}${far ? `, ${far} ${far === '1' ? 'metre' : 'metres'} from me` : ''}.`;
 }
 
 const flatLabel = (l) => String(l || '').toLowerCase().replace(/^(?:the|an?) /, '').replace(/[^a-z0-9]+/g, ' ').trim();

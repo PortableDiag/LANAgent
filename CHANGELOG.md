@@ -2,6 +2,15 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1124] - 2026-12-16
+
+### Added
+- "Stay by my side" on the AvatarX page (AvatarX 0.4.245): said once, the agent keeps to the owner's side in VR until told "you can walk freely" (or "stop following me", "turn off stay by my side"). It is the page's own standing setting, so it also shows on the watch and in Settings. A question about it, or talk about the words, is not an order.
+- "Where am I?" and "how far am I from you?" in VR are answered from the page's live reading of where the owner stands (nearest named place, distance from the agent). Out of VR, or with a reading older than 30 seconds, the question is handled as any other.
+
+### Fixed
+- Props with no clip that the hand can take were never given to the page: only props with a keep-on placement were. The store's range finder (no clip, no placement) is such a prop. They now go up with their `optics`, `grabbable` and `grab` fields as the store gives them, which AvatarX 0.4.245 needs to accept them.
+
 ## [2.25.1123] - 2026-12-16
 
 ### Added
