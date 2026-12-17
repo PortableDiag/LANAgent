@@ -176,17 +176,20 @@ router.post('/api/connections/:id/disconnect', authenticateToken, async (req, re
 });
 
 // Execute Command via SSH
+// Optional 'timeout' (seconds, 1-170): the command is stopped and the call answers
+// when it runs longer. Without one the command runs as before, to its own end.
 router.post('/api/connections/:id/execute', authenticateToken, async (req, res) => {
   try {
     const agent = req.app.locals.agent;
     const { id } = req.params;
-    const { command } = req.body;
-    
-    const result = await agent.apiManager.executeAPI('ssh', 'execute', { 
-      action: 'execute',
-      connectionId: id, 
-      command 
-    });
+    const { command, timeout } = req.body;
+
+    const asked = Number(timeout);
+    const params = { action: 'execute', connectionId: id, command };
+    // 170 s: the plugin call itself is cut at 180 s.
+    if (Number.isFinite(asked) && asked >= 1) params.timeout = Math.min(Math.floor(asked), 170);
+
+    const result = await agent.apiManager.executeAPI('ssh', 'execute', params);
     
     res.json(result);
   } catch (error) {

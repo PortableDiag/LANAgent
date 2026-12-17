@@ -12,11 +12,44 @@ import { logger } from '../../utils/logger.js';
  * Only emojis in Telegram's fixed reaction list are accepted by setMessageReaction
  * (ReactionTypeEmoji in @grammyjs/types); all three below are in it.
  * Off with TELEGRAM_REACTIONS=false.
+ *
+ * Customise the emojis via environment variables:
+ *   TELEGRAM_REACTION_WORKING  – shown while the agent processes the message
+ *   TELEGRAM_REACTION_DONE     – shown when the reply was sent successfully
+ *   TELEGRAM_REACTION_FAILED   – shown when processing fails
+ * If not set, the hardcoded defaults below are used.
  */
 
 export const REACTION_WORKING = '👀';
 export const REACTION_DONE = '👍';
 export const REACTION_FAILED = '🤷';
+
+/**
+ * Get the working reaction emoji from environment or fallback.
+ * @param {object} [env=process.env] - Environment variables object
+ * @returns {string} Emoji character
+ */
+export function getWorkingEmoji(env = process.env) {
+  return env.TELEGRAM_REACTION_WORKING || REACTION_WORKING;
+}
+
+/**
+ * Get the done reaction emoji from environment or fallback.
+ * @param {object} [env=process.env] - Environment variables object
+ * @returns {string} Emoji character
+ */
+export function getDoneEmoji(env = process.env) {
+  return env.TELEGRAM_REACTION_DONE || REACTION_DONE;
+}
+
+/**
+ * Get the failed reaction emoji from environment or fallback.
+ * @param {object} [env=process.env] - Environment variables object
+ * @returns {string} Emoji character
+ */
+export function getFailedEmoji(env = process.env) {
+  return env.TELEGRAM_REACTION_FAILED || REACTION_FAILED;
+}
 
 export function reactionsEnabled(env = process.env) {
   return String(env.TELEGRAM_REACTIONS ?? 'true').trim().toLowerCase() !== 'false';
@@ -123,18 +156,18 @@ export class ReactionAck {
   }
 
   start() {
-    this._set(REACTION_WORKING, 'working');
+    this._set(getWorkingEmoji(), 'working');
     return this;
   }
 
   /** The reply was sent. First settlement wins; later calls are ignored. */
   ok() {
-    this._settle(REACTION_DONE, 'done');
+    this._settle(getDoneEmoji(), 'done');
   }
 
   /** Processing failed or produced nothing useful. */
   fail() {
-    this._settle(REACTION_FAILED, 'failed');
+    this._settle(getFailedEmoji(), 'failed');
   }
 
   _settle(emoji, phase) {

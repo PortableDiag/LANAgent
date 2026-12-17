@@ -2,6 +2,14 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1126] - 2026-12-17
+
+Two self-improvement PRs merged (one as written, one after repair).
+
+### Added
+- `POST /ssh/api/connections/:id/execute`: optional `timeout` in seconds (1 to 170). A command that runs longer is stopped and the call answers `timedOut` with the output so far. Without a timeout a command runs as before (#3030; as written the plugin ignored the value).
+- Telegram reactions: the three emoji can be set with `TELEGRAM_REACTION_WORKING`, `TELEGRAM_REACTION_DONE` and `TELEGRAM_REACTION_FAILED`. Telegram shows only emoji from its fixed reaction list (#3029).
+
 ## [2.25.1125] - 2026-12-16
 
 Eight self-improvement PRs merged (two as written, six after repair); sixteen closed with reasons.

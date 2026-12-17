@@ -129,7 +129,7 @@ export default class SSHPlugin extends BasePlugin {
         return await this.disconnect(data.connectionId);
 
       case 'execute':
-        return await this.executeCommand(data.connectionId, data.command);
+        return await this.executeCommand(data.connectionId, data.command, data.timeout);
 
       case 'list-connections':
         return await this.listConnections();
@@ -256,7 +256,8 @@ export default class SSHPlugin extends BasePlugin {
     }
   }
 
-  async executeCommand(connectionId, command) {
+  /** timeoutSec (optional): stop the command and answer after that many seconds. */
+  async executeCommand(connectionId, command, timeoutSec) {
     const conn = this.activeConnections.get(connectionId);
     
     if (!conn) {
@@ -266,10 +267,20 @@ export default class SSHPlugin extends BasePlugin {
       };
     }
     
+    const limit = Number(timeoutSec);
     return new Promise((resolve) => {
+      let done = false;
+      let timer = null;
+      const finish = (answer) => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        resolve(answer);
+      };
+
       conn.exec(command, (err, stream) => {
         if (err) {
-          resolve({
+          finish({
             success: false,
             error: `Command execution failed: ${err.message}`
           });
@@ -278,9 +289,21 @@ export default class SSHPlugin extends BasePlugin {
         
         let output = '';
         let errorOutput = '';
+
+        if (Number.isFinite(limit) && limit > 0) {
+          timer = setTimeout(() => {
+            // Closing the channel ends the remote command's session.
+            try { stream.close(); } catch { /* already gone */ }
+            finish({
+              success: false,
+              error: `Command timed out after ${limit}s`,
+              data: { stdout: output, stderr: errorOutput, timedOut: true }
+            });
+          }, limit * 1000);
+        }
         
         stream.on('close', (code, signal) => {
-          resolve({
+          finish({
             success: true,
             data: {
               stdout: output,
