@@ -514,3 +514,16 @@ test('whereAmIRequest: where the owner stands', () => {
   for (const yes of ['where am I', 'Where am I right now?', 'do you know where I am', 'how far am I from you', 'how far are you from me', "what's my position"]) assert.equal(whereAmIRequest(yes), true, yes);
   for (const no of ['where are you', 'where am I going wrong with this code', 'where is the door', 'how far is the moon from the earth']) assert.equal(whereAmIRequest(no), false, no);
 });
+
+test('captureRequest: a video from the web or a standing order is not a camera capture', () => {
+  for (const t of [
+    'Every morning at 7am send me the latest episode video from https://rumble.com/c/somechannel',
+    'send me the latest video from that youtube channel',
+    'send me the latest episode video',
+    'every day send me the last video',
+    'send me the newest video from example.com',
+  ]) assert.equal(captureRequest(t), null, t);
+  assert.equal(captureRequest('The video file, I need you to send me the video so disruptions stop interrupting my viewing'), null);
+  assert.deepEqual(captureRequest('send me the last video'), { action: 'send', kind: 'clip', count: 1 });
+  assert.equal(captureRequest('send me those photos from the camera')?.action, 'send');
+});

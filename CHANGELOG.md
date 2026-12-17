@@ -2,6 +2,12 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1127] - 2026-12-17
+
+### Fixed
+- A request for a video from the web (a link, a channel, an episode) or a standing order ("every morning at 7 send me the latest ...") was taken for a request about the VR camera's captures and answered "There are no videos from the camera yet". Such requests now go to the assistant as usual.
+- Video downloads: a channel or playlist on a Cloudflare-gated site (Rumble) failed at once with 403. The playlist download now uses the solved cookies the single-video download uses, and tries each browser disguise in turn (the first one configured is not in every yt-dlp build). Its answer lists the files it wrote (`files`).
+
 ## [2.25.1126] - 2026-12-17
 
 Two self-improvement PRs merged (one as written, one after repair).

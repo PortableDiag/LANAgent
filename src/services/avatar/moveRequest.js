@@ -582,8 +582,14 @@ export function captureRequest(text) {
   }
   const noun = said.match(new RegExp(` (${NOUN}) `));
   if (!noun) return null;
+  // Never a capture: a video from the web (a link, a channel, an episode) or a standing order ("every morning at 7").
+  // 2026-12-17: "every morning at 7am send me the latest episode video from <link>" was answered "no videos from the camera yet".
+  if (/https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|tv|io|co)\b/i.test(String(text || ''))
+    || / (?:episodes?|channels?|podcasts?|streams?|livestreams?|youtube|rumble|odysee|tiktok|twitter|instagram|online|website|internet) /.test(said)
+    || / (?:every|each) (?:morning|day|night|evening|afternoon|week|weekday|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday) | daily | weekly | nightly /.test(said)) return null;
   // A capture is meant: the one(s) taken, the last, those, from VR/the camera; never "a video of you dancing".
-  const meant = / (?:that|those|these|the (?:last|latest|newest|most recent|first)|last|latest|newest|my|our) /.test(said)
+  // The pointing word has to sit by the noun ("my last two videos"), not anywhere in the sentence ("send me the video so ... my viewing").
+  const meant = new RegExp(` (?:that|those|these|the (?:last|latest|newest|most recent|first)|last|latest|newest|my|our) (?:[a-z0-9]+ ){0,2}${NOUN} `).test(said)
     || / (?:i|we|you) (?:just )?(?:took|shot|recorded|made|snapped) | (?:did|have) (?:i|we|you) (?:take|taken|shoot|shot|record|recorded) | do (?:i|we|you) have | (?:from|in|with) (?:the )?(?:vr|camera|headset) /.test(said)
     || new RegExp(` the (?:\\d+|two|three) ${NOUN} | the ${NOUN} $`).test(said);
   if (!meant || (/ of (?:you|yourself) /.test(said) && !/ (?:you|i|we) (?:just )?took /.test(said))) return null;

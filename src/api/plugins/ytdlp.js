@@ -1026,7 +1026,20 @@ export default class YtDlpPlugin extends BasePlugin {
 
     await this._ensureVpn();
 
-    let command = `${this._buildBaseCommand(data)} -f ${format}`;
+    // A Cloudflare-gated site (Rumble) answers 403 to a channel listing without the solved cookies the
+    // single-video path already uses. 2026-12-17: "the latest episode from <rumble channel>" failed here in a second.
+    let cookieCtx = null;
+    try {
+      cookieCtx = await this._getCookieContext(url);
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+    const enriched = cookieCtx
+      ? { ...data, url, _cookieFile: cookieCtx.cookieFile, _cookieUserAgent: cookieCtx.userAgent }
+      : data;
+
+    const commandFor = (target) => {
+    let command = `${this._buildBaseCommand(target ? { ...enriched, _impersonate: target } : enriched)} -f ${format}`;
 
     // Output template for playlists
     command += ` -o "${path.join(this.downloadDir, '%(playlist)s/%(playlist_index)s - %(title).120B [%(id)s].%(ext)s')}"`;
@@ -1043,26 +1056,44 @@ export default class YtDlpPlugin extends BasePlugin {
     command += ` --download-archive "${path.join(this.downloadDir, 'archive.txt')}"`;
     
     command += ` "${url}"`;
-    
+    return command;
+    };
+
+    // The first disguise is not always one this yt-dlp build has ("Impersonate target chrome-136 is not available"),
+    // and a gated site may refuse one and take the next: try each before giving up, as the single-video path does.
+    const targets = enriched._cookieFile || this._needsImpersonate(url) ? this.impersonateTargets : [null];
+    let command = '';
+    let lastError = null;
     try {
-      logger.info(`Downloading playlist: ${command}`);
-      const { stdout, stderr } = await execAsync(command, { maxBuffer: 10 * 1024 * 1024 });
+      for (const target of targets) {
+        command = commandFor(target);
+        try {
+          logger.info(`Downloading playlist: ${command}`);
+          const { stdout, stderr } = await execAsync(command, { maxBuffer: 10 * 1024 * 1024 });
       
-      // Parse output to count downloads
-      const downloadCount = (stderr.match(/\[download\] Downloading video/g) || []).length;
+          // Parse output to count downloads
+          const out = `${stdout}\n${stderr}`;
+          const downloadCount = (out.match(/\[download\] Downloading (?:video|item)/g) || []).length;
+          // The files this run wrote or already had, so the caller can send one without searching the folder.
+          const files = [...new Set([...out.matchAll(/\[(?:download|Merger)\] (?:Destination: |Merging formats into ")?(\/[^"\n]+?\.(?:mp4|mkv|webm|mov|m4a|mp3))(?:"| has already been downloaded)?$/gm)].map(m => m[1]))];
       
-      return {
-        success: true,
-        result: `Playlist download completed. Downloaded ${downloadCount} videos`,
-        location: path.join(this.downloadDir),
-        command: command
-      };
-      
-    } catch (error) {
+          return {
+            success: true,
+            result: `Playlist download completed. Downloaded ${downloadCount} videos`,
+            files,
+            location: path.join(this.downloadDir),
+            command: command
+          };
+        } catch (error) {
+          lastError = error;
+          if (!/Impersonate target|HTTP Error 403|Forbidden/i.test(`${error.message} ${error.stderr || ''}`)) break;
+          logger.warn(`[ytdlp] playlist: ${target || 'plain'} refused, trying the next disguise`);
+        }
+      }
       return {
         success: false,
-        error: `Playlist download failed: ${error.message}`,
-        stderr: error.stderr
+        error: `Playlist download failed: ${lastError?.message}`,
+        stderr: lastError?.stderr
       };
     } finally {
       // Playlists land many files at once — trim back to cap when done.
