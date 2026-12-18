@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1130] - 2026-12-18
+
+### Changed
+- **The GitHub Discovery notice lists only what was queued.** Ideas the classifier turned down were listed one by one with "— skipped", which read as work done and then not done. They are now a count in the first line, a run that queued nothing sends no notice, and the notice says that nothing is built yet (a built one arrives as a pull request).
+
 ## [2.25.1129] - 2026-12-18
 
 ### Added
