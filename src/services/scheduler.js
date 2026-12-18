@@ -428,6 +428,13 @@ class TaskScheduler {
       await runFollowUp(this.agent, job.attrs.data || {});
     });
 
+    // A standing order: the owner's own request, run on its schedule (services/standingOrders.js). Downloads can take
+    // long, so the lock outlives the default ten minutes and a second copy never starts beside a running one.
+    this.agenda.define('standing-order', { lockLifetime: 3 * 60 * 60 * 1000, concurrency: 2 }, async (job) => {
+      const { runStandingOrder } = await import('./standingOrders.js');
+      await runStandingOrder(this.agent, job);
+    });
+
     // Reminder job
     this.agenda.define('reminder', async (job) => {
       const { message, userId, notificationMethod = 'telegram', repeat, anchor } = job.attrs.data;

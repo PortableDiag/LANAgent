@@ -2,6 +2,16 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1129] - 2026-12-18
+
+### Added
+- **Standing orders: a repeating request that really runs.** "Every morning at 7am send me the latest episode from <channel>", "every Friday at 5pm email me the report", "check the backups every night" now create a scheduled job that keeps the request in the owner's words and runs it each time as if they had just asked. The result is sent to them (a message, or a file; a file over Telegram's 50 MB limit goes as download links), and a run that fails says so. "List my standing orders" shows each one with its next run and how the last one went; "cancel the daily video job" stops one. New scheduler actions `createStandingOrder`, `listStandingOrders`, `cancelStandingOrder`. Before this there was no such feature at all, so the request got an "I'm setting that up" from a model with nothing behind it.
+- **Memory of earlier days.** A plain answer now sees the end of the previous conversation and older turns that share words with the question, each with its date (30 days back). Until now it saw only the last six hours, so every morning started from nothing.
+
+### Fixed
+- **A reply can no longer claim work that did not happen.** A words-only reply that says "I'm setting up…", "I've scheduled…", "I'm downloading…", or acts out shell commands and describes output it made up, is caught: the request is handed to the tools, and if they do nothing either the reply is rewritten to say plainly what was not done. Every words-only reply is also told what is really scheduled, so a question about "the job" is answered from the job list.
+- **A single-video download given a channel address takes that channel's newest video** instead of refusing it.
+
 ## [2.25.1128] - 2026-12-17
 
 ### Added

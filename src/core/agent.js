@@ -60,6 +60,8 @@ import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
 import { lullPairing, LULL_PAIR } from '../interfaces/web/stage.js';
 import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn, otherAgentInvite, otherAgentInviteAnswer } from '../services/avatar/avatarx.js';
 import { captureRequest, linkAvatarsRequest } from '../services/avatar/moveRequest.js';
+import { parseStandingOrder, standingOrderQuestion, listStandingOrders, ordersText, latestVideoRequest } from '../services/standingOrders.js';
+import { pretendsWork, WORDS_ONLY_RULE } from './pretendedWork.js';
 import { meetingTurn } from '../services/avatar/meetingGuard.js';
 
 const execAsync = promisify(exec);
@@ -1130,6 +1132,54 @@ export class Agent extends EventEmitter {
         const content = await this._meetInvite(input, context);
         await this.memoryManager?.storeConversation(context.userId, input, content, context);
         return { type: 'text', content };
+      }
+
+      // "Every morning at 7am send me …", "what standing orders do I have", "cancel the daily video job": the owner's
+      // repeating requests are made, listed and cancelled here, before a model can answer that it did (2026-12-17: "I'm
+      // setting up that 7am job", with no job; the next morning it invented a crontab to explain the missing video).
+      if (!context.standingOrder && context.interface !== 'avatarx-meet') {
+        const asked = standingOrderQuestion(input);
+        const order = asked ? null : parseStandingOrder(input);
+        if (asked || order) {
+          try {
+            const entry = this.apiManager?.apis?.get?.('scheduler');
+            const plugin = entry?.enabled === false ? null : (entry?.instance || entry);
+            if (plugin?.execute) {
+              const r = await plugin.execute(order
+                ? { action: 'createStandingOrder', instruction: order.instruction, request: input, _context: { ...context, originalInput: input } }
+                : (asked === 'cancel' ? { action: 'cancelStandingOrder', which: input } : { action: 'listStandingOrders' }));
+              const content = r?.result || r?.error;
+              if (content) {
+                logger.info(`[standing-order] ${order ? 'create' : asked} from "${String(input).slice(0, 80)}": ${r.success ? 'ok' : 'refused'}`);
+                await this.memoryManager?.storeConversation(context.userId, input, content, context);
+                return { type: 'text', content };
+              }
+            }
+          } catch (err) { logger.warn(`Standing order not handled: ${err.message}`); }
+        }
+      }
+
+      // "Send me the latest episode from <channel address>": one download of that channel's newest video, sent as the file
+      // (or as links when it is over Telegram's limit). 720p unless the words name a quality.
+      const latestVideo = context.interface === 'avatarx-meet' ? null : latestVideoRequest(input);
+      if (latestVideo) {
+        try {
+          const entry = this.apiManager?.apis?.get?.('ytdlp');
+          const plugin = entry?.enabled === false ? null : (entry?.instance || entry);
+          if (plugin?.execute) {
+            await context.showThinking?.('Downloading the latest video…');
+            logger.info(`[latest-video] ${latestVideo.url} at ${latestVideo.quality}`);
+            const r = await plugin.execute({ action: 'download', url: latestVideo.url, quality: latestVideo.quality });
+            if (r?.success && r.file?.path) {
+              const caption = `${r.title || r.file.filename} (${r.file.size || ''})`.replace(' ()', '');
+              await this.memoryManager?.storeConversation(context.userId, input, `Downloaded and sent: ${caption}`, context);
+              return { type: 'video', path: r.file.path, filename: r.file.filename, caption, supports_streaming: true };
+            }
+            const content = `⚠️ I could not get the latest video from ${latestVideo.url}: ${r?.error || 'the download returned no file'}`;
+            await this.memoryManager?.storeConversation(context.userId, input, content, context);
+            return { type: 'text', content };
+          }
+        } catch (err) { logger.warn(`Latest video not fetched: ${err.message}`); }
       }
 
       // "Invite Orbit", "did Orbit's invite go out", "his link came through cut off" (AvatarX 0.4.86): only that agent
@@ -4286,11 +4336,13 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
       const tCtx = Date.now();
       // Memories, recent conversation, preferences and matching skills are independent lookups
       // (an embedding call, Mongo reads, a cached embedding): fetch them together, not in turn.
-      const [memories, recentResult, preferences, skillsText] = await Promise.all([
+      const [memories, recentResult, preferences, skillsText, earlier, standingOrders] = await Promise.all([
         this.memoryManager.recall(query, { userId: context.userId, limit: 5 }),
         this.memoryManager.getConversationContext(context.userId, 10, context.threadId).then(r => ({ r }), e => ({ e })),
         this.memoryManager.getUserPreferences(context.userId),
-        getSkillsService().promptFor(query).catch(() => '')
+        getSkillsService().promptFor(query).catch(() => ''),
+        (this.memoryManager.getEarlierConversation?.(context.userId, query) || Promise.resolve([])).catch(() => []),
+        listStandingOrders(this).catch(() => null)
       ]);
       logger.info(`[latency] answer context gathered in ${Date.now() - tCtx} ms`);
 
@@ -4351,6 +4403,22 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
       if (context.meetingBodyBrief) systemPrompt += `${context.meetingBodyBrief}\n\n`;
       else if (context.bodyBrief) systemPrompt += `${context.bodyBrief} To do one, the owner only has to ask for it by name. You are not doing a move unless an action just reported it: never say you are.\n\n`;
 
+      // Earlier days. Without them every morning started from nothing ("where is the video from the job you set up?").
+      if (earlier?.length) {
+        systemPrompt += 'Earlier conversations with this person, oldest first, each with its date ("assistant" is you). ' +
+          'This is your memory of them: answer from it when asked what was said, asked or promised before. ' +
+          'A promise of yours in here is only a sentence: it is not proof the thing was done.\n' +
+          earlier.map(t => `[${t.createdAt.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}] ${t.role}: ${t.content.replace(/\s+/g, ' ').slice(0, 400)}`).join('\n').slice(-6000) + '\n\n';
+      }
+
+      // What is really scheduled, so a question about "the job" is answered from the job list and not from a guess.
+      if (standingOrders) {
+        systemPrompt += `Standing orders (the owner's repeating requests) that exist right now — this list is complete: ${standingOrders.length ? `\n${ordersText(standingOrders)}` : 'NONE. Nothing is scheduled to run for them on a repeat, whatever an earlier reply said.'}\n` +
+          'A new one is made when the owner says it with its schedule, for example "every morning at 7am send me …".\n\n';
+      }
+
+      systemPrompt += `${WORDS_ONLY_RULE}\n\n`;
+
       // Skills (SKILL.md procedures) that match the question
       if (skillsText) {
         systemPrompt += `Relevant skills (procedures you know — answer from them when they apply):\n${skillsText}\n\n`;
@@ -4392,6 +4460,30 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
         content: aiResponse?.content ? `${aiResponse.content.substring(0, 50)}...` : 'undefined'
       });
       
+      // Words that claim work: give the request to the tools, and if they do nothing either, say so instead.
+      if (aiResponse?.content && !context.noPretendCheck && pretendsWork(aiResponse.content)) {
+        logger.warn(`[pretended-work] a words-only reply claimed work; handing the request to the tools: "${String(aiResponse.content).replace(/\s+/g, ' ').slice(0, 160)}"`);
+        let real = null;
+        try {
+          const rendered = await this._runReasoning(query, { ...context, noPretendCheck: true });
+          real = String(rendered?.content ?? rendered?.text ?? '').trim() || null;
+        } catch (err) { logger.warn(`[pretended-work] tools run failed: ${err.message}`); }
+        if (real && !pretendsWork(real)) {
+          aiResponse = { ...aiResponse, content: real };
+        } else {
+          try {
+            const again = await this.providerManager.generateResponse(contextualQuery, {
+              systemPrompt: `${systemPrompt}Your previous draft broke the rule above: it claimed or acted out work that did not happen. Write the reply again, honestly: what was and was not done, in two or three sentences, no code blocks.\n`,
+              temperature: 0.2, maxTokens: 400
+            });
+            const text = String(again?.content || '').trim();
+            aiResponse = { ...aiResponse, content: text && !pretendsWork(text) ? text : "I haven't done that: nothing was run or set up from that message. Tell me what you want done and I'll do it for real, or say it with its schedule (for example \"every morning at 7am send me …\") to make it a standing order." };
+          } catch {
+            aiResponse = { ...aiResponse, content: "I haven't done that: nothing was run or set up from that message." };
+          }
+        }
+      }
+
       // Ensure we have a valid response
       if (!aiResponse || !aiResponse.content) {
         logger.warn("AI provider returned empty response", { aiResponse });

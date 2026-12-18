@@ -117,6 +117,24 @@ export default class SchedulerPlugin extends BasePlugin {
         usage: 'cancelTask [taskId]'
       },
       {
+        command: 'createStandingOrder',
+        description: 'Do something for the owner on a repeating schedule: every day, every weekday, every Friday, at a set time. The request is kept in their words and run each time as if they had just asked, and the result (a message or a file) is sent to them. Use this for ANY "every morning/day/week at <time> do X" request that is not a plain reminder',
+        usage: 'createStandingOrder({ instruction: "Send me the latest episode video from https://example.com/c/show", cron: "0 7 * * *" }) or createStandingOrder({ request: "<the owner\'s whole sentence>" })',
+        examples: ['every morning at 7am send me the latest episode from this channel', 'each day at noon tell me the weather', 'every Friday at 5pm email me the weekly report', 'every night check the backups and tell me', 'daily at 9 summarize my inbox', 'every weekday morning send me the news']
+      },
+      {
+        command: 'listStandingOrders',
+        description: 'List the standing orders (the owner\'s own repeating requests): what each does, when it next runs and how its last run went',
+        usage: 'listStandingOrders',
+        examples: ['what standing orders do I have', 'list my scheduled jobs', 'what cron jobs are set up', 'did the daily job run', 'what do you do for me every day']
+      },
+      {
+        command: 'cancelStandingOrder',
+        description: 'Cancel one standing order, by its number in the list, its id, or words from what it does',
+        usage: 'cancelStandingOrder({ which: "2" }) or cancelStandingOrder({ which: "rumble episode" })',
+        examples: ['cancel the daily video job', 'stop sending me the weather every day', 'delete standing order 2']
+      },
+      {
         command: 'pauseJob',
         description: 'Pause a recurring scheduled job',
         usage: 'pauseJob [taskId]'
@@ -156,6 +174,15 @@ export default class SchedulerPlugin extends BasePlugin {
         case 'cancelTask':
           return await this.cancelTask(taskId);
 
+        case 'createStandingOrder':
+          return await this.createStandingOrder(params);
+
+        case 'listStandingOrders':
+          return await this.listStandingOrders();
+
+        case 'cancelStandingOrder':
+          return await this.cancelStandingOrder(params);
+
         case 'pauseJob':
           return await this.pauseJob(taskId);
 
@@ -165,7 +192,7 @@ export default class SchedulerPlugin extends BasePlugin {
         default:
           return { 
             success: false, 
-            error: 'Unknown action. Supported actions: parseCron, nextRun, listScheduledTasks, cancelTask, pauseJob, resumeJob' 
+            error: 'Unknown action. Supported actions: parseCron, nextRun, listScheduledTasks, cancelTask, pauseJob, resumeJob, createStandingOrder, listStandingOrders, cancelStandingOrder' 
           };
       }
     } catch (error) {
@@ -288,6 +315,63 @@ export default class SchedulerPlugin extends BasePlugin {
    * definitions behind it. `this.agent.scheduler.agenda` is the established
    * accessor, already used by the email and sinch plugins.
    */
+  /** A repeating request of the owner's. Takes { instruction, cron } or the whole sentence in `request`. */
+  async createStandingOrder(params = {}) {
+    const so = await import('../../services/standingOrders.js');
+    const ctx = params._context || {};
+    const sentence = params.request || params.originalInput || params.query || ctx.originalInput || '';
+    let { instruction, cron } = params;
+    let every;
+    const read = so.parseStandingOrder(sentence) || (instruction && !cron ? so.parseStandingOrder(instruction) : null);
+    if (read) {
+      // The schedule comes from the owner's words when they hold one; a model's cron is only a fallback.
+      cron = read.cron;
+      every = read.every;
+      instruction = read.instruction;
+    }
+    if (!cron || !instruction) {
+      return { success: false, error: 'No standing order was created: I need what to do and when (for example "every morning at 7am send me …").' };
+    }
+    try {
+      const order = await so.createStandingOrder(this.agent, {
+        instruction, cron, every, timezone: params.timezone, userId: ctx.userId, interfaceName: ctx.interface
+      });
+      const first = order.nextRunAt ? new Date(order.nextRunAt).toLocaleString('en-US', { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'soon';
+      return {
+        success: true,
+        order,
+        result: order.existed
+          ? `That standing order already exists (${order.every}): ${order.instruction}. Next run: ${first}.`
+          : `Standing order saved (${order.every}): ${order.instruction}\nFirst run: ${first}. Each run sends you the result, or tells you it failed. Say "list my standing orders" to see it, or "cancel the standing order" to stop it.`
+      };
+    } catch (err) {
+      return { success: false, error: `No standing order was created: ${err.message}` };
+    }
+  }
+
+  async listStandingOrders() {
+    const so = await import('../../services/standingOrders.js');
+    const orders = await so.listStandingOrders(this.agent);
+    return {
+      success: true,
+      count: orders.length,
+      orders,
+      result: orders.length ? `Standing orders (${orders.length}):\n${so.ordersText(orders)}` : 'There are no standing orders. Nothing is scheduled to run for you on a repeat.'
+    };
+  }
+
+  async cancelStandingOrder(params = {}) {
+    const so = await import('../../services/standingOrders.js');
+    try {
+      const r = await so.cancelStandingOrder(this.agent, params.which ?? params.taskId ?? params.id ?? '');
+      if (r.cancelled) return { success: true, cancelled: r.cancelled, result: `Cancelled the standing order (${r.cancelled.every}): ${r.cancelled.instruction}` };
+      if (!r.orders.length) return { success: false, error: 'There are no standing orders to cancel.' };
+      return { success: false, error: `Nothing was cancelled: say which one.\n${so.ordersText(r.matches.length ? r.matches : r.orders)}` };
+    } catch (err) {
+      return { success: false, error: `Nothing was cancelled: ${err.message}` };
+    }
+  }
+
   async listScheduledTasks() {
     const agenda = this.agent?.scheduler?.agenda;
     if (!agenda) {

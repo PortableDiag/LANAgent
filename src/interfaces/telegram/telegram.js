@@ -1327,6 +1327,39 @@ export class TelegramInterface extends EventEmitter {
     return Markup.inlineKeyboard(buttons);
   }
 
+  /**
+   * Send the owner a file something produced without them asking in this chat (a standing order's video). Up to
+   * Telegram's bot limit it goes as the file itself; larger, or refused, it goes as download links, never as nothing.
+   */
+  async sendFileToOwner(filePath, { type = 'document', caption = '', filename } = {}) {
+    if (!this.authorizedUserId) throw new Error('no owner chat to send to');
+    const fs = await import('fs');
+    const pathMod = await import('path');
+    const { TELEGRAM_SEND_LIMIT_MB, downloadLinksText } = await import('./downloadLinks.js');
+    const name = filename || pathMod.basename(filePath);
+    const sizeMB = (await fs.promises.stat(filePath)).size / (1024 * 1024);
+    const tg = this.bot.telegram;
+    const chat = this.authorizedUserId;
+    const cap = String(caption || '').slice(0, 1000);
+    if (sizeMB <= TELEGRAM_SEND_LIMIT_MB) {
+      try {
+        const source = { source: filePath, filename: name };
+        if (type === 'video') await tg.sendVideo(chat, source, { caption: cap, supports_streaming: true });
+        else if (type === 'photo') await tg.sendPhoto(chat, source, { caption: cap });
+        else if (type === 'audio') await tg.sendAudio(chat, source, { caption: cap });
+        else await tg.sendDocument(chat, source, { caption: cap });
+        logger.info(`Telegram: sent the owner ${type} "${name}" (${sizeMB.toFixed(1)}MB)`);
+        return { sent: 'file', sizeMB };
+      } catch (err) {
+        logger.warn(`Telegram: could not send "${name}" as a file (${err.message}); sending links`);
+      }
+    }
+    const links = await downloadLinksText(this.agent, filePath, name, sizeMB);
+    await tg.sendMessage(chat, `${cap ? `${cap}\n\n` : ''}${links}`, { link_preview_options: { is_disabled: true } });
+    logger.info(`Telegram: sent the owner download links for "${name}" (${sizeMB.toFixed(1)}MB)`);
+    return { sent: 'links', sizeMB };
+  }
+
   async sendNotification(message, options = {}) {
     try {
       if (!this.authorizedUserId) {

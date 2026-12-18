@@ -391,6 +391,35 @@ export class MemoryManager {
   }
 
   /**
+   * What was said before today's talk: the end of the previous conversation, plus older turns that share words with the
+   * question. getConversationContext() stops at six hours on purpose, which left "where is the video from the job you
+   * set up yesterday?" with no yesterday to look at (2026-12-18). Oldest first, each with its date.
+   */
+  async getEarlierConversation(userId, query, { days = 30, recent = 8, matches = 8 } = {}) {
+    if (Transcript.db?.readyState !== 1) return [];
+    const before = new Date(Date.now() - 6 * 3600_000);
+    const after = new Date(Math.max(Date.now() - days * 86400_000, this.clearedAt(userId) + 1));
+    if (after >= before) return [];
+    const base = { userId: String(userId), createdAt: { $gte: after, $lt: before } };
+    const STOP = new Set(['what', 'when', 'where', 'which', 'that', 'this', 'with', 'from', 'have', 'your', 'about', 'there', 'their', 'they', 'were', 'will', 'would', 'could', 'should', 'does', 'said', 'still', 'just', 'like', 'want', 'need', 'please', 'today', 'todays', 'yesterday', 'tell', 'know', 'been', 'them', 'then', 'than', 'some', 'into', 'here', 'also', 'make', 'made', 'send', 'sent']);
+    const words = [...new Set(String(query || '').toLowerCase().match(/[a-z0-9][a-z0-9'-]{3,}/g) || [])].filter(w => !STOP.has(w)).slice(0, 8)
+      .map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    try {
+      const [last, hits] = await Promise.all([
+        Transcript.find(base).sort({ _id: -1 }).limit(recent).lean(),
+        words.length ? Transcript.find({ ...base, content: { $regex: words.join('|'), $options: 'i' } }).sort({ _id: -1 }).limit(matches).lean() : []
+      ]);
+      const seen = new Map();
+      for (const r of [...last, ...hits]) seen.set(String(r._id), r);
+      return [...seen.values()].sort((x, y) => new Date(x.createdAt) - new Date(y.createdAt))
+        .map(r => ({ role: r.role, content: String(r.content || ''), createdAt: new Date(r.createdAt) }));
+    } catch (err) {
+      logger.debug(`Earlier conversation lookup failed: ${err.message}`);
+      return [];
+    }
+  }
+
+  /**
    * Refill the in-memory follow-up buffer (last 10 messages per user, 30-minute window)
    * from the transcript after a restart.
    */

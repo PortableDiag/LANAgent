@@ -657,12 +657,19 @@ export default class YtDlpPlugin extends BasePlugin {
     }
 
     if (isBulkUrl(url)) {
-      logger.warn(`[ytdlp] Refusing bulk URL on single-video download: ${url}`);
-      return {
-        success: false,
-        error: `"${url}" points at a channel or feed, not a single video. ` +
-               `Use the "playlist" command (with maxItems) to download a collection.`
-      };
+      // One video asked for, a channel given: that is its newest one ("send me the latest episode from <channel>").
+      // Refusing it left the request with nothing to run (2026-12-17). Never the whole channel from this path.
+      const latest = await this._latestInListing(url, data);
+      if (!latest) {
+        logger.warn(`[ytdlp] No single video found on the listing: ${url}`);
+        return {
+          success: false,
+          error: `"${url}" points at a channel or feed, and its newest video could not be read. ` +
+                 `Use the "playlist" command (with maxItems) to download a collection.`
+        };
+      }
+      logger.info(`[ytdlp] ${url} is a listing; taking its newest video: ${latest}`);
+      url = latest;
     }
 
     const dedupKey = `video|${url}|${format}|${quality}|${subtitles ? 1 : 0}|${output || ''}`;
@@ -1011,6 +1018,30 @@ export default class YtDlpPlugin extends BasePlugin {
         error: `Search failed: ${error.message}`
       };
     }
+  }
+
+  /** The newest video's own URL on a channel or feed page, or null. Lists one item; downloads nothing. */
+  async _latestInListing(url, data = {}) {
+    let cookieCtx = null;
+    try { cookieCtx = await this._getCookieContext(url); } catch { return null; }
+    const enriched = cookieCtx
+      ? { ...data, url, _cookieFile: cookieCtx.cookieFile, _cookieUserAgent: cookieCtx.userAgent }
+      : { ...data, url };
+    const targets = enriched._cookieFile || this._needsImpersonate(url) ? this.impersonateTargets : [null];
+    for (const target of targets) {
+      const command = `${this._buildBaseCommand(target ? { ...enriched, _impersonate: target } : enriched)} ` +
+        `--flat-playlist --playlist-items 1 --print "%(webpage_url,url)s" "${url}"`;
+      try {
+        const { stdout } = await execAsync(command, { maxBuffer: 4 * 1024 * 1024, timeout: 120000 });
+        const found = String(stdout).split('\n').map(l => l.trim()).find(l => /^https?:\/\//.test(l));
+        if (found && !isBulkUrl(found)) return found;
+        return null;
+      } catch (error) {
+        if (!/Impersonate target|HTTP Error 403|Forbidden/i.test(`${error.message} ${error.stderr || ''}`)) return null;
+        logger.warn(`[ytdlp] listing: ${target || 'plain'} refused, trying the next disguise`);
+      }
+    }
+    return null;
   }
 
   async downloadPlaylist(data) {
