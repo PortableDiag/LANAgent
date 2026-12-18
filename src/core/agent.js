@@ -1843,57 +1843,24 @@ If answering needs information that is not in the conversation above (messages, 
               }
             }
             // falls through — a Trellis clarify is answered as a question with the channel's context
-            case 'query':
-              // Process as general AI query using the active AI provider
-              // Recall relevant knowledge memories for context
-              let queryMemoryContext = '';
-              try {
-                const queryMemories = await this.memoryManager.recall(input, {
-                  userId: context.userId,
-                  limit: 5,
-                  type: 'knowledge'
-                });
-                if (queryMemories && queryMemories.length > 0) {
-                  queryMemoryContext = '\nRelevant knowledge from memory:\n';
-                  for (const mem of queryMemories) {
-                    queryMemoryContext += `- ${mem.content}\n`;
-                  }
-                }
-              } catch (err) {
-                logger.debug('Memory recall for query failed:', err.message);
-              }
-
-              // Include memory context — and, from a Trellis channel, the conversation there
-              const channelCtx = this._conversationBlock(context);
-              const contextualInput = (queryMemoryContext || channelCtx) ?
-                `${channelCtx}${queryMemoryContext}\nThe user now says: ${input}\n` +
-                  (channelCtx ? 'Read it as part of that conversation: if you asked them something, this is likely their answer.' : '') :
-                input;
-
-              let queryResponse;
-              if (context.onStreamChunk) {
-                queryResponse = await this.providerManager.generateStreamingResponse(
-                  contextualInput,
-                  { maxTokens: 500, temperature: 0.7, systemPrompt: this.getSystemPrompt(), signal: context.abortSignal },
-                  context.onStreamChunk
-                );
-              } else {
-                queryResponse = await this.providerManager.generateResponse(contextualInput, {
-                  maxTokens: 500,
-                  temperature: 0.7,
-                  systemPrompt: this.getSystemPrompt()
-                });
-              }
+            case 'query': {
+              // A general answer. It used to be written here with only "knowledge" memories and no conversation at all, so
+              // it knew nothing said a minute ago or yesterday, and nothing checked what it claimed (2026-12-18: "Done.
+              // Resending to your Telegram now", with nothing sent). handleNaturalQuery has the conversation, earlier days,
+              // what is really scheduled, and the check on claimed work: one path for every general answer.
+              const nl = await this.handleNaturalQuery(input, context);
+              let queryContent = typeof nl === 'string' ? nl : String(nl?.content ?? '');
               // A general answer has no tools: markup like <plugin name="dialx"><action>… was sent to the owner as the answer
               // (2026-11-21). Say plainly that it was not checked instead.
-              if (/<plugin\s+name=|<action>/i.test(queryResponse?.content || '')) {
-                const kept = String(queryResponse.content).replace(/<plugin\b[\s\S]*?(<\/plugin>|$)/gi, '').replace(/<\/?(action|params)>[^<]*/gi, '').trim();
+              if (/<plugin\s+name=|<action>/i.test(queryContent)) {
+                const kept = queryContent.replace(/<plugin\b[\s\S]*?(<\/plugin>|$)/gi, '').replace(/<\/?(action|params)>[^<]*/gi, '').trim();
                 logger.warn('General answer carried tool markup; removed it');
-                queryResponse = { ...queryResponse, content: `${kept ? `${kept}\n\n` : ''}I couldn't look that up from here. Ask me again and I'll check it directly.`.trim() };
+                queryContent = `${kept ? `${kept}\n\n` : ''}I couldn't look that up from here. Ask me again and I'll check it directly.`.trim();
               }
-              const response_content = { type: 'text', content: queryResponse.content };
-              await this.memoryManager.storeConversation(context.userId, input, queryResponse.content, context);
+              const response_content = (nl && typeof nl === 'object' && nl.type && nl.type !== 'text') ? nl : { type: 'text', content: queryContent };
+              await this.memoryManager.storeConversation(context.userId, input, queryContent, context);
               return response_content;
+            }
               
             case 'musicLibrary': {
               const { SystemSettings } = await import('../models/SystemSettings.js');
@@ -4468,7 +4435,7 @@ Return ONLY a valid JSON object with the extracted parameters, nothing else.`;
           const rendered = await this._runReasoning(query, { ...context, noPretendCheck: true });
           real = String(rendered?.content ?? rendered?.text ?? '').trim() || null;
         } catch (err) { logger.warn(`[pretended-work] tools run failed: ${err.message}`); }
-        if (real && !pretendsWork(real)) {
+        if (real) {                                   // the tools ran: what they report is real
           aiResponse = { ...aiResponse, content: real };
         } else {
           try {

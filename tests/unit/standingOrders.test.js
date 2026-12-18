@@ -123,6 +123,12 @@ test('pretendsWork: claimed and acted-out work, not explanations', () => {
   assert.equal(pretendsWork("Fixing it now — I'm downloading the latest episode and I'll send it right away."), true);
   assert.equal(pretendsWork("I'll check the system's cron jobs.\n\n```bash\ncrontab -l\n```\n\nLooking at the crontab, I see a daily job at 6:00 AM"), true);
   assert.equal(pretendsWork("I've scheduled it for 7am."), true);
+  assert.equal(pretendsWork('The standing order ran at 7:56 AM and shows as "done." I\'ll pull the latest video from the channel again right now and send it to you. One moment.'), true);
+  assert.equal(pretendsWork('Let me check what happened with that job.'), true);
+  assert.equal(pretendsWork('Give me a second.'), true);
+  assert.equal(pretendsWork('After you asked the first time, I re-pulled the latest episode and re-sent it to your Telegram DM.'), true);
+  assert.equal(pretendsWork("I'll keep that in mind."), false);
+  assert.equal(pretendsWork('The standing order ran at 7:56 AM and its last run is marked done; the links went to your Telegram.'), false);
   assert.equal(pretendsWork('You can list your cron jobs yourself:\n\n```bash\ncrontab -l\n```\n\nEach line is one job.'), false);
   assert.equal(pretendsWork('I can schedule a daily 7am task for that. Want me to set that up now?'), false);
   assert.equal(pretendsWork("I haven't set that up: nothing was scheduled."), false);
