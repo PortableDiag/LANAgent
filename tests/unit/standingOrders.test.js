@@ -90,14 +90,15 @@ test('a run sends a file, sends text, and reports a failure', async () => {
   const notices = [];
   let reply = { type: 'video', path: '/srv/downloads/ep.mp4', filename: 'ep.mp4' };
   const agent = agentWith(agenda, {
-    interfaces: new Map([['telegram', { sendFileToOwner: async (p, o) => { sent.push({ p, ...o }); } }]]),
+    interfaces: new Map([['telegram', { sendFileToOwner: async (p, o) => { sent.push({ p, ...o }); return { sent: 'links', sizeMB: 337.4 }; } }]]),
     notify: async (m, o) => { notices.push({ m, o }); },
     processNaturalLanguage: async (text, ctx) => { assert.equal(ctx.standingOrder, true); if (reply instanceof Error) throw reply; return reply; }
   });
   await createStandingOrder(agent, { instruction: 'Send me the latest episode', cron: '0 7 * * *', every: 'every day at 07:00' });
   const job = agenda._jobs[0];
 
-  assert.deepEqual(await runStandingOrder(agent, job), { ok: true, note: 'sent video' });
+  assert.deepEqual(await runStandingOrder(agent, job), { ok: true, note: 'sent video as download links on Telegram, 337MB' });
+  assert.match(ordersText(await listStandingOrders(agent)), /done \(sent video as download links on Telegram, 337MB\)/);
   assert.equal(sent[0].p, '/srv/downloads/ep.mp4');
   assert.match(sent[0].caption, /every day at 07:00: Send me the latest episode/);
   assert.equal(job.attrs.data.lastOutcome.ok, true);

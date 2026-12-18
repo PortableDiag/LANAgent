@@ -177,7 +177,7 @@ export function ordersText(orders, { withIds = false } = {}) {
   if (!orders.length) return 'none';
   const when = (d) => d ? new Date(d).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'not scheduled';
   return orders.map((o, i) => `${i + 1}. ${o.every}: ${o.instruction}${o.paused ? ' (paused)' : ''} — next ${when(o.nextRunAt)}` +
-    `${o.lastOutcome ? `; last run ${when(o.lastOutcome.at)}: ${o.lastOutcome.ok ? 'done' : `FAILED (${o.lastOutcome.note})`}` : '; has not run yet'}` +
+    `${o.lastOutcome ? `; last run ${when(o.lastOutcome.at)}: ${o.lastOutcome.ok ? `done (${o.lastOutcome.note})` : `FAILED (${o.lastOutcome.note})`}` : '; has not run yet'}` +
     `${withIds ? ` [${o.id}]` : ''}`).join('\n');
 }
 
@@ -203,8 +203,10 @@ export async function runStandingOrder(agent, job) {
     const type = result?.type || 'text';
     const text = typeof result === 'string' ? result : String(result?.content ?? result?.caption ?? '');
     if (FILE_TYPES.has(type) && result.path && telegram?.sendFileToOwner) {
-      await telegram.sendFileToOwner(result.path, { type, caption: `${label}${result.caption ? `\n${result.caption}` : ''}`, filename: result.filename });
-      outcome = { ok: true, note: `sent ${type}` };
+      const how = await telegram.sendFileToOwner(result.path, { type, caption: `${label}${result.caption ? `\n${result.caption}` : ''}`, filename: result.filename });
+      // What went out and how, so "where is today's video?" has an answer: the file itself, or download links.
+      const size = how?.sizeMB ? `, ${how.sizeMB.toFixed(0)}MB` : '';
+      outcome = { ok: true, note: `sent ${type}${how?.sent === 'links' ? ' as download links on Telegram' : (how?.sent === 'file' ? ' on Telegram' : '')}${size}${result.caption ? `: ${String(result.caption).slice(0, 90)}` : ''}` };
     } else if (text.trim()) {
       await agent.notify(`${label}\n\n${text.trim()}`, { urgent: true });
       const failed = /^(?:⚠️|❌)|\b(?:failed|could not|couldn't|unable to|error:)\b/i.test(text.slice(0, 300));
