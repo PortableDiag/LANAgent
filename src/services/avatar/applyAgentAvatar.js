@@ -106,6 +106,11 @@ export async function applyAgentAvatar(agent, buffer, { source = 'a new picture'
     if (!r?.success) throw new Error(r?.error || 'refused');
     return r.note ? 'sent to the owner to set in @BotFather' : 'updated';
   });
+  await attempt('avatarx', async () => {
+    const { syncFaceToAvatarX } = await import('./avatarx.js');
+    const r = await syncFaceToAvatarX({ file });
+    return r === null ? 'not connected' : r === 'sent' ? 'updated' : r;
+  });
   await attempt('mindswarm', async () => {
     const ms = pluginOf(agent, 'mindswarm');
     if (!ms?._uploadAvatar) return 'not connected';

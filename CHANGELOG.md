@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1128] - 2026-12-17
+
+### Added
+- AvatarX 0.4.264: the agent's own profile picture is sent to AvatarX (`POST /agent/v1/face`) for the VR chat panel, once per picture: at start when it has not been sent yet, and whenever the avatar changes. An older AvatarX is left alone.
+
 ## [2.25.1127] - 2026-12-17
 
 ### Fixed

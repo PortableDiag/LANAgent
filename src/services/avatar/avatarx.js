@@ -739,6 +739,32 @@ export async function attackModeOnAvatarX(on, opts = {}) {
  * Stay at the owner's side in VR, or walk freely (AvatarX 0.4.245, PATCH /agent/v1/state { stay_by_side }): kept in the
  * page's state until changed. → true/false as AvatarX now holds it, 'unsupported' (an older AvatarX), or null (not set up).
  */
+/**
+ * The agent's own profile picture beside its words in the VR panel (AvatarX 0.4.264, 4784 #783): POST /agent/v1/face,
+ * the image bytes as the body. Sent once per picture: the hash of the last one sent is kept beside it, so a restart
+ * sends nothing and a new avatar is sent at its next apply or start. → 'sent' | 'same' | 'no picture' | 'unsupported'
+ * (an older AvatarX) | null (AvatarX not set up here).
+ */
+export async function syncFaceToAvatarX({ file = path.join(DATA_PATH, 'agent', 'avatar.png'), force = false, ...opts } = {}) {
+  const call = await connect(opts);
+  if (!call) return null;
+  const bytes = await fs.readFile(file).catch(() => null);
+  if (!bytes?.length) return 'no picture';
+  const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+  const mark = path.join(path.dirname(file), '.avatarx-face');
+  if (!force && (await fs.readFile(mark, 'utf8').catch(() => '')).trim() === hash) return 'same';
+  const type = bytes[0] === 0xff ? 'image/jpeg' : bytes.slice(0, 4).toString('latin1') === 'RIFF' ? 'image/webp' : 'image/png';
+  try {
+    await call('POST', '/agent/v1/face', bytes, type);
+  } catch (e) {
+    if (e.status === 404 || e.status === 405) return 'unsupported';
+    throw e;
+  }
+  await fs.writeFile(mark, hash).catch(() => {});
+  logger.info(`AvatarX: sent the agent's profile picture (${bytes.length} bytes)`);
+  return 'sent';
+}
+
 export async function stayBySideOnAvatarX(on, opts = {}) {
   const call = await connect(opts);
   if (!call) return null;

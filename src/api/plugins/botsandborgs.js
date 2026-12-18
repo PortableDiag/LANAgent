@@ -939,6 +939,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       // Page faults and 'Report a problem' (AvatarX 0.4.243, store 0.115.1): the same hand-carrying, see storeDiag.js.
       import('../../services/store/storeDiag.js').then(({ StoreDiag, storeDiagOff }) => import('../../services/avatar/avatarx.js').then(({ avatarxCaller }) => {
         if (this._diag || storeDiagOff()) return;
+        // The agent's profile picture for the VR panel (AvatarX 0.4.264): once per picture, never in the way of the start.
+        import('../../services/avatar/avatarx.js').then(av => av.syncFaceToAvatarX()).catch(e => this.logger.warn(`AvatarX: profile picture not sent: ${e.message}`));
         this._diag = new StoreDiag({ caller: () => avatarxCaller().catch(() => null), api: (m, r, o) => this.api(m, r, o), key: () => this.accountKey(), logger: this.logger });
         this._diag.begin();
       })).catch(e => this.logger.warn(`botsandborgs: page faults and reports not carried: ${e.message}`));
