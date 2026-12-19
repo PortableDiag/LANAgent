@@ -1169,11 +1169,22 @@ export class Agent extends EventEmitter {
           if (plugin?.execute) {
             await context.showThinking?.('Downloading the latest video…');
             logger.info(`[latest-video] ${latestVideo.url} at ${latestVideo.quality}`);
-            const r = await plugin.execute({ action: 'download', url: latestVideo.url, quality: latestVideo.quality });
+            // The channel's newest video first: a standing order that already sent it says so in a line instead of
+            // sending the same file again (2026-12-19: no new episode, the 337 MB of Ep. 1794 went out a second time).
+            let videoUrl = latestVideo.url;
+            if (typeof plugin._latestInListing === 'function' && plugin.isListing?.(videoUrl)) {
+              videoUrl = (await plugin._latestInListing(videoUrl, {}).catch(() => null)) || videoUrl;
+            }
+            const sameVideo = (a, b) => !!a && !!b && String(a).split('?')[0] === String(b).split('?')[0];
+            if (context.standingOrder && sameVideo(videoUrl, context.lastVideoUrl)) {
+              const when = context.lastVideoAt ? ` (sent ${new Date(context.lastVideoAt).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: process.env.TZ || 'America/Los_Angeles' })})` : '';
+              return { type: 'text', content: `No new video yet. The newest is still the one I already sent${when}: ${videoUrl.split('?')[0]}`, unchanged: true, sourceUrl: videoUrl };
+            }
+            const r = await plugin.execute({ action: 'download', url: videoUrl, quality: latestVideo.quality });
             if (r?.success && r.file?.path) {
               const caption = `${r.title || r.file.filename} (${r.file.size || ''})`.replace(' ()', '');
               await this.memoryManager?.storeConversation(context.userId, input, `Downloaded and sent: ${caption}`, context);
-              return { type: 'video', path: r.file.path, filename: r.file.filename, caption, supports_streaming: true };
+              return { type: 'video', path: r.file.path, filename: r.file.filename, caption, supports_streaming: true, sourceUrl: videoUrl };
             }
             const content = `⚠️ I could not get the latest video from ${latestVideo.url}: ${r?.error || 'the download returned no file'}`;
             await this.memoryManager?.storeConversation(context.userId, input, content, context);

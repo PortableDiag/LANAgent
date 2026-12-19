@@ -194,15 +194,24 @@ export async function runStandingOrder(agent, job) {
     userId: data.userId || process.env.TELEGRAM_USER_ID || 'owner',
     interface: data.interface || 'telegram',
     isMaster: true,
-    standingOrder: true
+    standingOrder: true,
+    // The video this order sent last: the same newest video again is a one-line "nothing new", not the file again.
+    lastVideoUrl: data.lastVideoUrl || null,
+    lastVideoAt: data.lastVideoAt || null
   };
+  let sentVideo = null;
   let outcome;
   try {
     logger.info(`[standing-order] running ${job.attrs._id}: "${instruction.slice(0, 120)}"`);
     const result = await agent.processNaturalLanguage(instruction, context);
     const type = result?.type || 'text';
     const text = typeof result === 'string' ? result : String(result?.content ?? result?.caption ?? '');
-    if (FILE_TYPES.has(type) && result.path && telegram?.sendFileToOwner) {
+    if (result?.unchanged) {
+      // Nothing new: said quietly, so the owner is not woken for a repeat.
+      await agent.notify(`${label}\n\n${text.trim()}`);
+      outcome = { ok: true, note: 'no new video since the last one sent' };
+    } else if (FILE_TYPES.has(type) && result.path && telegram?.sendFileToOwner) {
+      if (result.sourceUrl) sentVideo = result.sourceUrl;
       const how = await telegram.sendFileToOwner(result.path, { type, caption: `${label}${result.caption ? `\n${result.caption}` : ''}`, filename: result.filename });
       // What went out and how, so "where is today's video?" has an answer: the file itself, or download links.
       const size = how?.sizeMB ? `, ${how.sizeMB.toFixed(0)}MB` : '';
@@ -219,7 +228,8 @@ export async function runStandingOrder(agent, job) {
     outcome = { ok: false, note: String(err.message || err).slice(0, 160) };
     await agent.notify?.(`${label}\n\n⚠️ This did not get done: ${outcome.note}`, { urgent: true }).catch?.(() => {});
   }
-  job.attrs.data = { ...data, lastOutcome: { ...outcome, at: new Date().toISOString() }, runs: (data.runs || 0) + 1 };
+  job.attrs.data = { ...data, ...(sentVideo ? { lastVideoUrl: sentVideo, lastVideoAt: new Date().toISOString() } : {}),
+    lastOutcome: { ...outcome, at: new Date().toISOString() }, runs: (data.runs || 0) + 1 };
   await job.save?.().catch?.(err => logger.warn(`[standing-order] outcome not saved: ${err.message}`));
   logger.info(`[standing-order] ${job.attrs._id} ${outcome.ok ? 'done' : 'FAILED'}: ${outcome.note}`);
   return outcome;

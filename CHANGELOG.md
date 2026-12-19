@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1133] - 2026-12-19
+
+### Fixed
+- **A standing order for a channel's newest video does not send the same video twice.** On a day with no new upload, the order downloaded and sent the previous day's video again. It now reads the channel's newest video first, and when the order already sent that one, it sends a short note that there is nothing new, without waking the owner. Each order records the video it last sent.
+
 ## [2.25.1132] - 2026-12-18
 
 ### Changed

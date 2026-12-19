@@ -1020,6 +1020,9 @@ export default class YtDlpPlugin extends BasePlugin {
     }
   }
 
+  /** A channel, playlist or feed address rather than one video. */
+  isListing(url) { return isBulkUrl(url); }
+
   /** The newest video's own URL on a channel or feed page, or null. Lists one item; downloads nothing. */
   async _latestInListing(url, data = {}) {
     let cookieCtx = null;

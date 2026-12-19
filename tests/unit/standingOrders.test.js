@@ -119,6 +119,32 @@ test('a run sends a file, sends text, and reports a failure', async () => {
   assert.match(ordersText(await listStandingOrders(agent)), /FAILED \(the site is down\)/);
 });
 
+test('the same newest video twice: the second run sends a line, not the file (2026-12-19)', async () => {
+  const agenda = fakeAgenda();
+  const sent = [], notices = [], seen = [];
+  const agent = agentWith(agenda, {
+    interfaces: new Map([['telegram', { sendFileToOwner: async (p) => { sent.push(p); return { sent: 'links', sizeMB: 337 }; } }]]),
+    notify: async (m, o) => { notices.push({ m, o }); },
+    processNaturalLanguage: async (_t, ctx) => {
+      seen.push(ctx.lastVideoUrl);
+      const url = 'https://rumble.com/v7jz-ep-1794.html?e9s=x';
+      if (ctx.lastVideoUrl && ctx.lastVideoUrl.split('?')[0] === url.split('?')[0]) return { type: 'text', content: 'No new video yet.', unchanged: true, sourceUrl: url };
+      return { type: 'video', path: '/srv/ep1794.mp4', filename: 'ep1794.mp4', sourceUrl: url };
+    }
+  });
+  await createStandingOrder(agent, { instruction: 'Send me the latest episode from https://rumble.com/c/show', cron: '0 7 * * *', every: 'every day at 07:00' });
+  const job = agenda._jobs[0];
+  await runStandingOrder(agent, job);
+  assert.equal(sent.length, 1);
+  assert.match(job.attrs.data.lastVideoUrl, /ep-1794/);
+  const second = await runStandingOrder(agent, job);
+  assert.deepEqual(second, { ok: true, note: 'no new video since the last one sent' });
+  assert.equal(sent.length, 1, 'not sent again');
+  assert.equal(seen[1], job.attrs.data.lastVideoUrl);
+  assert.match(notices.at(-1).m, /No new video yet/);
+  assert.ok(!notices.at(-1).o?.urgent, 'a repeat does not wake the owner');
+});
+
 test('pretendsWork: claimed and acted-out work, not explanations', () => {
   assert.equal(pretendsWork("In the meantime, I'm setting up that 7am Rumble job. Want the file or the link?"), true);
   assert.equal(pretendsWork("Fixing it now — I'm downloading the latest episode and I'll send it right away."), true);
