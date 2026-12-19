@@ -263,6 +263,8 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
         'standing-reload': { standard: { clip: 'weapon-akm-rifle-standing-reload', fitted_url: '/api/account/items/R1/handling/fit-BODY/weapon-akm-rifle-standing-reload.vrma' } } } }
     : base(m, route, o));
   page.props = [{ name: 'akm-rifle', item: { fx_files: [] } }];
+  // The store's feed says a fit changed: the kept handling answer is dropped (it is kept per session otherwise).
+  p.items().forgetHandling();
   await p.items().sync();
   assert.ok(!ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire'), 'reference clip sent once');
   assert.ok(ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire&for=BODY' && Buffer.compare(c[2], FIT) === 0), 'fitted clip for the page body');
@@ -276,6 +278,7 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   assert.ok(!ax.some(c => /animations|file=/.test(c[1])), 'nothing sent twice');
   // A refit keeps the same fitted_url (4784 #462): a new handling_version fetches it again and the page gets the new clip.
   ax.length = 0; hv = 2; fitBytes = Buffer.from('refitted-fire');
+  p.items().forgetHandling();
   await p.items().sync();
   assert.ok(ax.some(c => c[1] === '/agent/v1/animations?name=weapon-akm-rifle-standing-fire&for=BODY' && Buffer.compare(c[2], fitBytes) === 0), 'refitted clip sent again');
   // The same version again: not fetched, not sent. A new version with the same bytes: fetched, not sent.
@@ -283,6 +286,7 @@ test('weapons v2 (store 0.98, 2119 #798): handling clips, item keys, effects onl
   await p.items().sync();
   assert.ok(!ax.some(c => /animations/.test(c[1])), 'unchanged fit not sent');
   hv = 3;
+  p.items().forgetHandling();
   await p.items().sync();
   assert.ok(!ax.some(c => /animations/.test(c[1])), 'same bytes under a new version not sent');
   // A refit that keeps the handling version and every name in the answer (2119 #834): new bytes alone reach the page.
