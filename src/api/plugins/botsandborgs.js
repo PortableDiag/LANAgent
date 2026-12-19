@@ -5513,7 +5513,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     // "Cover me" (AvatarX 0.4.175): draw a gun. With enemies about, the page aims the body at the one nearest him and
     // fires at the gun's pace. The gun already in hand stays; else the AKM, else the pistol, else any gun that fires.
     if (ask.fight) {
-      const { roomUsesOnAvatarX, wearOnAvatarX, carryClipsOnAvatarX } = await import('../../services/avatar/avatarx.js');
+      const { roomUsesOnAvatarX, carryClipsOnAvatarX } = await import('../../services/avatar/avatarx.js');
       const room = await roomUsesOnAvatarX(this.avatarxOpts);
       const all = (await this.items().avatarProps().catch(() => [])).filter(i => i.fire && (room?.props || []).includes(i.prop));
       if (!all.length) return "I don't have a gun to fight with.";
@@ -5525,10 +5525,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const guns = fitted;
       const worn = room?.worn || [];
       const gun = guns.find(g => worn.includes(g.prop)) || guns.find(g => /akm/i.test(g.prop)) || guns.find(g => /pistol|glock|9mm/i.test(g.prop)) || guns[0];
-      if (!worn.includes(gun.prop)) {
-        for (const w of worn.filter(x => x !== gun.prop && all.some(g => g.prop === x))) await wearOnAvatarX(w, { off: true });
-        await wearOnAvatarX(gun.prop);
-      }
+      if (!worn.includes(gun.prop)) await this.switchWeapon(gun.prop, all.map(g => g.prop));
       this.logger.info(`botsandborgs: armed with ${gun.prop} to fight on AvatarX`);
       return `Got your back. ${gun.name || gun.prop} up.`;
     }
@@ -5696,6 +5693,19 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
   }
 
   /**
+   * Draw a weapon in one motion (AvatarX 0.4.293, 4784 #870): one wear call for the new gun takes off the old gun and
+   * its worn parts on the page. A page older than that leaves them on, so what is still worn is read once and only
+   * those come off. `weapons` = every prop that counts as a weapon here.
+   */
+  async switchWeapon(prop, weapons = []) {
+    const { wearOnAvatarX, roomUsesOnAvatarX } = await import('../../services/avatar/avatarx.js');
+    await wearOnAvatarX(prop);
+    const left = ((await roomUsesOnAvatarX(this.avatarxOpts).catch(() => null))?.worn || []).filter(x => x !== prop && weapons.includes(x));
+    for (const w of left) await wearOnAvatarX(w, { off: true });
+    return left.length;
+  }
+
+  /**
    * AvatarX 0.4.59, said where the body is seen: "put the crown on" / "take it off" keep a prop worn (POST /agent/v1/wear);
    * "pick up the newspaper" / "drink your coffee" / "put it down" take a room thing in the hand (POST /agent/v1/grab).
    * Returns the words to answer with, or null (then room uses, places and moves are read as before).
@@ -5727,8 +5737,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (item?.off) { await wearOnAvatarX(item.prop, { off: true }); return `Put the ${spoken(owned.find(i => i.prop === item.prop)?.name || item.prop)} away.`; }
     // One weapon in the hand: drawing one puts the one held away, so "put it away" knows which (2026-12-08).
     const swap = async (prop) => {
-      for (const w of (room.worn || []).filter(x => x !== prop && owned.some(i => i.prop === x))) await wearOnAvatarX(w, { off: true });
-      if (!(room.worn || []).includes(prop)) await wearOnAvatarX(prop);
+      if (!(room.worn || []).includes(prop)) await this.switchWeapon(prop, owned.map(i => i.prop));
+      else for (const w of (room.worn || []).filter(x => x !== prop && owned.some(i => i.prop === x))) await wearOnAvatarX(w, { off: true });
     };
     if (item?.prop) { await swap(item.prop); return `Holding the ${spoken(owned.find(i => i.prop === item.prop)?.name || item.prop)}.`; }
     if (item?.fire) {

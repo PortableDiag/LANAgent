@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1132] - 2026-12-18
+
+### Changed
+- **Drawing a weapon on AvatarX is one call.** Since AvatarX 0.4.293 a wear call for a gun also takes off the gun held before and its worn parts. The agent now wears the new gun first, reads once what is still worn, and takes off only what an older page left on. Before, it sent one take-off call per old gun and then the wear call, and each one cost the page a beat mid-fight.
+
 ## [2.25.1131] - 2026-12-18
 
 ### Fixed
