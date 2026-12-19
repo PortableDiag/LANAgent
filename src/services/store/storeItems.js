@@ -21,6 +21,11 @@ import path from 'path';
 import crypto from 'crypto';
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+// The store's handling view, read gently (3910 #9579): kept per session, one call at a time, held after a 429/5xx.
+const HANDLING_TTL_MS = 6 * 3600 * 1000;
+const HANDLING_GAP_MS = 250;
+const HANDLING_HOLD_MS = 2 * 60 * 1000;
+const HANDLING_HOLD_MAX_MS = 30 * 60 * 1000;
 const safe = (s) => String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
 const HEX = /^[a-f0-9]{64}$/;
 
@@ -616,6 +621,55 @@ export class StoreItems {
 
   dir(serial) { return path.join(this.p.libraryDir(), 'items', safe(serial)); }
 
+  /**
+   * GET /api/account/items/{serial}/handling[?avatar=] — the one way this agent reads it (3910 #9579: polling one serial
+   * ~20/s in parallel OOM-killed the store 13 times). Each answer is kept for the session (HANDLING_TTL_MS, 6 h): a
+   * second ask, or one made while the first is in flight, gets the same answer. Calls go one at a time at most 4 a
+   * second. A 429 or 5xx holds every handling read for 2 min, doubling to 30 min; during a hold a read throws at once
+   * (err.busy) without touching the store.
+   */
+  /** Drop the kept handling answers (the store's feed said a fit changed): the next sync reads each once. */
+  forgetHandling() { this._hCache?.clear(); }
+
+  async handling(serial, avatar = '', { fresh = false } = {}) {
+    const id = `${serial}|${avatar}`;
+    this._hCache ||= new Map();
+    this._hFlight ||= new Map();
+    const now = Date.now();
+    const hit = this._hCache.get(id);
+    if (!fresh && hit && now - hit.at < HANDLING_TTL_MS) return hit.answer;
+    if (this._hFlight.has(id)) return this._hFlight.get(id);
+    if (this._hHoldUntil && now < this._hHoldUntil) {
+      const err = new Error(`the store is busy; handling reads paused for ${Math.ceil((this._hHoldUntil - now) / 1000)}s`);
+      err.busy = true;
+      throw err;
+    }
+    const run = (this._hQueue || Promise.resolve()).then(async () => {
+      const gap = HANDLING_GAP_MS - (Date.now() - (this._hLast || 0));
+      if (gap > 0) await new Promise(res => setTimeout(res, gap));
+      if (this._hHoldUntil && Date.now() < this._hHoldUntil) { const err = new Error('the store is busy; handling reads paused'); err.busy = true; throw err; }
+      this._hLast = Date.now();
+      try {
+        const q = avatar ? `?avatar=${encodeURIComponent(avatar)}` : '';
+        const answer = await this.p.api('get', `/api/account/items/${encodeURIComponent(serial)}/handling${q}`, { key: await this.key(), once: true });
+        this._hCache.set(id, { answer, at: Date.now() });
+        this._hBackoff = 0;
+        return answer;
+      } catch (e) {
+        if (e.status === 429 || e.status >= 500 || !e.status) {
+          this._hBackoff = Math.min(HANDLING_HOLD_MAX_MS, (this._hBackoff || HANDLING_HOLD_MS / 2) * 2);
+          this._hHoldUntil = Date.now() + this._hBackoff;
+          this.p.logger.warn(`botsandborgs: the store answered ${e.status || e.message} to a handling read; pausing them ${Math.round(this._hBackoff / 1000)}s`);
+          e.busy = true;
+        }
+        throw e;
+      }
+    });
+    this._hQueue = run.catch(() => {});
+    this._hFlight.set(id, run);
+    try { return await run; } finally { this._hFlight.delete(id); }
+  }
+
   async key() { return this.p.accountKey(); }
 
   /** Owned items in use. A burned one (the store retired it, 3910 #8525) is still listed with status burned: not held. */
@@ -699,7 +753,16 @@ export class StoreItems {
    * an item that arrived without our buying it (a gift), one that left, a new incoming trade offer. Quiet when nothing
    * changed. `bought` = serials this agent just paid for (no gift notice). Returns { items, arrived, left, offers }.
    */
-  async sync({ bought = [], notify = true } = {}) {
+  async sync(opts = {}) {
+    // One sync at a time: a second caller (the timer, a command, a purchase) waits for the running one and then runs once,
+    // so two passes never read the store side by side (3910 #9579).
+    const prev = this._syncing || Promise.resolve();
+    const run = prev.catch(() => {}).then(() => this._sync(opts));
+    this._syncing = run;
+    try { return await run; } finally { if (this._syncing === run) this._syncing = null; }
+  }
+
+  async _sync({ bought = [], notify = true } = {}) {
     const listed = await this.owned({ withBurned: true });
     const items = listed.filter(i => i?.status !== 'burned');
     const burned = new Map(listed.filter(i => i?.status === 'burned').map(i => [i.serial, i]));
@@ -781,16 +844,28 @@ export class StoreItems {
       const name = itemPropName(v, items);
       let fitted = null;
       const noFit = [];
+      let busy = null;
       for (const a of bodies) {
+        if (busy) break;
         const f = await this.fitted(v, a.sha256, call, { ...(sent[v.serial]?.fitted || {}), ...(fitted?.sent || {}) }, a.store || '')
-          .catch(e => { this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling for ${a.name || a.id} not read: ${e.message}`); return null; });
+          .catch(e => {
+            // A busy store stops this pass's handling reads: one line, not one per body (3910 #9579).
+            if (e.busy) busy = e;
+            else this.p.logger.warn(`botsandborgs: item ${v.serial}: fitted handling for ${a.name || a.id} not read: ${e.message}`);
+            return null;
+          });
         if (!f) continue;
         if (!f.fits) noFit.push(a.name || a.id);
         fitted = { fits: f.fits || fitted?.fits ? { ...(fitted?.fits || {}), ...(f.fits || {}) } : null, sent: { ...(fitted?.sent || {}), ...(f.sent || {}) } };
       }
       if (fitted) fitted.unfit = noFit;
-      const attach = itemAttach(v, hold, fitted?.fits, stowOf.get(v.def?.id));
       const was = sent[v.serial];
+      // Fits half read: the page keeps what it has rather than be sent the prop with fewer grips. Next sync tries again.
+      if (busy) {
+        this.p.logger.info(`botsandborgs: item ${v.serial}: fits not checked this pass (${busy.message}); the page keeps what it has`);
+        if (was) { out[v.serial] = was; continue; }
+      }
+      const attach = itemAttach(v, hold, fitted?.fits, stowOf.get(v.def?.id));
       // The page holds the prop without the handling we sent (stored by a page older than 0.4.125, which dropped keys
       // it didn't know): send it again, at most every 6 hours so an old page isn't re-sent the GLB every sync.
       const pageItem = (state?.props || []).find(p => p?.name === name)?.item;
@@ -920,13 +995,12 @@ export class StoreItems {
     if (!body || !Object.keys(v.def?.clips || {}).length) return null;
     // The body's own fit first; a wardrobe build (a page avatar with a store name) inherits its base product's fits
     // (3910 #8634), so that is asked next — AvatarX's store plugin 0.29.10 does the same (2119 #807).
-    const k = await this.key();
-    const ask = (avatar) => this.p.api('get', `/api/account/items/${encodeURIComponent(v.serial)}/handling?avatar=${encodeURIComponent(avatar)}`, { key: k });
+    const ask = (avatar) => this.handling(v.serial, avatar);
     // A usable fit: status current/fitted/ready, or "available" (what the store answers today, 3910 #8670) with a
     // prop marked fitted — "available" alone is also what an unfitted weapon answers.
     const usable = (x) => ['current', 'fitted', 'ready'].includes(x?.status) || (x?.status === 'available' && (x.props || []).some(r => r?.fitted || r?.fit_current));
     let h = await ask(`fit-${body}`);
-    if (!usable(h) && /^[a-z0-9-]+$/.test(String(store))) h = await ask(`vrm-${String(store).replace(/^vrm-/, '')}`).catch(() => h);
+    if (!usable(h) && /^[a-z0-9-]+$/.test(String(store))) h = await ask(`vrm-${String(store).replace(/^vrm-/, '')}`).catch(e => { if (e.busy) throw e; return h; });
     if (!usable(h)) return { fits: null, sent: had };
     const sent = {};
     const key = await this.key();
@@ -1047,7 +1121,7 @@ export class StoreItems {
     const memo = `${modelPath}:${st.mtimeMs}`;
     if (!this._bodySha.has(memo)) this._bodySha.set(memo, sha(await fs.readFile(modelPath)));
     const body = this._bodySha.get(memo);
-    const h = await this.p.api('get', `/api/account/items/${encodeURIComponent(serial)}/handling?avatar=${encodeURIComponent(`fit-${body}`)}`, { key: await this.key() });
+    const h = await this.handling(serial, `fit-${body}`);
     const usable = ['current', 'fitted', 'ready'].includes(h?.status) || (h?.status === 'available' && (h.props || []).some(r => r?.fitted || r?.fit_current));
     if (!usable) return null;
     const p = (h.props || []).find(x => x?.fitted && x.placements);
@@ -1121,8 +1195,7 @@ export class StoreItems {
     if (mode === 'handling') {
       const mine = await this.find(words);
       if (!mine) return { success: false, error: `I don't own a Bots & Borgs item matching "${words}".` };
-      const q = data.avatar ? `?avatar=${encodeURIComponent(String(data.avatar))}` : '';
-      const r = await this.p.api('get', `/api/account/items/${encodeURIComponent(mine.serial)}/handling${q}`, { key: await this.key() }).catch(e => ({ error: e.message, status: e.status }));
+      const r = await this.handling(mine.serial, data.avatar ? String(data.avatar) : '').catch(e => ({ error: e.message, status: e.status }));
       return { success: !r?.error, serial: mine.serial, handling: r, result: JSON.stringify(r).slice(0, 3000) };
     }
     if (mode === 'sync') {

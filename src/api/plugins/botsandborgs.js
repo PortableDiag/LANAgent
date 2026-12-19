@@ -1025,6 +1025,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if ((kinds.has('fit') || kinds.has('fit_failed')) && !ran.includes('links') && (await this.linkState()).links.length) {
       ran.push('links'); await this.syncLinks().catch(e => this.logger.warn(`botsandborgs: linked fits not synced: ${e.message}`));
     }
+    // A fit changed: the items' kept handling answers may be old, so the next item sync reads them again (once each).
+    if (kinds.has('fit') || kinds.has('fit_failed')) this.items().forgetHandling();
     if (kinds.has('fit') || kinds.has('fit_failed')) {
       const pass = this.wornPass(await this.livePasses());
       if (pass) {

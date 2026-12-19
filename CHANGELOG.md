@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1131] - 2026-12-18
+
+### Fixed
+- **The Bots & Borgs item sync reads the store's handling view gently.** Each sync asked the store for every item's handling on every avatar on the page (about 40 bodies, two asks each), every pass, with no memory between passes. Overlapping passes after the store slowed down sent one serial's handling about 20 times a second, and the store ran out of memory. Now each answer is kept for the session (6 hours, dropped when the store's feed reports a changed fit). A second ask, or one made while the first is in flight, gets the same answer. Calls go one at a time at most 4 a second. A 429 or 5xx pauses handling reads for 2 minutes, doubling to 30, and the page keeps the grips it has instead of being re-sent the prop with fewer. Item syncs run one at a time.
+
 ## [2.25.1130] - 2026-12-18
 
 ### Changed
