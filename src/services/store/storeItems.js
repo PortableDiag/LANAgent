@@ -384,6 +384,13 @@ export function itemAttach(it, hold = BLASTER_HOLD, fits = null, stow = null) {
   // Weapons v2 (store 0.98, AvatarX 0.4.125; older pages ignore these keys).
   const handling = handlingClips(d);
   if (Object.keys(handling).length) Object.assign(attach.item, { version: d.version, sockets: d.sockets || {}, weapon: w, handling });
+  // Turrets (store 0.119, AvatarX 0.4.303, 3910 #9786): the page aims, fires and mans one from item.turret; without it a
+  // turret is only a model. Its gun is components.weapon, the same blocks a gun has.
+  const turret = d.components?.turret;
+  if (d.kind === 'turret' && turret && typeof turret === 'object') {
+    attach.item.turret = turret;
+    if (!attach.item.weapon && Object.keys(w).length) Object.assign(attach.item, { version: d.version, sockets: d.sockets || {}, weapon: w });
+  }
   const acc = itemAccessories(d);
   if (acc.length) attach.item.accessories = acc;
   // Effective stats with installed parts (store 0.99, AvatarX 0.4.128): numbers only, as /api/account/items gives them.

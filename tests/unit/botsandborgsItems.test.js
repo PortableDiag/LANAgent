@@ -135,6 +135,17 @@ test('blade and gun holds match AvatarX\'s reference (hermes-wallet item_hold)',
   assert.equal(long, 'akm-rifle-itm_349ac1f4dc8c38052c3f5737642696f414f89ce87034c8', 'AvatarX\'s 60-character name');
 });
 
+test('a turret carries item.turret and its gun to AvatarX (store 0.119, AvatarX 0.4.303)', () => {
+  const turret = { deploy: { kind: 'floor' }, control: { manned: { grip_main: 'grip_main', grip_off: 'grip_off' } }, aim: { yaw_limits_deg: [-90, 90] } };
+  const weapon = { class: 'ranged', fire: { rate_rpm: 500 } };
+  const at = itemAttach({ serial: 'T1', def: { id: 'turret-m2-browning', kind: 'turret', version: 2, sockets: { grip_main: {} }, components: { turret, weapon } } });
+  assert.deepEqual(at.item.turret, turret);
+  assert.deepEqual(at.item.weapon, weapon);
+  assert.equal(at.item.version, 2);
+  const gun = itemAttach({ serial: 'G2', def: { id: 'akm-rifle', kind: 'weapon', components: { weapon: { class: 'ranged' }, turret } } });
+  assert.equal(gun.item.turret, undefined, 'only a turret-kind item sends it');
+});
+
 test('hold, put away and fire by words', () => {
   const items = [
     { prop: 'wayfarer-longsword', cls: 'melee', words: itemWords({ def }) },

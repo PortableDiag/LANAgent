@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1134] - 2026-12-19
+
+### Added
+- **Turrets from the store work on the AvatarX page.** A turret the agent owns now reaches the page with its turret definition and its gun, so the page can aim it, fire it and let the owner man it. Before, a turret arrived as a model only.
+
 ## [2.25.1133] - 2026-12-19
 
 ### Fixed
