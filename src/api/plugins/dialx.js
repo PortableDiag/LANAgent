@@ -47,6 +47,8 @@ export { isTextRequest };
 
 /** How long a read of DialX's approved contacts is reused for the next call. */
 const APPROVED_TTL_MS = 10 * 60 * 1000;
+/** Words for a past or other conversation: "her call with Orbit", "your chat with Nexus" name a topic, not a party. */
+const TOPIC_TALK = '(?:call|calls|chat|chats|talk|conversation|meeting|session|experience|interaction|time|game|date)';
 
 /**
  * "Call me" from the owner: ring the owner's own phone (DialX 0.7.110 dialx.call_owner), never a contact search.
@@ -931,7 +933,9 @@ export default class DialXPlugin extends BasePlugin {
   async callTogetherAgents(data, request) {
     const named = [].concat(data.with || data.agents || []).map(String).filter(Boolean);
     const self = String(this.agent?.config?.name || process.env.AGENT_NAME || '').toLowerCase();
-    const req = String(request || '');
+    // "Ask her how her call with Orbit went" names Orbit as the topic, not as someone on this call (call 157,
+    // 2026-12-20: Orbit was put on the line, ALICE stepped back to listen, and nobody asked the question).
+    const req = String(request || '').replace(new RegExp(`\\b(?:her|his|their|your|my|our|the|a|an|that|this|last|earlier)\\s+(?:\\w+\\s+)?${TOPIC_TALK}\\s+with\\s+\\w+`, 'gi'), ' ');
     if (!named.length && !/\b(you and|together|both of you|with)\b/i.test(req)) return [];
     if (!(await this.device('dialx.call_together'))) return [];
     const r = await this.tool('dialx.list_call_agents');

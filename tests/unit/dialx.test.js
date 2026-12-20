@@ -275,6 +275,26 @@ test('plugin: "Alice, you and Orbit call Wayne" is one call_together with Orbit 
   assert.match(r.result, /Calling Wayne Williams now with ALICE and Orbit/);
 });
 
+test('plugin: "ask her how her call with Orbit went" is ALICE\'s own call, not a call with Orbit (call 157, 2026-12-20)', async () => {
+  const { plugin, calls } = pluginRig();
+  plugin.hub.callTool = async (name, args, opts) => {
+    calls.push({ name, args, opts });
+    if (name === 'dialx.list_approved_contacts') return { ok: true, result: [{ contact_id: 'k9', name: 'Pat', number: '+15550142' }] };
+    if (name === 'dialx.list_call_agents') return { ok: true, result: [{ agent_id: 'a1', name: 'ALICE' }, { agent_id: 'a2', name: 'Orbit' }] };
+    if (name === 'dialx.schedule_call') return { ok: true, result: { status: 'calling', call_id: '157' } };
+    return { ok: true, result: [] };
+  };
+  for (const said of ['Call Pat and survey her on how her call with Orbit went and how she would rate it.',
+    'Call Pat and ask about your chat with Orbit']) {
+    calls.length = 0;
+    await plugin.execute({ action: 'call', contact: 'Pat', purpose: 'survey her on her call with Orbit', opening: 'Hi Pat!', voicemail: 'Hi Pat.',
+      _context: { originalInput: said } });
+    assert.ok(!calls.some(c => c.name === 'dialx.call_together'), `${said}: not a shared call`);
+  }
+  // Still a shared call when Orbit is asked to be on it.
+  assert.deepEqual(await plugin.callTogetherAgents({}, 'Call Pat with Orbit and ask how her call with Nexus went'), ['Orbit']);
+});
+
 test('plugin: the owner\'s words for each agent go to call_together as briefs, only for agents on the call (DialX 0.7.107)', async () => {
   const { plugin, calls } = pluginRig();
   plugin.agent.config = { ...(plugin.agent.config || {}), name: 'ALICE' };

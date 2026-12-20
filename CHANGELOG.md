@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1135] - 2026-12-20
+
+### Fixed
+- **Asking the assistant to call someone about their talk with another agent no longer puts that agent on the call.** "Call Pat and ask how her call with Orbit went" was read as a request for a shared call with Orbit, so the assistant stepped back to listen and nobody asked the question. A call, chat or meeting with an agent that the request only mentions as the topic now leaves that agent off the line; "call Pat with Orbit" still makes a shared call.
+
 ## [2.25.1134] - 2026-12-19
 
 ### Added
