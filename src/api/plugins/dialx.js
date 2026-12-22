@@ -49,6 +49,31 @@ export { isTextRequest };
 const APPROVED_TTL_MS = 10 * 60 * 1000;
 /** Words for a past or other conversation: "her call with Orbit", "your chat with Nexus" name a topic, not a party. */
 const TOPIC_TALK = '(?:call|calls|chat|chats|talk|conversation|meeting|session|experience|interaction|time|game|date)';
+const TOPIC_RE = new RegExp(`\\b(?:her|his|their|your|my|our|the|a|an|that|this|last|earlier)\\s+(?:\\w+\\s+)?${TOPIC_TALK}\\s+with\\s+\\w+`, 'gi');
+/** Where a call request turns from who is calling to what to say: "…and tell her that", "…about the BBQ". */
+const MESSAGE_RE = /\b(?:tell(?:ing)?|ask(?:ing)?|say(?:ing)?|let(?:ting)?\s+\w+\s+know|inform|remind|survey|explain|mention|about|regarding|because|since|that|how|if|whether)\b/i;
+const CALL_VERB_RE = /\b(?:call|ring|phone|dial)\b/i;
+
+/**
+ * Is `agent` asked to be on the call, or only talked about in it? "You and Orbit call Wayne" and "call Wayne with Orbit"
+ * put Orbit on the line; "call Pat and tell her you and Orbit looked everywhere" is a message (2026-12-22), and so is
+ * "ask how her call with Orbit went" (call 157, 2026-12-20). Only the part before the message counts, plus a plain
+ * "with Orbit on the call" or "have Orbit join" anywhere.
+ */
+export function agentIsOnCall(request, agent) {
+  const n = String(agent || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!n) return false;
+  const req = String(request || '').replace(TOPIC_RE, ' ');
+  if (new RegExp(`\\bwith\\s+${n}\\s+(?:on|in)\\s+(?:the|this)\\s+(?:call|line)\\b|\\b(?:have|get|let|bring|add)\\s+${n}\\s+(?:to\\s+)?(?:join|on|in|into)\\b|[,;]\\s*(?:together\\s+)?with\\s+${n}\\s*[.!?]*$`, 'i').test(req)) return true;
+  const msg = req.search(MESSAGE_RE);
+  const head = msg < 0 ? req : req.slice(0, msg);
+  const verb = head.search(CALL_VERB_RE);
+  const before = verb < 0 ? head : head.slice(0, verb);
+  const after = verb < 0 ? '' : head.slice(verb);
+  if (new RegExp(`\\b(?:you\\s+and|with|and)\\s+${n}\\b|\\b${n}\\s+and\\s+you\\b`, 'i').test(before)) return true;
+  // After the verb "you and Orbit" is a clause ("with the recipe you and Orbit found") unless it ends there.
+  return new RegExp(`\\bwith\\s+${n}\\b|(?<!\\byou\\s+)\\band\\s+${n}\\b|\\byou\\s+and\\s+${n}\\s*(?:both|together)?\\s*(?:[.,!?]|$)`, 'i').test(after);
+}
 
 /**
  * "Call me" from the owner: ring the owner's own phone (DialX 0.7.110 dialx.call_owner), never a contact search.
@@ -817,7 +842,7 @@ export default class DialXPlugin extends BasePlugin {
     }
     // DialX 0.7.94 (4293 #470): "Alice, you and Orbit call Wayne…" is ONE call with both agents on it.
     const together = await this.callTogetherAgents(data, request);
-    if (together.length) return this.callTogether({ pick, who, said: data.contact, voicemail: data.voicemail, purpose: purpose || opening, at, with: together, briefs: briefsFor(data.briefs, together, this.agent?.config?.name || process.env.AGENT_NAME) });
+    if (together.length) return this.callTogether({ pick, who, said: data.contact, voicemail: data.voicemail, purpose: purpose || opening, message: purpose ? opening : '', at, with: together, briefs: briefsFor(data.briefs, together, this.agent?.config?.name || process.env.AGENT_NAME) });
     const device = await this.device('dialx.schedule_call');
     let voice = null;
     // A theremin voice is made here, from the agent's own TTS, with the sound the owner approved
@@ -933,16 +958,13 @@ export default class DialXPlugin extends BasePlugin {
   async callTogetherAgents(data, request) {
     const named = [].concat(data.with || data.agents || []).map(String).filter(Boolean);
     const self = String(this.agent?.config?.name || process.env.AGENT_NAME || '').toLowerCase();
-    // "Ask her how her call with Orbit went" names Orbit as the topic, not as someone on this call (call 157,
-    // 2026-12-20: Orbit was put on the line, ALICE stepped back to listen, and nobody asked the question).
-    const req = String(request || '').replace(new RegExp(`\\b(?:her|his|their|your|my|our|the|a|an|that|this|last|earlier)\\s+(?:\\w+\\s+)?${TOPIC_TALK}\\s+with\\s+\\w+`, 'gi'), ' ');
-    if (!named.length && !/\b(you and|together|both of you|with)\b/i.test(req)) return [];
+    const req = String(request || '');
+    if (!named.length && !/\b(you and|and you|together|both of you|with|have|get|let|bring|add)\b/i.test(req)) return [];
     if (!(await this.device('dialx.call_together'))) return [];
     const r = await this.tool('dialx.list_call_agents');
     if (!r.ok) return [];
     const agents = listOf(r.result, 'agents').map(a => ({ id: a.agent_id ?? a.id, name: String(a.name || '') })).filter(a => a.name && a.name.toLowerCase() !== self);
-    const wanted = (a) => named.some(n => n.toLowerCase() === a.name.toLowerCase()) ||
-      new RegExp(`\\b(?:you and|with|and)\\s+${a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b|\\b${a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+and\\s+you\\b`, 'i').test(req);
+    const wanted = (a) => named.some(n => n.toLowerCase() === a.name.toLowerCase()) || agentIsOnCall(req, a.name);
     return agents.filter(wanted).map(a => a.name);
   }
 
@@ -1043,13 +1065,14 @@ export default class DialXPlugin extends BasePlugin {
     return { voicemail: text, ...(audio ? { voicemail_audio_b64: audio.audio_b64 } : {}) };
   }
 
-  async callTogether({ pick, who, said, voicemail, purpose, at, with: others, briefs }) {
+  async callTogether({ pick, who, said, voicemail, purpose, message, at, with: others, briefs }) {
     if (at) return { success: false, error: `A call with ${others.join(' and ')} on it can only be placed now, not at a set time. Say "now", or I can call on my own at that time.` };
     const name = pick.contact.name || who;
     const vm = await this.togetherVoicemail({ pick, said, voicemail, purpose });
     const r = await this.tool('dialx.call_together', {
       ...(pick.contact.id != null ? { contact_id: pick.contact.id } : { number: pick.contact.number }),
-      purpose, ring_note: ringNote(this.agent?.config?.name || process.env.AGENT_NAME, process.env.OWNER_NAME), with: others, requested_by_owner: true, ...(briefs ? { briefs } : {}), ...vm
+      // The purpose is often a few words; the opening carries what the owner actually wanted said (call 164).
+      purpose: message ? `${String(purpose).replace(/[.\s]+$/, '')}. What to say, in your own words: "${String(message).slice(0, 500)}"` : purpose, ring_note: ringNote(this.agent?.config?.name || process.env.AGENT_NAME, process.env.OWNER_NAME), with: others, requested_by_owner: true, ...(briefs ? { briefs } : {}), ...vm
     });
     if (!r.ok) {
       this.logger.warn(`dialx call_together to ${name} refused: ${r.error?.code || 'no code'} ${r.error?.message || ''}`);

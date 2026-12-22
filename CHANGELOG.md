@@ -2,6 +2,13 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1136] - 2026-12-22
+
+### Fixed
+- **An agent named only in the message to pass on is no longer put on the call.** "Call Pat and tell her you and Orbit looked everywhere" was still read as a shared call with Orbit. Another agent now joins only when named in the calling part of the request ("you and Orbit call Pat", "call Pat with Orbit") or asked for outright ("with Orbit on the call").
+- **On a shared call the assistant placed, it leads.** It used to greet, hand over to the owner and wait, while the owner was only listening, so the person said "Hello?" and never got the message. It now gives the message straight away and carries the conversation.
+- **A shared call carries the owner's full message**, not only a few words of purpose.
+
 ## [2.25.1135] - 2026-12-20
 
 ### Fixed

@@ -269,6 +269,7 @@ test('plugin: "Alice, you and Orbit call Wayne" is one call_together with Orbit 
   assert.equal(together.args.contact_id, 'k7');
   assert.equal(together.args.requested_by_owner, true);
   assert.ok(!('briefs' in together.args), 'no briefs when the owner gave none');
+  assert.match(together.args.purpose, /ask how his day is going\. What to say, in your own words: "Hi Wayne!"/);
   assert.ok(together.args.ring_note.startsWith('ALICE'), 'the ring screen names the caller');
   assert.ok(!/day/.test(together.args.ring_note), 'never the purpose');
   assert.ok(!calls.some(c => c.name === 'dialx.schedule_call'), 'not an ordinary call');
@@ -293,6 +294,29 @@ test('plugin: "ask her how her call with Orbit went" is ALICE\'s own call, not a
   }
   // Still a shared call when Orbit is asked to be on it.
   assert.deepEqual(await plugin.callTogetherAgents({}, 'Call Pat with Orbit and ask how her call with Nexus went'), ['Orbit']);
+});
+
+test('plugin: an agent named only in the message to pass on is not put on the call (2026-12-22)', async () => {
+  const { plugin } = pluginRig();
+  plugin.hub.callTool = async (name) => name === 'dialx.list_call_agents'
+    ? { ok: true, result: [{ agent_id: 'a1', name: 'ALICE' }, { agent_id: 'a2', name: 'Orbit' }] } : { ok: true, result: [] };
+  for (const said of [
+    'Alice call Pat back an tell her that you and Orbit looked everywhere and can\'t find the "soup recipe" but if you\'d like you can have me call her later with the family recipe. Otherwise provide her with a good recipe .',
+    'Call Pat and survey her on how her call with Orbit went and how she would rate it.',
+    'Call Pat and let her know you and Orbit are done',
+    'Call Pat with the recipe you and Orbit found',
+    'Call Pat about what happened with Orbit'
+  ]) assert.deepEqual(await plugin.callTogetherAgents({}, said), [], said);
+  for (const said of [
+    'Alice, you and Orbit call Wayne and ask how his day is going',
+    'you and Orbit call me',
+    'Can you and Orbit please call Pat and tell her dinner is ready',
+    'Call Pat with Orbit and ask how her call with Nexus went',
+    'Call Pat together with Orbit',
+    'Call Pat and tell her happy birthday, with Orbit',
+    'Call Pat and ask about dinner with Orbit on the call',
+    'Orbit and you call Pat'
+  ]) assert.deepEqual(await plugin.callTogetherAgents({}, said), ['Orbit'], said);
 });
 
 test('plugin: the owner\'s words for each agent go to call_together as briefs, only for agents on the call (DialX 0.7.107)', async () => {

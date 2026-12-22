@@ -189,14 +189,23 @@ export function realtimeInstructions({ name, owner, s, limitS }) {
   // Group call (modes 2 and 3): several people and agents hear each other; DialX holds the floor.
   if (s.group || others.length > 1) {
     const who = others.map(p => `${p.name}${p.role === 'agent' ? ' (an AI agent)' : p.role === 'owner' ? ` (${owner}, who owns you)` : p.role === 'callee' ? ` (the person ${owner} is on the phone with)` : ''}`).join(', ');
+    // Calls 157/164 (2026-12-20/22): ALICE placed a call_together, was told it had been "added to a call already in
+    // progress", greeted and handed over to an owner who only listens; the callee said "Hello?" and never got the message.
+    const together = !s.ownerCall && !s.test && /\bon this call together for\b/i.test(s.purpose || '');
+    const leads = together && s.speaksFirst === true;
     return `You are ${name}, ${owner}'s AI assistant, on a group voice call with ${who}. ${s.purpose ? `Topic: ${s.purpose}.\n` : ''}` +
-      (s.speaksFirst ? 'You open the call: a short greeting to everyone, then hand over. ' : s.speaksFirst === false ? 'Do not open; wait until you are addressed. ' : '') +
+      (leads ? `You placed this call for ${owner} and you lead it. Open by greeting ${s.contact} by name, say you are ${name}, ${owner}'s AI ` +
+        `assistant, and give the message or ask the question in the topic straight away. Everything ${s.contact} says is for you unless they ` +
+        `name another agent: answer it, and carry the topic through to the end. ${owner} is only listening: never hand over to ${owner}, ` +
+        `never wait for ${owner}, and never say you are just listening or standing by. `
+        : s.speaksFirst ? 'You open the call: a short greeting to everyone, then hand over. ' : s.speaksFirst === false ? 'Do not open; wait until you are addressed. ' : '') +
       // DialX 0.7.117 (4293 #545): an owner ring with other agents on it is not a call already in progress.
       (s.ownerCall ? (s.speaksFirst ? `You rang ${owner}'s own phone with the others on the line, and ${owner} answered: say why you called. `
         : `Another agent rang ${owner}'s own phone with you on the line, and ${owner} answered. Wait to be addressed, or answer when ${owner} asks you all. `) +
         `${owner} knows you well: no AI disclosure and never "nice to meet you". `
+        : together ? (leads ? '' : `Another agent placed this call for ${owner} and leads it; ${owner} is only listening. `)
         : !s.test ? `${owner} added you to a real phone call already in progress. ` : '') +
-      `Speak only when someone addresses you by name, or when what was just said is clearly for you, and then keep it short. ` +
+      (leads ? 'Keep each turn short. ' : `Speak only when someone addresses you by name, or when what was just said is clearly for you, and then keep it short. `) +
       // Call 46 (2026-10-26): ALICE and Orbit traded "I'll be here quietly if you need me" until the owner cut in.
       `When the turn is not for you, or you have nothing new to add (another agent standing by, signing off or thanking you), ` +
       `call stay_silent instead of speaking. Never answer another agent's standing-by or goodbye line. ` +

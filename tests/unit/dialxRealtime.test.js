@@ -196,6 +196,19 @@ test('in a group the first agent opens and the others wait', () => {
   assert.match(realtimeInstructions({ name: 'ALICE', owner: 'Pat', limitS: 300, s: { ...base, speaksFirst: false } }), /Do not open; wait until you are addressed/);
 });
 
+test('the agent that placed a shared call leads it and never hands over to the listening owner (calls 157 and 164)', () => {
+  const s = { ...session(), group: true, contact: 'Sam', purpose: 'Tell Sam dinner is at 6. You and Orbit are on this call together for Pat, who is listening.',
+    participants: [{ name: 'Orbit', role: 'agent' }, { name: 'Sam', role: 'callee' }, { name: 'ALICE', role: 'agent', self: true }] };
+  const lead = realtimeInstructions({ name: 'ALICE', owner: 'Pat', limitS: 300, s: { ...s, speaksFirst: true } });
+  assert.match(lead, /You placed this call for Pat and you lead it/);
+  assert.match(lead, /never hand over to Pat/);
+  assert.doesNotMatch(lead, /already in progress|then hand over|Speak only when someone addresses you/);
+  const joins = realtimeInstructions({ name: 'ALICE', owner: 'Pat', limitS: 300, s: { ...s, speaksFirst: false } });
+  assert.match(joins, /Another agent placed this call for Pat and leads it/);
+  assert.match(joins, /Speak only when someone addresses you/);
+  assert.doesNotMatch(joins, /already in progress/);
+});
+
 test('one agent added to the owner\'s own call is a group call that includes the callee (DialX 0.7.36)', () => {
   const t = realtimeInstructions({ name: 'ALICE', owner: 'Pat', limitS: 300,
     s: { ...session(), group: true, speaksFirst: false, contact: 'Mom', participants: [{ name: 'Pat', role: 'owner' }, { name: 'ALICE', role: 'agent', self: true }] } });
