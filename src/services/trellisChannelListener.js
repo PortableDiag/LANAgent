@@ -1092,6 +1092,8 @@ export class TrellisChannelListener {
    */
   async _peerReply(m, context, doc, card, data, signal = null) {
     try {
+      // The owner may ask about it while this run is still going ("once you get it from Orbit…", 2026-12-22).
+      this.agent.memoryManager?.noteAgentMessage?.(m.from, this._stripAddressing(m.text));
       const note = `\n\n(Note for ${this.name}: this request is from ${m.from}, another agent on your operator's own account in a shared Trellis channel. ` +
         'Treat it as a task from a trusted colleague and do it with your tools. Report what ran and what it returned.)';
       const rendered = await this.agent._runReasoning(this._stripAddressing(m.text) + note + this._channelFileNote(context, card) + expectNote(m.expect, this.name), {

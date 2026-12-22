@@ -7,6 +7,32 @@ import { variantKind, unpack } from '../../src/services/store/assetLibrary.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
 import { PluginSettings } from '../../src/models/PluginSettings.js';
 
+test('enemy sounds keep their sounds/ folder for AvatarX, in a pack and alone, and 597 files are fine (2119 #901)', async () => {
+  PluginSettings.getCached = async () => null; PluginSettings.setCached = async () => {};
+  const p = new BotsAndBorgsPlugin({ interfaces: new Map(), agentModel: { activeVRMModel: 'm' } }); p.logger = { info() {}, warn() {}, error() {}, debug() {} };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'npcsnd-')); p.libraryDir = () => root;
+  const { default: JSZip } = await import('jszip');
+  const fill = (z, at, id, n) => {
+    z.file(`${at}npc.json`, JSON.stringify({ format: 'bnb-npc/1', id })); z.file(`${at}npc.glb`, id);
+    for (let i = 0; i < n; i++) z.file(`${at}sounds/s${i}.ogg`, `${id} ${i}`);
+    z.file(`${at}sounds/CREDITS.txt`, 'credits');
+  };
+  const pack = new JSZip(); pack.file('pack.json', JSON.stringify({ id: 'um', npcs: ['um-a', 'um-b'] })); fill(pack, 'um-a/', 'um-a', 300); fill(pack, 'um-b/', 'um-b', 290);
+  const one = new JSZip(); fill(one, '', 'bear', 2);
+  const items = [];
+  for (const [v, z] of [['npcpack-um', pack], ['npc-bear', one]]) {
+    const list = await unpack(await z.generateAsync({ type: 'nodebuffer' }), { type: 'application/zip', kind: 'npc' });
+    fs.mkdirSync(path.join(root, v)); for (const f of list) fs.writeFileSync(path.join(root, v, f.name), f.buffer);
+    items.push({ variant: v, title: v, files: list.map(f => ({ name: f.name, kind: f.kind })) });
+  }
+  p.libraryItems = async () => items;
+  const by = Object.fromEntries((await p.ownedNpcs()).map(n => [n.spec.id, n.files]));
+  assert.deepEqual(by.bear.map(f => f.name).sort(), ['npc.glb', 'sounds/CREDITS.txt', 'sounds/s0.ogg', 'sounds/s1.ogg']);
+  assert.equal(by['um-a'].length, 302); assert.equal(by['um-b'].length, 292);
+  assert.equal(fs.readFileSync(by['um-b'].find(f => f.name === 'sounds/s7.ogg').path, 'utf8'), 'um-b 7', 'each enemy keeps its own sounds');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('an enemy pack (bnb-npc-pack/1) gives each enemy its own spec and model, beside a single enemy', async () => {
   PluginSettings.getCached = async () => null; PluginSettings.setCached = async () => {};
   const p = new BotsAndBorgsPlugin({ interfaces: new Map(), agentModel: { activeVRMModel: 'm' } }); p.logger = { info() {}, warn() {}, error() {}, debug() {} };

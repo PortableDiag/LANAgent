@@ -2,6 +2,14 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1137] - 2026-12-22
+
+### Fixed
+- **"Once you get the recipe from Orbit, send it to Pat" works.** The assistant planned a phone call to the other agent and reported failure, although the recipe had already arrived. A request about something another agent sent now goes to the reasoning agent, which is shown that agent's recent messages, uses what is there, and sets a follow-up when it has not come yet. "Did you get it from Orbit?" is answered the same way.
+- **What another agent sent is passed on whole.** The fact check could refuse such a text and the style pass could shorten it.
+- **A follow-up promised in the owner's chat reports back.** Its result was dropped, and giving up was silent.
+- **Enemy packs with sounds download and reach AvatarX with their sounds.** A pack may hold 2000 files (was 500), and each enemy's sounds keep their folder.
+
 ## [2.25.1136] - 2026-12-22
 
 ### Fixed

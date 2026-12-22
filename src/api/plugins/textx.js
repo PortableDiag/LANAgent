@@ -1,3 +1,4 @@
+import { agentSource, carriesOver } from '../../core/multiStep.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { BasePlugin } from '../core/basePlugin.js';
 import { nowInZone, resolveRequestTime } from '../../utils/wallClock.js';
@@ -779,8 +780,11 @@ export default class TextXPlugin extends BasePlugin {
     const found = data.gifSearch ? await this.findGif(data.gifSearch) : null;
     if (found?.error) return { success: false, error: found.error };
     const files = [...(this.fileAttachment(file) || []), ...mediaAttachments(data), ...(found ? [found.attachment] : [])];
-    text = await this.inOwnersStyle(text, data.to || data.thread, request, target);
-    const checked = fromChat || reworded ? { text } : await this.grounded(text, request, data.to || data.thread);
+    // Passing on what another agent sent ("the recipe from Orbit"): it goes whole. The fact check knows nothing of it
+    // and would refuse it, and the style pass has room for a short text only.
+    const passedOn = await this.passedOn(text, request, data._context);
+    if (!passedOn) text = await this.inOwnersStyle(text, data.to || data.thread, request, target);
+    const checked = fromChat || reworded || passedOn ? { text } : await this.grounded(text, request, data.to || data.thread);
     if (checked.error) return { success: false, error: checked.error };
     text = checked.text;
     if (!fromChat && !data.replyTo) {
@@ -1223,6 +1227,14 @@ export default class TextXPlugin extends BasePlugin {
       this.logger.warn(`textx send: style pass failed: ${e.message}`);
       return text;
     }
+  }
+
+  /** Whether a text the owner ordered carries what the agent named in the request sent. */
+  async passedOn(text, request, context = {}) {
+    const mm = this.agent?.memoryManager;
+    if (!text || !mm?.agentMessages || !this.agent._isOwnerContext?.(context || {})) return false;
+    const name = agentSource(request, await mm.agentNames());
+    return Boolean(name) && (await mm.agentMessages(name)).some(m => carriesOver(text, m.content));
   }
 
   /**

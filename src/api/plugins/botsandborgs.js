@@ -5426,8 +5426,9 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
         let spec = null;
         try { spec = JSON.parse(await fs.readFile(path.join(dir, specFile.name), 'utf8')); } catch { spec = null; }
         const files = item.files
-          .filter(f => f.kind === 'npc-media' && f.name.startsWith(prefix) && !f.name.slice(prefix.length).includes(' npc.'))
-          .map(f => ({ name: f.name.slice(prefix.length), path: path.join(dir, f.name) }));
+          .filter(f => f.name.startsWith(prefix) && (f.kind === 'npc-media' ? !f.name.slice(prefix.length).includes(' npc.') : f.name.slice(prefix.length) === 'sounds CREDITS.txt'))
+          // Kept flat on disk ("sounds x.ogg"); npc.json and AvatarX name them sounds/x.ogg (2119 #901/#902).
+          .map(f => ({ name: f.name.slice(prefix.length).replace(/^sounds /, 'sounds/'), path: path.join(dir, f.name) }));
         const which = prefix ? `${item.variant}/${prefix.trim()}` : item.variant;
         if (!spec?.id || !files.some(f => /\.glb$/i.test(f.name))) { this.logger.warn(`botsandborgs: the enemy ${which} is not used: no npc.json id or no model`); continue; }
         out.push({ item, spec, files, ...(pack && prefix ? { pack } : {}) });

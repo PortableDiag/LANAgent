@@ -51,7 +51,7 @@ export function storeModelNames(vrmDir = path.join(DATA_PATH, 'vrm-models')) {
   } catch { return []; }
 }
 
-const MAX_FILES = 500;
+const MAX_FILES = 2000; // Ultimate Monsters holds 597 since its sounds came (store, 2119 #904)
 const MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024; // a guard against a bad zip, not a size limit on products
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.vrm': 'model/gltf-binary', '.vrma': 'model/gltf-binary', '.glb': 'model/gltf-binary', '.webm': 'video/webm', '.mp4': 'video/mp4', '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.json': 'application/json', '.txt': 'text/plain', '.md': 'text/markdown', '.pdf': 'application/pdf' };
@@ -193,7 +193,9 @@ export async function unpack(buffer, { type = '', kind = 'portrait', filename = 
     const broad = k === 'animation' && /(^|\/)broad\//i.test(f.name);
     // An enemy pack (bnb-npc-pack/1, 3910 #9038) holds <id>/npc.json + <id>/npc.glb per enemy: the folder stays in the
     // name ("um-big-orc npc.json") so each enemy keeps its own files. A single enemy sits at the root and keeps its names.
-    const npcDir = kind === 'npc' && f.name.includes('/') ? path.basename(path.dirname(f.name)) : '';
+    // Enemy sounds (2119 #901) sit one folder deeper, <id>/sounds/x.ogg: "um-big-orc sounds x.ogg", a single "sounds x.ogg".
+    const dirs = kind === 'npc' ? f.name.split('/').slice(0, -1).filter(Boolean) : [];
+    const npcDir = dirs.at(-1) === 'sounds' ? dirs.slice(-2).join(' ') : dirs.at(-1) || '';
     const wanted = npcDir ? `${npcDir} ${path.basename(f.name)}` : broad ? `broad ${path.basename(f.name)}` : k === 'video-sticker' && !/\ssticker\.[a-z0-9]+$/i.test(f.name) ? `sticker ${path.basename(f.name)}` : format && byFolder ? `${format} ${path.basename(f.name)}` : f.name;
     let name = safeName(wanted);
     for (let i = 2; seen.has(name.toLowerCase()); i++) name = safeName(`${path.parse(wanted).name} ${i}${path.extname(wanted)}`);

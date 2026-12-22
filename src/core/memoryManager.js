@@ -390,6 +390,38 @@ export class MemoryManager {
     }
   }
 
+  /** A message another agent sent on a shared channel, kept as it arrives (its transcript is written only after the run). */
+  noteAgentMessage(from, text) {
+    if (!from || !text) return;
+    this._agentMessages = [...(this._agentMessages || []), { from: String(from), content: String(text), createdAt: new Date() }].slice(-30);
+  }
+
+  /** The agents this one has had messages from. "trellis" is left out: it is also the app's name. */
+  async agentNames() {
+    if (!this._agentNames || Date.now() - this._agentNames.at > 600_000) {
+      const ids = Transcript.db?.readyState === 1 ? await Transcript.distinct('userId', { userId: /^trellis-peer:/ }).catch(() => []) : [];
+      this._agentNames = { at: Date.now(), names: ids.map(id => String(id).slice('trellis-peer:'.length)) };
+    }
+    return [...new Set([...this._agentNames.names, ...(this._agentMessages || []).map(m => m.from)])].filter(n => n && n.toLowerCase() !== 'trellis');
+  }
+
+  /** What an agent sent in the last days, oldest first: it sits in that agent's own thread, never in the owner's. */
+  async agentMessages(name, { days = 3, limit = 4 } = {}) {
+    const since = new Date(Date.now() - days * 86400_000);
+    let rows = [];
+    if (Transcript.db?.readyState === 1) {
+      rows = await Transcript.find({ userId: `trellis-peer:${name}`, role: 'user', createdAt: { $gte: since } }).sort({ _id: -1 }).limit(limit).lean()
+        .catch((err) => { logger.debug(`Messages from ${name} failed: ${err.message}`); return []; });
+    }
+    const clean = (c) => String(c || '').split('\n\n(Note for ')[0].trim();
+    const seen = new Map();
+    for (const m of [...rows, ...(this._agentMessages || []).filter(m => m.from === name)]) {
+      const content = clean(m.content);
+      if (content && !seen.has(content)) seen.set(content, { from: name, content, createdAt: new Date(m.createdAt) });
+    }
+    return [...seen.values()].sort((a, b) => a.createdAt - b.createdAt).slice(-limit);
+  }
+
   /**
    * What was said before today's talk: the end of the previous conversation, plus older turns that share words with the
    * question. getConversationContext() stops at six hours on purpose, which left "where is the video from the job you

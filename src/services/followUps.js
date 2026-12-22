@@ -68,6 +68,16 @@ export async function scheduleFollowUp(agent, { task, context = {}, attempt = 1,
   return when;
 }
 
+/**
+ * A follow-up from the owner's own chat has no channel to report in: its answer was dropped, and giving up was silent
+ * too, so "I'll let you know" never did (2026-12-22).
+ */
+async function tellOwner(agent, { trellis, userId }, text) {
+  const id = String(userId || '');
+  if (trellis || !id || !(id === String(process.env.TELEGRAM_USER_ID || '') || id === 'web-user')) return;
+  await agent.notify?.(text)?.catch?.((err) => logger.warn(`[follow-up] could not tell the owner: ${err.message}`));
+}
+
 /** The job body: check once; report if done, else schedule the next attempt. */
 export async function runFollowUp(agent, data = {}) {
   const { task, trellis, userId, attempt = 1 } = data;
@@ -91,9 +101,11 @@ export async function runFollowUp(agent, data = {}) {
   }
   if (!answer || answer.includes(NOT_YET)) {
     const next = await scheduleFollowUp(agent, { task, context: { ...context, trellis }, attempt: attempt + 1 });
+    if (!next) await tellOwner(agent, data, `I kept checking, but this never came through, so it isn't done: "${String(task).slice(0, 200)}"`);
     logger.info(next ? `[follow-up] not yet; next check at ${next.toISOString()}` : '[follow-up] not yet after the last check; giving up');
     return { done: false, next };
   }
   logger.info(`[follow-up] done on attempt ${attempt}`);
+  await tellOwner(agent, data, answer);
   return { done: true, answer };
 }

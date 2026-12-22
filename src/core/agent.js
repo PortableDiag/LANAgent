@@ -53,7 +53,7 @@ const ACT_MARKER = 'ACT_ON_IT';
 import { BackgroundReview } from '../services/skills/backgroundReview.js';
 import { getUserProfile } from '../services/skills/userProfile.js';
 import { Curator, scheduleCurator } from '../services/skills/curator.js';
-import { looksMultiStep } from './multiStep.js';
+import { looksMultiStep, agentSource } from './multiStep.js';
 import { parseLightCommand, isLightComplaint, isLightCheck, findDevice, scheduleQuestion, schedulesInWords } from '../services/govee/lightCommand.js';
 import { parseLightSchedule } from '../services/govee/lightSchedule.js';
 import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
@@ -953,6 +953,13 @@ export class Agent extends EventEmitter {
     return false;
   }
 
+  /** The owner's own request (Telegram, web, or the apps running as master), not a person's, an agent's or a guest's. */
+  _isOwnerContext(context = {}) {
+    if (context.isGuest || context.trellis?.peer) return false;
+    const id = String(context.userId || '');
+    return (Boolean(id) && id === String(process.env.TELEGRAM_USER_ID || '')) || id === 'web-user' || id === 'admin' || context.isMaster === true;
+  }
+
   /**
    * Run the configured reasoning agent (ReAct / Plan-Execute, which call tools step by step and
    * keep a to-do list) on a request and render its answer. Returns null when no reasoning agent
@@ -1616,6 +1623,20 @@ If answering needs information that is not in the conversation above (messages, 
           }
         } catch (error) {
           logger.warn('Vector intent detection error:', error);
+        }
+      }
+
+      // Something another agent sent or will send: only the reasoning agent sees those messages and can wait for one.
+      if (intentResult?.plugin !== '_system' && this._isOwnerContext(context) && !isOnePhoneCall(input)) {
+        const from = agentSource(input, await (this.memoryManager?.agentNames?.() ?? []));
+        if (from) {
+          try {
+            logger.info(`The request turns on something from ${from}; handing it to the reasoning agent`);
+            const rendered = await this._runReasoning(input, { ...context, fromAgent: from });
+            if (rendered) return rendered;
+          } catch (reasoningError) {
+            logger.warn(`Reasoning about something from ${from} failed: ${reasoningError.message}`);
+          }
         }
       }
 
