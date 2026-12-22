@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
+import { PluginSettings } from '../../src/models/PluginSettings.js';
 import { linkAvatarsRequest } from '../../src/services/avatar/moveRequest.js';
 import { linkOutfits } from '../../src/services/store/linkedAgents.js';
 
@@ -21,6 +22,10 @@ test('linkOutfits carries the hidden flag', () => {
   const o = linkOutfits({ link: { models: [{ id: 'm', name: 'Rose', outfits: [{ id: 'a', name: 'Day' }, { id: 'b', name: 'Night', hidden: true }] }] } });
   assert.deepEqual(o.map(x => [x.outfit, x.hidden]), [['a', false], ['b', true]]);
 });
+
+const kept = new Map();
+PluginSettings.getCached = async (n, k) => kept.get(k) ?? null;
+PluginSettings.setCached = async (n, k, v) => { kept.set(k, v); };
 
 function plugin() {
   const p = new BotsAndBorgsPlugin({});
@@ -128,6 +133,17 @@ test('a body AvatarX refuses for its size is not uploaded again on the next sync
     await p.lendLinkBodies(link);
     assert.equal(posts(), 2, 'the big one is not sent again');
     assert.equal(warned.length, 0, 'a known size limit is not a warning');
+    // A restart: a new instance knows it from the database, and does not read or send any body over it (2026-12-22).
+    const q = plugin(); q.vrmDir = () => dir;
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify([{ id: 'L-big', name: 'Big — default', file: 'big.vrm' }, { id: 'L-big2', name: 'Big — other', file: 'big2.vrm' }]));
+    fs.writeFileSync(path.join(dir, 'big2.vrm'), 'x'.repeat(70));
+    const two = { id: 'lnk_1', outfits: [{ modelId: 'L-big', name: 'Big — default' }, { modelId: 'L-big2', name: 'Big — other' }] };
+    await q.lendLinkBodies(two);
+    assert.equal(posts(), 2, 'nor after a restart');
+    kept.set('avatarxMaxFile', { ...kept.get('avatarxMaxFile'), at: '2026-01-01T00:00:00Z' });
+    const late = plugin(); late.vrmDir = () => dir;
+    await late.lendLinkBodies(two);
+    assert.equal(posts(), 3, 'asked again after two weeks, with one body');
   } finally {
     ax.server.close();
     for (const [n, v] of [['AVATARX_URL', keep.u], ['AVATARX_AGENT_KEY_FILE', keep.k], ['AVATARX_CA_FILE', keep.c]]) { if (v === undefined) delete process.env[n]; else process.env[n] = v; }

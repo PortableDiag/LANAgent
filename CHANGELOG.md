@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1138] - 2026-12-22
+
+### Fixed
+- **No restart loop from avatar bodies too big for the AvatarX page.** The page's size limit was remembered in memory only, so after every restart all oversized bodies were read and uploaded again. That passed the memory limit and restarted the agent once more. The limit is now kept in the database, and a body over it is never read.
+
 ## [2.25.1137] - 2026-12-22
 
 ### Fixed

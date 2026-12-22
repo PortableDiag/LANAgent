@@ -2522,22 +2522,34 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       const names = [];
       let added = 0;
       const tooBig = [];
-      // A file AvatarX refused for its size is not sent again until it changes: 7 outfits over its 200 MB cap were read
-      // and uploaded on every sync (2026-12-04).
-      this._tooBigForAvatarX = this._tooBigForAvatarX || new Set();
+      let refused = false;
+      // A file over AvatarX's cap is never read or sent: 7 outfits over its 200 MB were uploaded on every sync
+      // (2026-12-04). The cap it named is kept in the database: kept in memory only, every restart sent all 7 (3 GB)
+      // again, which passed the memory limit and restarted the agent, in a loop (2026-12-22). Asked again after two
+      // weeks, in case AvatarX takes more by then.
+      const kept = this._avatarxMaxFile || await PluginSettings.getCached(this.name, 'avatarxMaxFile').catch(() => null);
+      let cap = kept?.bytes > 0 && Date.now() - Date.parse(kept.at) < 14 * 86400_000 ? kept.bytes : Infinity;
       for (const o of shown) {
         const m = manifest.find(x => x.id === o.modelId);
         if (!m?.file) continue;
         names.push(m.name || o.modelId);
-        const big = `${o.modelId}:${o.sha256 || m.file}`;
-        if (this._tooBigForAvatarX.has(big)) { tooBig.push(o.name); continue; }
+        const size = await fs.stat(path.join(this.vrmDir(), m.file)).then(st => st.size).catch(() => 0);
+        if (size > cap) { tooBig.push(o.name); continue; }
         const r = await pushModelToAvatarX(o.modelId, { link: link.id, activate: false, vrmDir: this.vrmDir() }).catch(e => {
-          if (/\b400\b.*\bover\b.*\b[MG]B\b/i.test(e.message)) { this._tooBigForAvatarX.add(big); tooBig.push(o.name); return 'too big'; }
+          const over = /\b400\b.*\bover\b\D*(\d+(?:\.\d+)?)?\s*([MG])B\b/i.exec(e.message);
+          if (over) {
+            // "over 200 MB" is 200 MiB there. Never above what was just refused.
+            const named = over[1] ? Number(over[1]) * (/g/i.test(over[2]) ? 1024 ** 3 : 1024 ** 2) : Infinity;
+            cap = Math.min(cap, named, size > 0 ? size - 1 : Infinity);
+            refused = true; tooBig.push(o.name); return 'too big';
+          }
           this.logger.warn(`botsandborgs: ${o.name} not lent to AvatarX: ${e.message}`); return 'failed';
         });
         if (r === 'not connected') return;
         if (r !== 'failed' && r !== 'too big') added++;
       }
+      if (refused && Number.isFinite(cap)) this._avatarxMaxFile = { bytes: cap, at: new Date().toISOString() };
+      if (refused && this._avatarxMaxFile) await PluginSettings.setCached(this.name, 'avatarxMaxFile', this._avatarxMaxFile).catch(e => this.logger.warn(`botsandborgs: AvatarX's size limit not kept: ${e.message}`));
       if (tooBig.length) this.logger.info(`botsandborgs: AvatarX takes no file this big, so not in the picker: ${tooBig.join(', ')}`);
       // Never prune from an empty list: a manifest that could not be read is not "he allows nothing".
       const removed = names.length ? await pruneLentAvatars(link.id, names) : [];
