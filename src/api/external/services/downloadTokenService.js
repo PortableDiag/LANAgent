@@ -1,5 +1,7 @@
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import NodeCache from 'node-cache';
 import { logger } from '../../../utils/logger.js';
 
@@ -15,6 +17,48 @@ const fileRefs = new NodeCache({ stdTTL: 7200, checkperiod: 300 });
 // Per-token metadata for admin analytics — a parallel cache so the hot
 // verify/consume path keeps its existing shape
 const tokenMetadata = new NodeCache({ stdTTL: 7200, checkperiod: 300 });
+
+// Links outlive a restart: kept only in memory, every deploy ended the links people held, a paying customer's among
+// them (2026-12-23). One small file, readable by this user only; off until persistDownloadTokens() names it.
+const STORES = { counters: downloadCounters, files: fileRefs, meta: tokenMetadata };
+let storeFile = null;
+
+function save() {
+  if (!storeFile) return;
+  try {
+    const out = {};
+    for (const [name, cache] of Object.entries(STORES)) {
+      out[name] = cache.keys().map(k => [k, cache.get(k), cache.getTtl(k)]).filter(([, v, until]) => v !== undefined && until);
+    }
+    const tmp = `${storeFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });
+    fs.renameSync(tmp, storeFile);
+  } catch (err) {
+    logger.warn(`Download links not saved: ${err.message}`);
+  }
+}
+
+/** Keep links in `file` from now on, and bring back the ones still valid. Returns how many links came back. */
+export function persistDownloadTokens(file) {
+  storeFile = file;
+  let saved = {};
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    saved = JSON.parse(fs.readFileSync(file, 'utf8')) || {};
+  } catch (err) {
+    if (err.code !== 'ENOENT') logger.warn(`Saved download links not read: ${err.message}`);
+  }
+  const now = Date.now();
+  for (const [name, cache] of Object.entries(STORES)) {
+    for (const [key, value, until] of Array.isArray(saved[name]) ? saved[name] : []) {
+      if (until > now && !cache.has(key)) cache.set(key, value, Math.ceil((until - now) / 1000));
+    }
+  }
+  save();
+  const links = downloadCounters.keys().length;
+  if (links) logger.info(`Download links kept across the restart: ${links}`);
+  return links;
+}
 
 // node-cache getTtl() returns the expiry as a ms epoch timestamp, NOT
 // remaining seconds — convert before passing back into set()
@@ -54,6 +98,7 @@ export function generateDownloadToken({ filePath, filename, agentId, maxDownload
     revoked: false
   }, expiresInMinutes * 60);
 
+  save();
   logger.info(`Download token generated for ${filename} (agent: ${agentId}, max: ${maxDownloads})`);
   return token;
 }
@@ -89,6 +134,7 @@ export function consumeDownload(token) {
     meta.consumedCount++;
     tokenMetadata.set(token, meta, remainingTtlSeconds(tokenMetadata, token));
   }
+  save();
   return true;
 }
 
@@ -104,14 +150,15 @@ export function revokeDownloadToken(token) {
       meta.revoked = true;
       tokenMetadata.set(token, meta, remainingTtlSeconds(tokenMetadata, token));
     }
+    save();
   } else {
     logger.warn(`Attempted to revoke non-existent or already revoked token: ${token}`);
   }
 }
 
 /**
- * Live snapshot of download-token usage for the admin API. In-memory only —
- * covers tokens still within their TTL window; resets on restart.
+ * Live snapshot of download-token usage for the admin API: tokens still within
+ * their TTL window, restarts included once persistDownloadTokens() has run.
  */
 export function getTokenAnalytics() {
   const now = Date.now();

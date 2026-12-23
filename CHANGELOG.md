@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1146] - 2026-12-23
+
+### Fixed
+- Download links survive a restart, with the downloads they have left. They were kept in memory only, so every restart ended them.
+
 ## [2.25.1145] - 2026-12-23
 
 ### Added

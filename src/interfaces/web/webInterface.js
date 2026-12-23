@@ -51,6 +51,7 @@ import p2pRoutes, { syncServicesFromPlugins } from './p2p.js';
 import coordinationRoutes from '../../api/coordination.js';
 import avatarRoutes from '../../api/avatar.js';
 import externalGatewayRoutes from '../../api/external/externalGateway.js';
+import { persistDownloadTokens } from '../../api/external/services/downloadTokenService.js';
 import { readFileSync } from 'fs';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { encrypt, decrypt } from '../../utils/encryption.js';
@@ -348,6 +349,7 @@ export class WebInterface {
     });
 
     // Setup External Service Gateway (ERC-8004 Phase 3)
+    persistDownloadTokens(path.join(DATA_PATH, 'download-links.json')); // links people hold outlive a restart
     this.app.use('/api/external', externalGatewayRoutes);
     
     // Basic health check (no auth required)
