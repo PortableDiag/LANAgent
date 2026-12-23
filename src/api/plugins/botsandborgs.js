@@ -240,7 +240,8 @@ const LIVE_SYNC_MS = Number(process.env.BOTSANDBORGS_LIVE_SYNC_MS) || 6 * 3600 *
 // almost instant"). It was every 30 minutes, and each restart started the wait over. One small GET when nothing is new.
 const FEED_POLL_MS = Number(process.env.BOTSANDBORGS_FEED_MS) || 60 * 1000;
 const SLOW_BEAT_MS = 30 * 60 * 1000;
-// New products are not in the account's feed: looked for on their own, or a new set waited up to six hours (2026-11-25).
+// Feed entry new_product (store 0.126) brings a new pack within a minute; this look is the backstop, since a product
+// created already on sale gets no entry.
 const NEW_PACKS_MS = Number(process.env.BOTSANDBORGS_NEW_MS) || 15 * 60 * 1000;
 // A lent body's fits are read again this often even with no feed entry: a put-back came with none (Can-Can, 2026-11-25).
 const LINK_FITS_MS = Number(process.env.BOTSANDBORGS_LINK_FITS_MS) || 60 * 60 * 1000;
@@ -1013,9 +1014,14 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const ran = [];
     // A rollback (store 0.32) serves an older model to everyone: fetch it like a new version.
     if (kinds.has('model') || kinds.has('rollback')) { ran.push('live'); await this.syncLive().catch(e => this.logger.warn(`botsandborgs: live check failed: ${e.message}`)); }
+    // A product went on sale (store 0.126): taken now when All-Access covers it, not at the next quarter-hour look.
+    // syncLive above already takes new packs.
+    else if (kinds.has('new_product')) {
+      ran.push('new'); await this.takeNewPacks().catch(e => this.logger.warn(`botsandborgs: new packs not taken: ${e.message}`));
+    }
     // Library kinds (fix, art, new_clip, new_prop, placement, update) and any kind the store adds later ("new kinds may
     // appear") run the library sync. syncLive above already runs it.
-    else if ([...kinds].some(k => !['fit', 'fit_failed', 'look', 'contact'].includes(k) && !/^link_/.test(k))) {
+    if (!ran.includes('live') && [...kinds].some(k => !['new_product', 'fit', 'fit_failed', 'look', 'contact'].includes(k) && !/^link_/.test(k))) {
       ran.push('library'); await this.syncLibrary().catch(e => this.logger.warn(`botsandborgs: library sync failed: ${e.message}`));
     }
     // Linked agents (store 0.51): an approved, changed or ended link, a new outfit version or a look.

@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1144] - 2026-12-23
+
+### Changed
+- A new Bots & Borgs product covered by All-Access is taken within a minute of its feed entry (`new_product`, store 0.126), not at the next 15-minute look.
+
 ## [2.25.1143] - 2026-12-23
 
 ### Fixed
