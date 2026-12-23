@@ -54,6 +54,52 @@ function isBulkUrl(url) {
 // `.150B` caps the title by bytes, so long titles stay under filesystem name limits.
 const MEDIA_TEMPLATE = '%(title).150B [%(id)s].%(ext)s';
 
+/**
+ * What a failed download says to a person: the site's own reason in a line. The raw text is the whole yt-dlp
+ * command with its cookie path, and the owner got that on Telegram when Rumble refused a video (2026-12-23).
+ */
+export function downloadErrorText(error, url) {
+  const detail = `${error?.stderr || ''}\n${error?.message || ''}`;
+  const site = extractHost(url) || 'the site';
+  const line = (detail.match(/^ERROR: .+$/gm) || []).pop();
+  if (/HTTP Error 403/i.test(detail)) return `${site} refused the download (403). It may work again later.`;
+  if (line) {
+    return line.replace(/^ERROR:\s*/, '').replace(/^\[[^\]]+\]\s*/, '').replace(/\s*\(caused by .*$/, '').slice(0, 300);
+  }
+  if (/^Command failed/i.test(error?.message || '')) return `the download from ${site} stopped before it finished`;
+  return String(error?.message || 'unknown error').split('\n')[0].slice(0, 300);
+}
+
+/** The embed id a Rumble watch page plays, or null. */
+export function rumbleEmbedId(url, html = '') {
+  const own = String(url).match(/rumble\.com\/embed\/(?:[^./?#]+\.)?(v[a-z0-9]+)/i);
+  if (own) return own[1];
+  const m = String(html).match(/"embedUrl"\s*:\s*"https?:\\?\/\\?\/rumble\.com\\?\/embed\\?\/(v[a-z0-9]+)/i)
+    || String(html).match(/Rumble\(\s*"play"\s*,\s*\{[^}]*?"video"\s*:\s*"(v[a-z0-9]+)"/i);
+  return m ? m[1] : null;
+}
+
+/** Rumble's video details as the browser shows them → { id, title, stream } | { live: true } | null. */
+export function rumbleStream(body, embedId, url = '') {
+  const pre = String(body || '').match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
+  const text = pre
+    ? pre[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    : String(body || '');
+  let info;
+  try { info = JSON.parse(text); } catch { return null; }
+  if (!info || typeof info !== 'object') return null;
+  // Never another video than the one asked for
+  const pageId = (u) => (String(u || '').match(/\/(v[a-z0-9]+)-/i) || [])[1];
+  if (pageId(url) && pageId(info.l) && pageId(url) !== pageId(info.l)) return null;
+  if (Number(info.live) > 0) return { live: true };
+  const stream = info.ua?.hls?.auto?.url || info.u?.hls?.url;
+  // This goes into a shell command: only a plain address on Rumble's own hosts
+  if (!/^https:\/\/([\w-]+\.)*rumble\.(com|cloud)\/[\w./?=&%~-]+$/i.test(stream || '')) return null;
+  const title = String(info.title || '').replace(/&#0?39;/g, "'").replace(/&quot;/g, '').replace(/&amp;/g, '&')
+    .replace(/[\u0000-\u001f"`$\\!%/]/g, ' ').replace(/\s+/g, ' ').trim();
+  return { id: embedId, title: Buffer.from(title).subarray(0, 150).toString('utf8').replace(/\uFFFD+$/, '') || 'Rumble video', stream };
+}
+
 /** "<title> [<id>].<ext>" → { title, id }; a name without an id gives { title: base, id: null }. */
 export function splitMediaName(filePath) {
   if (!filePath) return { title: null, id: null };
@@ -701,8 +747,10 @@ export default class YtDlpPlugin extends BasePlugin {
     // Build the yt-dlp command for a given attempt. The base command carries
     // the per-attempt YouTube client (data._ytClient); everything after it is
     // client-independent.
+    let direct = null; // Rumble's own stream, read through the solver
+    let directTried = false;
     const buildCommand = () => {
-      let command = this._buildBaseCommand({ ...data, url });
+      let command = direct ? this._directBase(data) : this._buildBaseCommand({ ...data, url });
 
       // Format selection
       if (quality === 'best') {
@@ -718,7 +766,7 @@ export default class YtDlpPlugin extends BasePlugin {
       }
 
       // Output template
-      const outputTemplate = output || MEDIA_TEMPLATE;
+      const outputTemplate = output || (direct ? `${direct.title} [${direct.id}].%(ext)s` : MEDIA_TEMPLATE);
       command += ` -o "${path.join(this.downloadDir, outputTemplate)}"`;
 
       // Add subtitles if requested
@@ -733,7 +781,7 @@ export default class YtDlpPlugin extends BasePlugin {
       command += this._downloadGuards();
 
       // Add URL
-      command += ` "${url}"`;
+      command += ` "${direct ? direct.stream : url}"`;
 
       // Progress output
       command += ` --newline`;
@@ -855,7 +903,9 @@ export default class YtDlpPlugin extends BasePlugin {
           if (isYouTube && clients[i] && clients[i] !== this.youtubeClients[0]) {
             logger.info(`[ytdlp] YouTube download succeeded on fallback client "${clients[i]}" for ${url}`);
           }
-          if (impersonating && i > 0) {
+          if (direct) {
+            logger.info(`[ytdlp] download succeeded from Rumble's stream read through the solver for ${url}`);
+          } else if (impersonating && i > 0) {
             logger.info(`[ytdlp] download succeeded with fingerprint "${clients[i]}" for ${url}`);
           }
 
@@ -883,6 +933,22 @@ export default class YtDlpPlugin extends BasePlugin {
             logger.warn(`[ytdlp] YouTube client "${clients[i]}" failed for ${url} (${(error.message || '').slice(0, 120)}); falling back to "${clients[i + 1]}"`);
             continue;
           }
+          // Rumble began refusing every fingerprint on its video details while the solver's browser still read them
+          // (2026-12-23): take the stream address from there, and go back to the fingerprints if that fails too.
+          if (direct && !stopped && i < clients.length - 1) {
+            logger.warn(`[ytdlp] Rumble's stream failed for ${url} (${downloadErrorText(error, url)}); trying "${clients[i + 1]}"`);
+            direct = null;
+            continue;
+          }
+          if (!directTried && !stopped && /HTTP Error 403/i.test(detail) && i < clients.length - 1 && this._isRumble(url)) {
+            directTried = true;
+            direct = await this._rumbleDirect(url);
+            if (direct?.live) return YtDlpPlugin.liveResult();
+            if (direct) {
+              logger.warn(`[ytdlp] ${url} refused (403); using Rumble's stream read through the solver`);
+              continue;
+            }
+          }
           if (impersonating && /HTTP Error 403/i.test(detail) && !stopped && i < clients.length - 1) {
             logger.warn(`[ytdlp] fingerprint "${clients[i]}" refused (403) for ${url}; trying "${clients[i + 1]}"`);
             continue;
@@ -899,7 +965,7 @@ export default class YtDlpPlugin extends BasePlugin {
           });
           return {
             success: false,
-            error: `Download failed: ${error.message}`,
+            error: `Download failed: ${downloadErrorText(error, url)}`,
             stderr: error.stderr || error.message
           };
         }
@@ -1254,7 +1320,8 @@ export default class YtDlpPlugin extends BasePlugin {
       data._cookieUserAgent = cookieCtx.userAgent;
     }
 
-    let command = `${this._buildBaseCommand({ ...data, url })} -x --audio-format ${format}`;
+    const buildCommand = (direct) => {
+    let command = `${direct ? this._directBase(data) : this._buildBaseCommand({ ...data, url })} -x --audio-format ${format}`;
 
     // Audio quality
     if (quality === 'best') {
@@ -1266,18 +1333,34 @@ export default class YtDlpPlugin extends BasePlugin {
     }
     
     // Output template
-    const outputTemplate = output || MEDIA_TEMPLATE;
+    const outputTemplate = output || (direct ? `${direct.title} [${direct.id}].%(ext)s` : MEDIA_TEMPLATE);
     command += ` -o "${path.join(this.downloadDir, outputTemplate)}"`;
     
-    // Add metadata
-    command += ` --embed-metadata --embed-thumbnail`;
+    // Add metadata (the bare stream has none)
+    if (!direct) command += ` --embed-metadata --embed-thumbnail`;
     command += this._downloadGuards();
 
-    command += ` "${url}"`;
+    command += ` "${direct ? direct.stream : url}"`;
+    return command;
+    };
+    let command = buildCommand(null);
 
     try {
       logger.info(`Downloading audio: ${command}`);
-      const { stdout, stderr } = await this._execRidingOutages(this._bounded(command), url);
+      let ran;
+      try {
+        ran = await this._execRidingOutages(this._bounded(command), url);
+      } catch (error) {
+        // The same Rumble refusal as the video path
+        if (YtDlpPlugin.wasStopped(error) || !this._isRumble(url) || !/HTTP Error 403/i.test(`${error.stderr || ''}\n${error.message || ''}`)) throw error;
+        const direct = await this._rumbleDirect(url);
+        if (direct?.live) return YtDlpPlugin.liveResult();
+        if (!direct) throw error;
+        logger.warn(`[ytdlp] ${url} refused (403); using Rumble's stream read through the solver`);
+        command = buildCommand(direct);
+        ran = await this._execRidingOutages(this._bounded(command), url);
+      }
+      const { stdout, stderr } = ran;
       if (YtDlpPlugin.wasLiveSkipped(`${stdout}\n${stderr}`)) {
         logger.info(`[ytdlp] ${url} is a live broadcast — not downloading audio`);
         return YtDlpPlugin.liveResult();
@@ -1345,7 +1428,7 @@ export default class YtDlpPlugin extends BasePlugin {
       });
       return {
         success: false,
-        error: `Audio download failed: ${error.message}`,
+        error: `Audio download failed: ${downloadErrorText(error, url)}`,
         stderr: error.stderr
       };
     } finally {
@@ -1489,6 +1572,34 @@ export default class YtDlpPlugin extends BasePlugin {
     }
     const cookieFile = await this._writeNetscapeCookies(cookies, host);
     return { cookieFile, userAgent: solution.userAgent || null };
+  }
+
+  _isRumble(url) {
+    return hostMatches(extractHost(url), ['rumble.com']);
+  }
+
+  /** The base command for Rumble's bare stream: no cookies and no disguise, which its stream host refuses. */
+  _directBase(data) {
+    const { _cookieFile, _cookieUserAgent, _impersonate, ...rest } = data;
+    return `${this._buildBaseCommand({ ...rest, url: '' })} -N 8`;
+  }
+
+  /** A Rumble video's own stream, read by the solver's browser. { id, title, stream } | { live: true } | null */
+  async _rumbleDirect(url, get = null) {
+    try {
+      const read = get || (async (u) => {
+        const session = await fsEnsureSession(extractHost(url) || 'rumble.com');
+        return (await fsRequestGet(u, { maxTimeout: 60000, session }))?.response || '';
+      });
+      const id = rumbleEmbedId(url) || rumbleEmbedId(url, await read(url));
+      if (!id) { logger.warn(`[ytdlp] no Rumble video id on ${url}`); return null; }
+      const found = rumbleStream(await read(`https://rumble.com/embedJS/u3/?request=video&ver=2&v=${id}`), id, url);
+      if (!found) logger.warn(`[ytdlp] Rumble's details gave no usable stream for ${url}`);
+      return found;
+    } catch (err) {
+      logger.warn(`[ytdlp] Rumble's details could not be read for ${url}: ${err.message}`);
+      return null;
+    }
   }
 
   async _getStoredCookieFile(url) {

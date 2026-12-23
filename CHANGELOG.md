@@ -2,6 +2,12 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1140] - 2026-12-23
+
+### Fixed
+- **Rumble downloads work when Rumble refuses the downloader.** Rumble began answering 403 to every browser disguise on a video's details, so a daily "send me the latest episode" failed. The details are now read through the challenge solver and the video comes from Rumble's own stream; audio downloads do the same.
+- **A failed download says why in a sentence.** The message used to be the whole download command.
+
 ## [2.25.1139] - 2026-12-22
 
 ### Fixed
