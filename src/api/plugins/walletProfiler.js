@@ -4,7 +4,7 @@ import NodeCache from 'node-cache';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { decrypt } from '../../utils/encryption.js';
 import { isTransientRpcError as isTransientRpcErrorShared } from '../../utils/rpcErrorClassifier.js';
-import { alchemyRpc, alchemyTokenBalances } from '../../utils/alchemy.js';
+import { alchemyRpc, alchemyTokenBalances, alchemyTokenMetadata } from '../../utils/alchemy.js';
 
 // Etherscan V2 unified API — single key works for all chains via chainid param.
 // V1 hosts (api.bscscan.com etc.) are deprecated and return NOTOK.
@@ -347,9 +347,11 @@ export default class WalletProfilerPlugin extends BasePlugin {
     async _getAlchemyTokens(networkCfg, address, withMetadata = 20) {
         const held = await alchemyTokenBalances(networkCfg.network, address);
         if (!held) return null;
-        const { ethers } = ethersLib;
-        const described = await Promise.all(held.slice(0, withMetadata).map(async (t) => {
-            const meta = await alchemyRpc(networkCfg.network, 'alchemy_getTokenMetadata', [t.contractAddress]);
+        const { ethers } = await getEthers();
+        const shown = held.slice(0, withMetadata);
+        const metadata = await alchemyTokenMetadata(networkCfg.network, shown.map(t => t.contractAddress));
+        const described = shown.map((t, i) => {
+            const meta = metadata?.[i];
             const decimals = Number.isInteger(meta?.decimals) ? meta.decimals : 18;
             return {
                 contractAddress: t.contractAddress,
@@ -358,7 +360,7 @@ export default class WalletProfilerPlugin extends BasePlugin {
                 decimals,
                 balance: parseFloat(ethers.formatUnits(t.rawBalance, decimals))
             };
-        }));
+        });
         return { tokens: described.filter(t => t.balance > 0), totalHeld: held.length };
     }
 

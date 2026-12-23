@@ -1,4 +1,5 @@
 import axios from 'axios';
+import NodeCache from 'node-cache';
 import { logger } from './logger.js';
 import { retryOperation, isRetryableError } from './retryUtils.js';
 
@@ -82,3 +83,49 @@ export async function alchemyTokenBalances(network, address, maxPages = 5) {
   }
   return held;
 }
+
+// A token's name, symbol and decimals do not change, and each lookup is a paid call.
+const metadataCache = new NodeCache({ stdTTL: 24 * 3600, maxKeys: 5000 });
+const METADATA_CONCURRENCY = 10;
+
+/**
+ * Name, symbol and decimals for a list of token contracts.
+ *
+ * alchemy_getTokenMetadata takes ONE address and does not name it in the reply, so this
+ * makes one call per address not already known, a few at a time. Only answers are
+ * remembered: a failed lookup is asked again next time.
+ *
+ * @param {string} network - 'ethereum', 'bsc' or 'polygon'
+ * @param {string[]} addresses - token contract addresses
+ * @returns {Promise<Array<{contractAddress: string, name: string|null, symbol: string|null, decimals: number|null}|null>|null>}
+ *   One entry per address, in the order given (null where the lookup failed), or null
+ *   when Alchemy is not available for the network.
+ */
+export async function alchemyTokenMetadata(network, addresses) {
+  if (!alchemyAvailable(network)) return null;
+  const list = [].concat(addresses || []).map(a => String(a).toLowerCase());
+  const known = new Map();
+  const missing = [];
+  for (const address of new Set(list)) {
+    const cached = metadataCache.get(`${network}:${address}`);
+    if (cached) known.set(address, cached); else missing.push(address);
+  }
+  for (let i = 0; i < missing.length; i += METADATA_CONCURRENCY) {
+    await Promise.all(missing.slice(i, i + METADATA_CONCURRENCY).map(async (address) => {
+      const meta = await alchemyRpc(network, 'alchemy_getTokenMetadata', [address]);
+      if (!meta) return;
+      const entry = {
+        contractAddress: address,
+        name: meta.name || null,
+        symbol: meta.symbol || null,
+        decimals: Number.isInteger(meta.decimals) ? meta.decimals : null
+      };
+      known.set(address, entry);
+      try { metadataCache.set(`${network}:${address}`, entry); } catch { /* cache full: still answered */ }
+    }));
+  }
+  return list.map(address => known.get(address) || null);
+}
+
+/** Test hook. */
+export function clearTokenMetadataCache() { metadataCache.flushAll(); }

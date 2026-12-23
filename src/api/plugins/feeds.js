@@ -1,9 +1,15 @@
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import * as cheerio from 'cheerio';
 import { BasePlugin } from '../core/basePlugin.js';
 import { extractParams, asksToWatch } from '../../services/webtools/extractParams.js';
 import WebWatch from '../../models/WebWatch.js';
 import { readFeed, discoverFeeds } from '../../services/webtools/feedReader.js';
 import { getWebWatchService, ensureWatchJob } from '../../services/webtools/webWatchService.js';
 import { findWatch, upsertWatch, describe, interval, toList } from '../../services/webtools/watchCommands.js';
+import { fetchPublic } from '../../services/webtools/fetchPublic.js';
+import { assertPublicUrl } from '../../utils/publicUrl.js';
 
 /**
  * RSS/Atom feeds: read one, find a site's feeds, and watch feeds for new posts (blogs,
@@ -38,7 +44,13 @@ export default class FeedsPlugin extends BasePlugin {
         usage: 'list', examples: ['what feeds am I watching', 'list my rss watches'] },
       { command: 'check', description: 'Check watched feeds now instead of waiting for the schedule (one, or all of them)',
         usage: 'check({ url: "https://example.com/feed" })  // no url = every feed watch',
-        examples: ['check my feeds now', 'any new posts on the feeds I watch'] }
+        examples: ['check my feeds now', 'any new posts on the feeds I watch'] },
+      { command: 'exportOpml', description: 'Export the watched feeds as an OPML file, to use in another feed reader or keep as a backup',
+        usage: 'exportOpml()',
+        examples: ['export my feeds as opml', 'backup my feed subscriptions'] },
+      { command: 'importOpml', description: 'Watch every feed listed in an OPML file (exported from another feed reader), from its address or pasted text',
+        usage: 'importOpml({ url: "https://example.com/feeds.opml" })',
+        examples: ['import feeds from this opml', 'restore my feed subscriptions from this url'] }
     ];
     this.watcher = getWebWatchService(this);
   }
@@ -59,7 +71,9 @@ export default class FeedsPlugin extends BasePlugin {
         case 'resume': return await this.resume(p);
         case 'list': return await this.list();
         case 'check': return await this.check(p);
-        default: return { success: false, error: `Unknown action '${action}'. Use: read, discover, watch, unwatch, pause, resume, list, check` };
+        case 'exportOpml': return await this.exportOpml();
+        case 'importOpml': return await this.importOpml(p);
+        default: return { success: false, error: `Unknown action '${action}'. Use: read, discover, watch, unwatch, pause, resume, list, check, exportOpml, importOpml` };
       }
     } catch (error) {
       this.logger.warn(`feeds ${action} failed: ${error.message}`);
@@ -167,4 +181,83 @@ export default class FeedsPlugin extends BasePlugin {
     const r = await this.watcher.checkDue(new Date(), { force: true, kind: 'feed' });
     return { success: true, ...r, result: `Checked ${r.checked || 0} feed(s)${r.failed ? `, ${r.failed} failed` : ''}; anything new was sent as an alert.` };
   }
+
+  /** Every watched feed as an OPML 2.0 file, the format other feed readers import. */
+  async exportOpml() {
+    const watches = await WebWatch.find({ kind: 'feed' }).sort({ createdAt: 1 });
+    if (!watches.length) return { success: true, count: 0, result: 'No feeds are being watched, so there is nothing to export.' };
+    const opml = toOpml(watches, process.env.AGENT_NAME);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'feeds-opml-'));
+    const filename = `feeds-${new Date().toISOString().slice(0, 10)}.opml`;
+    const file = path.join(dir, filename);
+    await fs.writeFile(file, opml);
+    setTimeout(() => fs.rm(dir, { recursive: true, force: true }).catch(() => {}), 10 * 60000).unref?.();
+    return { success: true, count: watches.length, opml, file: { path: file, filename },
+      result: `Your ${watches.length} watched feed${watches.length === 1 ? '' : 's'}, as an OPML file any feed reader can import.` };
+  }
+
+  /**
+   * Watch every feed listed in an OPML file. A feed already watched is left as it is (its name,
+   * keywords and pause included). New ones are noted silently on their first check, like any new watch.
+   */
+  async importOpml({ opml, url, originalInput, _context }) {
+    // Pasted OPML is taken from the message itself: an extracted copy may be cut short.
+    const said = String(originalInput || _context?.originalInput || '');
+    const at = said.search(/<\?xml|<opml[\s>]/i);
+    let text = at >= 0 ? said.slice(at) : opml;
+    if (!text && url) {
+      const res = await fetchPublic(url, { maxBytes: 2 * 1024 * 1024 });
+      if (res.status !== 200) throw new Error(`${url} answered HTTP ${res.status}`);
+      text = res.data;
+    }
+    if (!text) throw new Error('give the OPML text, or the address of an OPML file');
+    const { feeds, isOpml } = parseOpml(text);
+    if (!isOpml) throw new Error('that is not an OPML file');
+    if (!feeds.length) return { success: true, imported: 0, already: 0, failed: [], result: 'That OPML file lists no feeds.' };
+
+    const batch = feeds.slice(0, MAX_IMPORT);
+    const watched = new Set((await WebWatch.find({ kind: 'feed' })).map(w => w.url));
+    let imported = 0;
+    let already = 0;
+    const failed = [];
+    for (const feed of batch) {
+      try {
+        const clean = await assertPublicUrl(feed.url);
+        if (watched.has(clean)) { already++; continue; }
+        await upsertWatch('feed', clean, { name: feed.title || undefined });
+        watched.add(clean);
+        imported++;
+      } catch (err) {
+        failed.push({ url: feed.url, error: err.message });
+      }
+    }
+    const notes = [
+      already ? `${already} already watched` : '',
+      failed.length ? `${failed.length} could not be added:\n${failed.slice(0, 10).map(f => `- ${f.url}: ${f.error}`).join('\n')}` : '',
+      feeds.length > batch.length ? `only the first ${MAX_IMPORT} of ${feeds.length} were read` : ''
+    ].filter(Boolean);
+    return { success: imported + already > 0, imported, already, failed,
+      ...(imported + already ? {} : { error: `none of the ${batch.length} feeds could be added: ${failed[0]?.error}` }),
+      result: `Now watching ${imported} more feed${imported === 1 ? '' : 's'}; I'll report new posts.${notes.length ? ` ${notes.join('; ')}` : ''}` };
+  }
+}
+
+const MAX_IMPORT = 200;
+const xml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
+
+/** Watches → OPML 2.0. */
+export function toOpml(watches, owner) {
+  const lines = watches.map(w => `    <outline type="rss" text="${xml(w.name || w.url)}" title="${xml(w.name || w.url)}" xmlUrl="${xml(w.url)}"/>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0">\n  <head>\n    <title>${xml(`${owner || 'LANAgent'} feed subscriptions`)}</title>\n  </head>\n  <body>\n${lines.join('\n')}\n  </body>\n</opml>\n`;
+}
+
+/** The feeds an OPML text lists, folders included, each address once. */
+export function parseOpml(text) {
+  const $ = cheerio.load(String(text || ''), { xmlMode: true });
+  const feeds = new Map();
+  $('outline').each((_, el) => {
+    const attrs = Object.fromEntries(Object.entries(el.attribs || {}).map(([k, v]) => [k.toLowerCase(), String(v).trim()]));
+    if (attrs.xmlurl && !feeds.has(attrs.xmlurl)) feeds.set(attrs.xmlurl, { url: attrs.xmlurl, title: (attrs.title || attrs.text || '').slice(0, 200) });
+  });
+  return { isOpml: $('opml').length > 0, feeds: [...feeds.values()] };
 }

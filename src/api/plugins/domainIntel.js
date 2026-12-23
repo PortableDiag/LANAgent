@@ -1,6 +1,6 @@
 import { BasePlugin } from '../core/basePlugin.js';
 import { extractParams } from '../../services/webtools/extractParams.js';
-import { subdomains, dnsRecords, certificate, tlsPosture, registration, report, securityPosture, normaliseDomain } from '../../services/webtools/domainIntel.js';
+import { subdomains, dnsRecords, certificate, tlsPosture, registration, report, securityPosture, emailSecurity, normaliseDomain } from '../../services/webtools/domainIntel.js';
 import { fetchPublic } from '../../services/webtools/fetchPublic.js';
 
 /** Passive domain intelligence from public records: subdomains, DNS, certificate, registration. */
@@ -27,7 +27,10 @@ export default class DomainIntelPlugin extends BasePlugin {
         usage: 'securityPosture({ domain: "example.com", includeEvidence: false })', examples: ['how secure is example.com', 'security posture of this domain', 'check the email and certificate security of lanagent.net', 'score the domain security of example.com',
           'scan example.com for vulnerabilities', 'check this website for security problems'] },
       { command: 'httpHeaders', description: 'Check HTTP security headers (HSTS, CSP, X-Frame-Options, etc.) for a domain',
-        usage: 'httpHeaders({ domain: "example.com" })', examples: ['check security headers of example.com', 'what http headers does this site have', 'analyze http security headers for lanagent.net'] }
+        usage: 'httpHeaders({ domain: "example.com" })', examples: ['check security headers of example.com', 'what http headers does this site have', 'analyze http security headers for lanagent.net'] },
+      { command: 'emailSecurity', description: 'Audit how well a domain protects its email from forgery: SPF, DMARC policy and reports, DKIM keys, MTA-STS and TLS reporting — with fixes',
+        usage: 'emailSecurity({ domain: "example.com", selectors: ["google"] })  // selectors only when the request names DKIM selectors',
+        examples: ['audit the email security of example.com', 'check the dkim keys of this domain', 'can someone send forged email as example.com', 'does example.com have mta-sts'] }
     ];
   }
 
@@ -77,8 +80,20 @@ export default class DomainIntelPlugin extends BasePlugin {
           const lines = r.headers.map(h => `- ${h.name}: ${h.value || '(not set)'} [${h.rating}]${h.recommendation ? ' → ' + h.recommendation : ''}`);
           return { success: true, ...r, result: `${r.domain} HTTP security headers (${r.summary}):\n${lines.join('\n')}` };
         }
+        case 'emailSecurity': {
+          const r = await emailSecurity(domain, { selectors: p.selectors || p.selector });
+          const lines = r.findings.map(f => `- [${f.severity}] ${f.title} → ${f.recommendation}`);
+          const keys = r.details.dkim.filter(k => !k.revoked && !k.error).map(k => `${k.selector} (${k.type}${k.bits && k.type === 'rsa' ? ` ${k.bits} bits` : ''})`);
+          return { success: true, ...r, result: [
+            r.score === null ? `${r.domain}: not scored, because some lookups failed` : `${r.domain}: email security score ${r.score}/100 (risk ${r.severity})`,
+            r.receivesMail === false ? 'The domain takes no mail, so MTA-STS and TLS reporting do not apply.' : '',
+            keys.length ? `DKIM keys: ${keys.join(', ')}` : '',
+            r.unchecked.length ? `Not checked (lookup failed): ${r.unchecked.join(', ')}` : '',
+            lines.join('\n') || (r.unchecked.length ? '' : 'No findings: every checked control is in place.')
+          ].filter(Boolean).join('\n') };
+        }
         default:
-          return { success: false, error: `Unknown action '${action}'. Use: subdomains, dns, certificate, tlsPosture, registration, report, securityPosture, httpHeaders` };
+          return { success: false, error: `Unknown action '${action}'. Use: subdomains, dns, certificate, tlsPosture, registration, report, securityPosture, httpHeaders, emailSecurity` };
       }
     } catch (error) {
       this.logger.warn(`domainIntel ${action} failed: ${error.message}`);

@@ -1,4 +1,5 @@
 import { toRichMarkdown } from './richMessage.js';
+import { escapeMarkdown, truncateText } from '../../utils/markdown.js';
 
 /**
  * Telegram notice for a post the agent published on its own (X, MindSwarm).
@@ -46,4 +47,53 @@ export function formatSocialPostNotice(p = {}) {
     ? { inline_keyboard: [[{ text: pf.button, url: p.url }]] }
     : undefined;
   return { rich, text, replyMarkup };
+}
+
+/**
+ * Telegram notice for a post that was written but that the network did not take.
+ *
+ * @param {object} p
+ * @param {'x'|'mindswarm'} p.platform
+ * @param {string} p.text              the post that was not published
+ * @param {string|Error} p.error       why
+ * @param {string} [p.agentName]
+ * @returns {{ rich: string, text: string }}
+ */
+export function formatSocialPostErrorNotice(p = {}) {
+  const name = PLATFORMS[p.platform]?.name || p.platform || 'social';
+  const who = p.agentName || 'The agent';
+  const body = String(p.text ?? '').trim();
+  // One line: an error is often a whole HTML page or a stack.
+  const error = truncateText(String(p.error?.message ?? p.error ?? '').replace(/\s+/g, ' ').trim() || 'no reason given', 200);
+
+  const quote = toRichMarkdown(body).split('\n').map(l => `> ${l}`).join('\n');
+  const rich = [
+    `### ❌ ${who} could not post on ${name}`,
+    `**Error:** ${escapeMarkdown(error).replace(/</g, '&lt;')}`,
+    body ? quote : ''
+  ].filter(Boolean).join('\n\n');
+  const text = [`❌ ${who} could not post on ${name}`, `Error: ${error}`, body].filter(Boolean).join('\n\n');
+  return { rich, text };
+}
+
+// The auto-post job tries again on its next run, so one outage would send the same notice all day.
+const failureTold = new Map(); // platform -> day
+
+/**
+ * Tell the owner that an auto-post failed: silent, and once a day per network.
+ * Never throws. Returns whether a notice was sent.
+ */
+export async function reportFailedPost(agent, { platform, text, error }, now = new Date()) {
+  const telegram = agent?.interfaces?.get?.('telegram');
+  const day = now.toDateString();
+  if (!telegram?.sendNotification || failureTold.get(platform) === day) return false;
+  failureTold.set(platform, day);
+  try {
+    const notice = formatSocialPostErrorNotice({ platform, text, error, agentName: process.env.AGENT_NAME });
+    await telegram.sendNotification(notice.text, { parse_mode: undefined, rich: notice.rich });
+    return true;
+  } catch {
+    failureTold.delete(platform);
+    return false;
+  }
 }

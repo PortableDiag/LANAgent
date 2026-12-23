@@ -186,10 +186,29 @@ export function getKillSwitchSchedule() {
   return [...killSwitchSchedule];
 }
 
-export function setKillSwitch(active) {
+/**
+ * Activate or deactivate the manual kill switch, and save it to PluginSettings.
+ *
+ * Takes effect in this process first, then saves. The save is what lasts: the
+ * middleware re-reads the stored value every CHECK_INTERVAL, so a switch that was
+ * not saved turns itself back within seconds. A failed save is therefore thrown
+ * to the caller, never only logged.
+ *
+ * @param {boolean} active
+ * @returns {Promise<void>}
+ */
+export async function setKillSwitch(active) {
   killSwitchActive = !!active;
   checkAndNotifyStateChange(killSwitchActive ? 'ACTIVATED' : 'DEACTIVATED');
   logKillSwitchEvent(killSwitchActive ? 'ACTIVATED' : 'DEACTIVATED');
+
+  const wanted = killSwitchActive;
+  await retryOperation(() => PluginSettings.setCached('external-gateway', 'kill_switch', wanted), {
+    retries: 3,
+    minTimeout: 100,
+    maxTimeout: 2000,
+    context: 'setKillSwitch-persist'
+  });
 }
 
 export function isKillSwitchActive() {

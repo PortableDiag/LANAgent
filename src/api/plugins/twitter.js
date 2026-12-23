@@ -1,5 +1,5 @@
 import { BasePlugin } from '../core/basePlugin.js';
-import { formatSocialPostNotice } from '../../interfaces/telegram/socialNotice.js';
+import { formatSocialPostNotice, reportFailedPost } from '../../interfaces/telegram/socialNotice.js';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { filterSensitiveCommits, getExcludedPathspecs, getSensitiveContentRules, isBadOpener, repetitionConflict, groundingAnchor, foreignScript, recentTopicSummary } from '../../utils/autoPostFilter.js';
 import axios from 'axios';
@@ -888,6 +888,7 @@ Return ONLY the tweet text, nothing else.`;
       const postResult = await this.postTweet({ text: tweetText });
       if (!postResult.success) {
         this.logger.warn(`Twitter auto-post failed: ${postResult.error}`);
+        await reportFailedPost(this.agent, { platform: 'x', text: tweetText, error: postResult.error });
         return;
       }
 

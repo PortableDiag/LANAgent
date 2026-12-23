@@ -221,13 +221,14 @@ router.put('/admin/services/:serviceId', authenticateToken, async (req, res) => 
 
 router.post('/admin/kill-switch', authenticateToken, async (req, res) => {
   const { active } = req.body;
-  const { PluginSettings } = await import('../../models/PluginSettings.js');
-
-  setKillSwitch(!!active);
-  await PluginSettings.setCached('external-gateway', 'kill_switch', !!active);
-
-  logger.warn(`External gateway kill switch ${active ? 'ACTIVATED' : 'deactivated'} by admin`);
-  res.json({ success: true, killSwitchActive: !!active });
+  try {
+    await setKillSwitch(!!active);
+    logger.warn(`External gateway kill switch ${active ? 'ACTIVATED' : 'deactivated'} by admin`);
+    res.json({ success: true, killSwitchActive: !!active });
+  } catch (error) {
+    logger.error(`Kill switch could not be saved: ${error.message}`);
+    res.status(500).json({ success: false, error: `The kill switch could not be saved, so it may not hold: ${error.message}` });
+  }
 });
 
 // Webhook URLs notified when the kill switch flips (manual or scheduled).

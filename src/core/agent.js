@@ -57,7 +57,7 @@ import { looksMultiStep, agentSource } from './multiStep.js';
 import { parseLightCommand, isLightComplaint, isLightCheck, findDevice, scheduleQuestion, schedulesInWords } from '../services/govee/lightCommand.js';
 import { parseLightSchedule } from '../services/govee/lightSchedule.js';
 import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
-import { lullPairing, LULL_PAIR } from '../interfaces/web/stage.js';
+import { lullPairing, LULL_PAIR, LULL_UNPAIR, revokeStageKey } from '../interfaces/web/stage.js';
 import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn, otherAgentInvite, otherAgentInviteAnswer } from '../services/avatar/avatarx.js';
 import { captureRequest, linkAvatarsRequest } from '../services/avatar/moveRequest.js';
 import { parseStandingOrder, standingOrderQuestion, listStandingOrders, ordersText, latestVideoRequest } from '../services/standingOrders.js';
@@ -1125,6 +1125,15 @@ export class Agent extends EventEmitter {
         render: (text, result, ctx, query) => this.renderReasoningResult(text, result, ctx, query)
       });
       if (resumed) return resumed;
+
+      // "Unpair Lull": its key stops working. Asked before pairing, whose pattern also matches "remove the Lull link".
+      if (LULL_UNPAIR.test(input)) {
+        const content = await revokeStageKey('lull')
+          .then(had => (had ? 'Lull is unpaired: its key no longer works, so it cannot read my dancer any more. Say "pair with Lull" for a new code.' : 'Lull is not paired with me, so there was nothing to remove.'))
+          .catch(err => { logger.warn(`Lull unpairing: ${err.message}`); return `I could not unpair Lull: ${err.message}.`; });
+        await this.memoryManager?.storeConversation(context.userId, input, content, context);
+        return { type: 'text', content };
+      }
 
       // "Pair with Lull": the owner's phone player reads this agent's stage from a QR code. The code holds a key, so it goes to
       // the owner's Telegram only, never into a shared channel (Lull 1.20, Trellis card 5180).

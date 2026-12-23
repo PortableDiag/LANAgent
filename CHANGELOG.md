@@ -2,6 +2,21 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1141] - 2026-12-23
+
+### Added
+- **Email security audit of a domain.** "Audit the email security of example.com" checks SPF, the DMARC policy and its reports, the real size of the DKIM keys, the MTA-STS policy and TLS reporting, with a score and fixes. A lookup that failed is listed as not checked, never as missing.
+- **Feed subscriptions can be exported and imported** as an OPML file, the format other feed readers use. Feeds already watched are left as they are.
+- **"Unpair Lull"** takes the player's key away at once; other programs keep theirs.
+- **A failed auto-post is reported** on Telegram, silently and at most once a day per network.
+- **Price checks show the product's GTIN and part number**, and price comparisons return them.
+- `GET /api/external/transcode/presets` takes `format` and `useCase`, and `/presets/:name` returns one preset.
+
+### Fixed
+- **Two quick taps on an invitation's Accept no longer text the person twice.** A second tap is told what was already answered, and an answer the phone did not take can be given again.
+- **The external gateway's kill switch reports a failed save** instead of leaving the request hanging. A switch that is not saved turns itself back within seconds.
+- Wallet profiles remember token names and decimals for a day instead of asking for them each time.
+
 ## [2.25.1140] - 2026-12-23
 
 ### Fixed

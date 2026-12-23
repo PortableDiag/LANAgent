@@ -79,10 +79,12 @@ export default class PriceWatchPlugin extends BasePlugin {
     if (!url) throw new Error('a product page url is required');
     const r = await readPrice(await assertPublicUrl(url), { selector, scraper: this.scraper() });
     const note = r.confidence === 'low' ? ' (read from the page text, not the shop\'s price data — confirm it)' : '';
+    // What to search other shops by.
+    const ids = [r.gtin && `GTIN ${r.gtin}`, r.mpn && `part no. ${r.mpn}`].filter(Boolean).join(', ');
     const variants = r.offers?.length > 1
       ? `\n${r.offers.length} offers on the page:\n${r.offers.slice(0, 20).map(o => `- ${o.name || o.sku || 'offer'}: ${o.currency ? `${o.currency} ` : ''}${o.price}${o.availability ? ` — ${o.availability}` : ''}`).join('\n')}`
       : '';
-    return { success: true, ...r, url, result: `${r.title ? `${r.title}: ` : ''}${r.currency ? `${r.currency} ` : ''}${r.price}${r.availability ? ` — ${r.availability}` : ''}${note}${variants}` };
+    return { success: true, ...r, url, result: `${r.title ? `${r.title}: ` : ''}${r.currency ? `${r.currency} ` : ''}${r.price}${r.availability ? ` — ${r.availability}` : ''}${ids ? ` (${ids})` : ''}${note}${variants}` };
   }
 
   /**
@@ -120,7 +122,9 @@ export default class PriceWatchPlugin extends BasePlugin {
         price: reading.price,
         currency: reading.currency,
         availability: reading.availability,
-        confidence: reading.confidence
+        confidence: reading.confidence,
+        ...(reading.gtin ? { gtin: reading.gtin } : {}),
+        ...(reading.mpn ? { mpn: reading.mpn } : {})
       };
     }));
 

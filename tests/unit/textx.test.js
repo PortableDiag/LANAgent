@@ -1837,7 +1837,13 @@ TextXInvitation.findOne = (q) => ({ lean: async () => {
   const d = storedInvites.get(q.id);
   return d && (!q.expiresAt || d.expiresAt > q.expiresAt.$gt) ? d : null;
 } });
-TextXInvitation.deleteOne = async (q) => ({ deletedCount: storedInvites.delete(q.id) ? 1 : 0 });
+TextXInvitation.findOneAndUpdate = (q, u) => ({ lean: async () => {
+  const d = storedInvites.get(q.id);
+  if (!d || q.status.$nin.includes(d.status)) return null;
+  Object.assign(d, u.$set);
+  return d;
+} });
+TextXInvitation.updateOne = async (q, u) => { Object.assign(storedInvites.get(q.id) || {}, u.$set); };
 
 async function inviteRun(mode, { auto = true, reply = "I'll pass it on to them!" } = {}) {
   const prev = process.env.TEXTX_INVITES;
@@ -1911,8 +1917,31 @@ test('invitation buttons: Accept texts the sender and adds the event; an unknown
   assert.deepEqual(sends[0], { name: 'send_sms', args: { thread_id: 't9', text: 'Pat says count him in for Saturday!', requested_by_owner: true } });
   assert.equal(created[0].action, 'createEvent');
   assert.match(out, /Sent to Sam[\s\S]*Added to your calendar/);
-  assert.match(await inv.answer(agent, hub, id, 'd'), /no longer have it/);
+  assert.equal(storedInvites.get(id).status, 'accepted');
+  assert.match(await inv.answer(agent, hub, id, 'd'), /already accepted Sam's invitation \(BBQ\)/);
+  assert.match(await inv.answer(agent, hub, 'nosuch', 'a'), /no longer have it/);
+  assert.equal(sends.length, 1);
 });
+
+for (const [where, broken] of [['the store', false], ['memory', true]]) {
+  test(`invitation held in ${where}: two quick taps text the person once; a reply that did not go out can be tried again`, async () => {
+    const inv = await import('../../src/services/textx/invitations.js');
+    const orig = TextXInvitation.create;
+    if (broken) TextXInvitation.create = async () => { throw new Error('not connected'); };
+    try {
+      const id = await inv.remember({ what: 'Dinner', when: null, where: null, from: 'Jo', title: 'Jo', threadId: 't5', deviceId: 'd1' });
+      const agent = { config: { name: 'ALICE' }, providerManager: { generateResponse: async () => ({ content: 'Pat will be there!' }) } };
+      let sends = 0; let ok = false;
+      const hub = { callTool: async () => { sends++; await new Promise(r => setTimeout(r, 20)); return ok ? { ok: true, result: {} } : { ok: false, error: { message: 'offline' } }; } };
+      assert.match(await inv.answer(agent, hub, id, 'a'), /did not take the reply \(offline\)/);
+      ok = true; sends = 0;
+      const both = await Promise.all([inv.answer(agent, hub, id, 'a'), inv.answer(agent, hub, id, 'a')]);
+      assert.equal(sends, 1);
+      assert.equal(both.filter(x => /Sent to Jo/.test(x)).length, 1);
+      assert.equal(both.filter(x => /already accepted Jo's invitation/.test(x)).length, 1);
+    } finally { TextXInvitation.create = orig; }
+  });
+}
 
 test('an invitation survives a restart: it is read back from the store, and an expired one is not', async () => {
   const inv = await import('../../src/services/textx/invitations.js');

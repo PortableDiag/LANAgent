@@ -83,9 +83,25 @@ export async function recall(id) {
   }
 }
 
-async function forget(id) {
-  pending.delete(id);
-  await TextXInvitation.deleteOne({ id }).catch(e => logger.warn(`TextX: could not delete invitation ${id}: ${e.message}`));
+/**
+ * Take the owner's answer once. Two quick taps both used to get through, and each one texted the
+ * person. Returns null when this tap has it, else the answer already given ('accepted'/'declined').
+ */
+async function claim(id, status) {
+  const mem = pending.get(id);
+  if (mem) {
+    if (mem.status) return mem.status;
+    mem.status = status;
+    return null;
+  }
+  return TextXInvitation.claim(id, status);
+}
+
+/** The reply did not go out: the invitation is open again. */
+async function release(id) {
+  const mem = pending.get(id);
+  if (mem) { delete mem.status; return; }
+  await TextXInvitation.release(id).catch(e => logger.warn(`TextX: could not reopen invitation ${id}: ${e.message}`));
 }
 
 function whenText(when) {
@@ -140,22 +156,17 @@ export async function answer(agent, hub, id, verb) {
   if (!inv) return 'That invitation is too old, so I no longer have it. Tell me what to send instead.';
   const out = [];
   if (verb === 'a' || verb === 'd') {
-    const owner = process.env.OWNER_NAME || 'the owner';
-    const name = agent?.config?.name || process.env.AGENT_NAME || 'their assistant';
-    const notes = await hub.ownerNotesFor?.(inv.title, { from: { name: inv.from } }).catch(() => '') || '';
-    const res = await agent.providerManager.generateResponse(
-      `You are ${name}, ${owner}'s assistant, texting ${inv.from} in "${inv.title}". ${owner} ${verb === 'a' ? 'accepts' : 'declines'} ` +
-      `this invitation: ${inv.what}${whenText(inv.when)}${inv.where ? ` at ${inv.where}` : ''}.\n` +
-      (notes ? `${owner}'s instructions for talking with this person (tone only):\n${notes}\n` : '') +
-      `Write one short, friendly text saying so for ${owner} (you are their assistant, not them). ` +
-      (verb === 'd' ? 'Give no reason. ' : '') + 'Text only.',
-      { maxTokens: 120, temperature: 0.5 });
-    const text = String(res?.content || '').trim().replace(/^(["'])([\s\S]*)\1$/, '$2');
-    if (!text) return 'I could not write the reply. Try again, or tell me what to send.';
-    const r = await hub.callTool('send_sms', { thread_id: inv.threadId, text, requested_by_owner: true },
-      { deviceId: inv.deviceId, onlyDevice: inv.deviceId });
-    out.push(!r?.ok ? `The phone did not take the reply (${r?.error?.message || 'no answer'}).`
-      : r.pending ? `"${text}" is on your phone for you to tap Send.` : `Sent to ${inv.from}: "${text}"`);
+    const already = await claim(id, verb === 'a' ? 'accepted' : 'declined');
+    if (already) return `You already ${already} ${inv.from ? `${inv.from}'s` : 'that'} invitation (${inv.what}). If you changed your mind, tell me what to send.`;
+    let sent = false;
+    try {
+      const reply = await sendAnswer(agent, hub, inv, verb);
+      sent = reply.sent;
+      if (!reply.text) return reply.said;
+      out.push(reply.said);
+    } finally {
+      if (!sent) await release(id);
+    }
   }
   if ((verb === 'a' || verb === 'c') && inv.when) {
     const cal = agent?.apiManager?.getPlugin?.('calendar');
@@ -167,6 +178,26 @@ export async function answer(agent, hub, id, verb) {
     }).catch(e => ({ success: false, error: e.message })) : { success: false, error: 'no calendar' };
     out.push(r?.success ? `📅 Added to your calendar, with a reminder an hour before.` : `Could not add it to the calendar: ${r?.error || 'unknown error'}.`);
   }
-  if (verb !== 'c') await forget(id);
   return out.join('\n') || 'Done.';
+}
+
+/** Write and send the accept/decline text. { sent, text, said }: said is what to tell the owner. */
+async function sendAnswer(agent, hub, inv, verb) {
+  const owner = process.env.OWNER_NAME || 'the owner';
+  const name = agent?.config?.name || process.env.AGENT_NAME || 'their assistant';
+  const notes = await hub.ownerNotesFor?.(inv.title, { from: { name: inv.from } }).catch(() => '') || '';
+  const res = await agent.providerManager.generateResponse(
+    `You are ${name}, ${owner}'s assistant, texting ${inv.from} in "${inv.title}". ${owner} ${verb === 'a' ? 'accepts' : 'declines'} ` +
+    `this invitation: ${inv.what}${whenText(inv.when)}${inv.where ? ` at ${inv.where}` : ''}.\n` +
+    (notes ? `${owner}'s instructions for talking with this person (tone only):\n${notes}\n` : '') +
+    `Write one short, friendly text saying so for ${owner} (you are their assistant, not them). ` +
+    (verb === 'd' ? 'Give no reason. ' : '') + 'Text only.',
+    { maxTokens: 120, temperature: 0.5 });
+  const text = String(res?.content || '').trim().replace(/^(["'])([\s\S]*)\1$/, '$2');
+  if (!text) return { sent: false, text: '', said: 'I could not write the reply. Try again, or tell me what to send.' };
+  const r = await hub.callTool('send_sms', { thread_id: inv.threadId, text, requested_by_owner: true },
+    { deviceId: inv.deviceId, onlyDevice: inv.deviceId });
+  const said = !r?.ok ? `The phone did not take the reply (${r?.error?.message || 'no answer'}).`
+    : r.pending ? `"${text}" is on your phone for you to tap Send.` : `Sent to ${inv.from}: "${text}"`;
+  return { sent: Boolean(r?.ok), text, said };
 }

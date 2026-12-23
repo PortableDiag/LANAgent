@@ -91,25 +91,58 @@ export const PRESET_INFO = {
 };
 
 /**
+ * One preset by name: its display info merged with its technical config.
+ * @param {string} name - The preset id (e.g. 'social-media')
+ * @returns {Object|null} The merged preset, or null when there is none by that name
+ */
+export function getPreset(name) {
+  // Own keys only: the name comes from the URL, and 'constructor' is not a preset.
+  if (typeof name !== 'string' || !Object.hasOwn(TRANSCODE_PRESETS, name)) return null;
+  const preset = TRANSCODE_PRESETS[name];
+  const info = PRESET_INFO[name] || {};
+  return {
+    id: name,
+    displayName: info.displayName || name,
+    description: info.description || '',
+    useCases: info.useCases || [],
+    supportedFormats: info.supportedFormats || [],
+    config: {
+      videoCodec: preset.videoCodec,
+      audioCodec: preset.audioCodec,
+      resolution: preset.resolution,
+      videoBitrate: preset.videoBitrate,
+      audioBitrate: preset.audioBitrate
+    }
+  };
+}
+
+/**
  * Get structured metadata for all available transcoding presets
  * @returns {Array} Array of preset metadata objects
  */
 export function getPresetMetadata() {
-  return Object.entries(TRANSCODE_PRESETS).map(([key, preset]) => {
-    const info = PRESET_INFO[key] || {};
-    return {
-      id: key,
-      displayName: info.displayName || key,
-      description: info.description || '',
-      useCases: info.useCases || [],
-      supportedFormats: info.supportedFormats || [],
-      config: {
-        videoCodec: preset.videoCodec,
-        audioCodec: preset.audioCodec,
-        resolution: preset.resolution,
-        videoBitrate: preset.videoBitrate,
-        audioBitrate: preset.audioBitrate
-      }
-    };
-  });
+  return Object.keys(TRANSCODE_PRESETS).map(getPreset);
+}
+
+const listed = (list, wanted) => {
+  const target = typeof wanted === 'string' ? wanted.trim().toLowerCase() : '';
+  return Boolean(target) && list.some(item => item.toLowerCase() === target);
+};
+
+/**
+ * The presets that support an output format (case-insensitive).
+ * @param {string} format - e.g. 'mp4'
+ * @returns {Array} Merged presets, [] when none match
+ */
+export function getPresetsByFormat(format) {
+  return getPresetMetadata().filter(p => listed(p.supportedFormats, format));
+}
+
+/**
+ * The presets listed for a use case (case-insensitive, whole name).
+ * @param {string} useCase - e.g. 'Instagram'
+ * @returns {Array} Merged presets, [] when none match
+ */
+export function getPresetsByUseCase(useCase) {
+  return getPresetMetadata().filter(p => listed(p.useCases, useCase));
 }

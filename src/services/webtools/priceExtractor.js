@@ -29,16 +29,31 @@ export function parseAmount(raw) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/**
+ * Traverse JSON-LD nodes to locate Offer/PriceSpecification nodes together with
+ * the Product each one sells: the one it names in `itemOffered`, else the closest
+ * enclosing Product. Returns an array of { offer, product }, product null when unknown.
+ */
 function offersOf(node) {
   const out = [];
-  const visit = n => {
+  const visit = (n, product = null) => {
     if (!n || typeof n !== 'object') return;
-    if (Array.isArray(n)) return n.forEach(visit);
+    if (Array.isArray(n)) return n.forEach(item => visit(item, product));
     const type = [].concat(n['@type'] || []).join(',');
-    if (/Offer/i.test(type) && (n.price != null || n.lowPrice != null)) out.push(n);
-    if (n.priceSpecification) visit(n.priceSpecification);
-    for (const k of ['offers', '@graph', 'mainEntity', 'itemOffered']) if (n[k]) visit(n[k]);
-    if (/PriceSpecification/i.test(type) && n.price != null) out.push(n);
+    // If this node is a Product, it becomes the product context for children
+    const currentProduct = /Product/i.test(type) ? n : product;
+    if (/Offer/i.test(type) && (n.price != null || n.lowPrice != null)) {
+      const item = n.itemOffered;
+      const named = item && typeof item === 'object' && !Array.isArray(item) && /Product/i.test([].concat(item['@type'] || []).join(','));
+      out.push({ offer: n, product: named ? item : currentProduct });
+    }
+    if (n.priceSpecification) visit(n.priceSpecification, currentProduct);
+    for (const k of ['offers', '@graph', 'mainEntity', 'itemOffered']) {
+      if (n[k]) visit(n[k], currentProduct);
+    }
+    if (/PriceSpecification/i.test(type) && n.price != null) {
+      out.push({ offer: n, product: currentProduct });
+    }
   };
   visit(node);
   return out;
@@ -52,12 +67,44 @@ function productName(nodes) {
   return null;
 }
 
+/** What a product is known by, wherever the page gives it: { gtin, mpn, image }, only the ones present. */
+function productIds(product) {
+  const gtin = product?.gtin || product?.gtin14 || product?.gtin13 || product?.gtin12 || product?.gtin8;
+  const image = extractImage(product?.image);
+  return {
+    ...(gtin ? { gtin: String(gtin) } : {}),
+    ...(product?.mpn ? { mpn: String(product.mpn) } : {}),
+    ...(image ? { image } : {})
+  };
+}
+
+/**
+ * Extract the primary image URL from a JSON-LD image value (string, array, or
+ * ImageObject).  Returns the first usable URL or null.
+ */
+function extractImage(image) {
+  if (!image) return null;
+  if (typeof image === 'string') return image;
+  if (Array.isArray(image)) {
+    for (const item of image) {
+      const url = extractImage(item);
+      if (url) return url;
+    }
+    return null;
+  }
+  if (typeof image === 'object' && image.url) return extractImage(image.url);
+  return null;
+}
+
 /**
  * Every distinct offer a page publishes in its JSON-LD (product variants: sizes, colours,
  * sellers), each with its own name/sku/availability where given. Only structured data is
  * collected: a page's text holds many amounts (shipping, savings, related items) that are not
  * offers. When the page has no JSON-LD offers this is the single best reading as a one-item
  * array, or [] when there is none.
+ *
+ * Each offer may also carry its product's `gtin`, `mpn` and `image`. Its `sku` is only ever its own:
+ * the product's sku on every variant would make them look like one item.
  */
 function extractOffers(html, { selector } = {}) {
   const $ = cheerio.load(String(html || ''));
@@ -69,7 +116,7 @@ function extractOffers(html, { selector } = {}) {
   const productTitle = productName(blocks) || title;
   const out = [];
   const seen = new Set();
-  for (const offer of blocks.flatMap(offersOf)) {
+  for (const { offer, product } of blocks.flatMap(offersOf)) {
     const price = parseAmount(offer.price ?? offer.lowPrice);
     if (!price) continue;
     const name = offer.name || offer.itemOffered?.name || null;
@@ -82,7 +129,8 @@ function extractOffers(html, { selector } = {}) {
       price, currency, source: 'jsonld', confidence: 'high', title: productTitle,
       availability: offer.availability ? String(offer.availability).split('/').pop() : null,
       ...(name ? { name: String(name).slice(0, 200) } : {}),
-      ...(sku ? { sku: String(sku) } : {})
+      ...(sku ? { sku: String(sku) } : {}),
+      ...productIds(product)
     });
   }
   if (out.length) return out;
@@ -107,13 +155,16 @@ export function extractPrice(html, { selector, allOffers = false } = {}) {
   $('script[type="application/ld+json"]').each((_, el) => {
     try { blocks.push(JSON.parse($(el).contents().text())); } catch { /* malformed block */ }
   });
-  for (const offer of blocks.flatMap(offersOf)) {
+  for (const { offer, product } of blocks.flatMap(offersOf)) {
     const price = parseAmount(offer.price ?? offer.lowPrice);
     if (price) {
+      const sku = offer.sku || offer.itemOffered?.sku || product?.sku || null;
       return {
         price, currency: offer.priceCurrency || null, source: 'jsonld', confidence: 'high',
         title: productName(blocks) || title,
-        availability: offer.availability ? String(offer.availability).split('/').pop() : null
+        availability: offer.availability ? String(offer.availability).split('/').pop() : null,
+        ...(sku ? { sku: String(sku) } : {}),
+        ...productIds(product)
       };
     }
   }

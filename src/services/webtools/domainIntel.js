@@ -1,6 +1,8 @@
 import axios from 'axios';
+import crypto from 'crypto';
 import tls from 'tls';
 import { assertPublicUrl } from '../../utils/publicUrl.js';
+import { fetchPublic } from './fetchPublic.js';
 
 /**
  * Passive domain reconnaissance from public records only — nothing here probes the target
@@ -447,5 +449,157 @@ export async function securityPosture(domainIn, options = {}) {
     findings,
     evidence: includeEvidence ? evidence : [],
     recommendations: [...new Set(findings.map(finding => finding.recommendation))]
+  };
+}
+
+/** DKIM keys cannot be listed, only asked for by name: the names the big mail services use. */
+export const COMMON_DKIM_SELECTORS = ['google', 'selector1', 'selector2', 'default', 'dkim', 'mail', 'k1', 'k2', 's1', 's2', 'fm1', 'protonmail', 'zoho', 'mx'];
+const MAX_DKIM_SELECTORS = 20;
+
+/** "v=DMARC1; p=none" → { v: 'DMARC1', p: 'none' } (tag names lower-cased; spaces inside a value dropped, as in a split DKIM key). */
+export function parseTags(raw) {
+  const tags = {};
+  for (const part of String(raw || '').split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0) tags[part.slice(0, eq).trim().toLowerCase()] = part.slice(eq + 1).replace(/\s+/g, '');
+  }
+  return tags;
+}
+
+/** The key in a DKIM record: { type, bits, revoked } or { type, error } when it cannot be read. */
+export function dkimKey(raw) {
+  const tags = parseTags(raw);
+  const type = (tags.k || 'rsa').toLowerCase();
+  if (!tags.p) return { type, bits: null, revoked: true }; // an empty p= is how a key is withdrawn
+  if (type === 'ed25519') return { type, bits: 256, revoked: false };
+  try {
+    const der = Buffer.from(tags.p, 'base64');
+    let key;
+    try { key = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' }); }
+    catch { key = crypto.createPublicKey({ key: der, format: 'der', type: 'pkcs1' }); }
+    return { type, bits: key.asymmetricKeyDetails?.modulusLength || null, revoked: false };
+  } catch (e) { return { type, bits: null, revoked: false, error: 'the key cannot be read' }; }
+}
+
+/**
+ * How well a domain protects its email, from public records: SPF, DMARC (policy and reports), DKIM keys,
+ * MTA-STS and TLS reporting. A lookup that failed is reported as not checked, never as missing.
+ *
+ * MTA-STS is two things: a DNS record that says a policy exists, and the policy itself, which is a file at
+ * https://mta-sts.<domain>/.well-known/mta-sts.txt. The mode (enforce/testing/none) is only in the file.
+ *
+ * @param {string} domainIn
+ * @param {object} [options]
+ * @param {string[]|string} [options.selectors]  DKIM names to check; without any, the common ones are tried
+ */
+export async function emailSecurity(domainIn, { selectors, fetchPolicy = fetchPublic } = {}) {
+  const domain = normaliseDomain(domainIn);
+  const named = (Array.isArray(selectors) ? selectors : String(selectors ?? '').split(','))
+    .map(s => String(s).trim().toLowerCase()).filter(s => /^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$/.test(s)).slice(0, MAX_DKIM_SELECTORS);
+  const wanted = named.length ? [...new Set(named)] : COMMON_DKIM_SELECTORS;
+
+  const look = async (name, type = 'TXT') => {
+    try { return { values: (await doh(name, type)).map(d => formatRecord(type, d)) }; }
+    catch (e) { return { values: [], error: e.message }; }
+  };
+  const [mx, txt, dmarcTxt, stsTxt, rptTxt, ...dkimTxt] = await Promise.all([
+    look(domain, 'MX'), look(domain), look(`_dmarc.${domain}`), look(`_mta-sts.${domain}`), look(`_smtp._tls.${domain}`),
+    ...wanted.map(s => look(`${s}._domainkey.${domain}`))
+  ]);
+
+  const findings = [];
+  const unchecked = [];
+  let score = 100;
+  const find = (id, title, severity, deduction, recommendation) => { score -= deduction; findings.push({ id, title, severity, recommendation }); };
+  const failed = (what, r) => { if (r.error) unchecked.push(what); return Boolean(r.error); };
+
+  // "0 ." is the way to say a domain takes no mail (RFC 7505).
+  const receives = mx.values.some(v => /^\d+\s+\S*[^.\s]/.test(v));
+  const mxKnown = !failed('MX', mx);
+
+  const spf = txt.values.find(v => /^v=spf1\b/i.test(v)) || null;
+  if (!failed('SPF', txt)) {
+    const all = spf?.match(/(?:^|\s)([+?~-]?)all\b/i)?.[1];
+    if (!spf) find('spf-missing', 'No SPF record', 'high', 20, 'Publish an SPF TXT record listing who may send mail for the domain, ending in -all or ~all.');
+    else if (all === '+' || all === '') find('spf-allows-all', 'SPF ends in "all" with a pass, so anyone may send as this domain', 'high', 20, 'End the SPF record with -all or ~all.');
+    else if (all === '?') find('spf-neutral', 'SPF ends in ?all, which gives no verdict on other senders', 'medium', 10, 'End the SPF record with -all or ~all.');
+    else if (all === undefined && !/\bredirect=/i.test(spf)) find('spf-open-ended', 'SPF has no "all" at the end, so other senders are not ruled out', 'medium', 10, 'End the SPF record with -all or ~all.');
+  }
+
+  const dmarcRaw = dmarcTxt.values.find(v => /^v=DMARC1\b/i.test(v)) || null;
+  const dmarc = dmarcRaw ? parseTags(dmarcRaw) : null;
+  if (!failed('DMARC', dmarcTxt)) {
+    const policy = dmarc?.p?.toLowerCase();
+    if (!dmarc) find('dmarc-missing', 'No DMARC record', 'high', 25, `Publish a TXT record at _dmarc.${domain}, starting with p=none and a rua= address, then move to p=quarantine or p=reject.`);
+    else {
+      if (policy === 'none') find('dmarc-monitoring-only', 'DMARC only monitors (p=none): forged mail is still delivered', 'medium', 15, 'Move to p=quarantine or p=reject once the reports show your own senders pass.');
+      else if (policy === 'quarantine') find('dmarc-quarantine', 'DMARC sends forged mail to spam (p=quarantine)', 'low', 5, 'Use p=reject once every sender of yours passes.');
+      else if (policy !== 'reject') find('dmarc-policy-invalid', 'DMARC has no recognised policy', 'medium', 15, 'Set p=none, p=quarantine or p=reject.');
+      if (policy !== 'none' && dmarc.sp?.toLowerCase() === 'none') find('dmarc-subdomains-open', 'DMARC leaves subdomains unprotected (sp=none)', 'medium', 5, 'Remove sp=none or set it to the same policy.');
+      if (dmarc.pct !== undefined && Number(dmarc.pct) < 100) find('dmarc-partial', `DMARC applies to only ${dmarc.pct}% of mail`, 'low', 3, 'Remove pct or set it to 100.');
+      if (!dmarc.rua) find('dmarc-no-reports', 'DMARC sends no reports (no rua address)', 'low', 5, 'Add rua=mailto:… to see who sends mail as the domain.');
+    }
+  }
+
+  const dkim = [];
+  let dkimFailed = 0;
+  wanted.forEach((selector, i) => {
+    if (dkimTxt[i].error) { dkimFailed++; return; }
+    // v= is optional in a DKIM record; p= is what makes it one.
+    const record = dkimTxt[i].values.find(v => /(?:^|;)\s*p\s*=/i.test(v));
+    if (record) dkim.push({ selector, ...dkimKey(record) });
+    else if (named.length) find(`dkim-missing-${selector}`, `No DKIM key at "${selector}"`, 'medium', 10, `Publish the key at ${selector}._domainkey.${domain}, or check the selector name in a sent mail's DKIM-Signature (s=).`);
+  });
+  if (dkimFailed) unchecked.push(`DKIM (${dkimFailed} of ${wanted.length} names)`);
+  for (const k of dkim) {
+    if (k.revoked) find(`dkim-revoked-${k.selector}`, `The DKIM key "${k.selector}" is withdrawn (empty p=)`, 'info', 0, 'Nothing to do if this key was retired on purpose.');
+    else if (k.error) find(`dkim-unreadable-${k.selector}`, `The DKIM key "${k.selector}" cannot be read`, 'high', 10, 'Publish the key again; a cut-off or mistyped key fails every signature.');
+    else if (k.type === 'rsa' && k.bits && k.bits < 1024) find(`dkim-weak-${k.selector}`, `The DKIM key "${k.selector}" has only ${k.bits} bits`, 'high', 10, 'Replace it with a 2048-bit key; receivers ignore keys this short.');
+    else if (k.type === 'rsa' && k.bits && k.bits < 2048) find(`dkim-short-${k.selector}`, `The DKIM key "${k.selector}" has ${k.bits} bits`, 'low', 3, 'Use a 2048-bit key when it is next changed.');
+  }
+  if (!named.length && !dkim.length && !dkimFailed) {
+    find('dkim-not-found', 'No DKIM key at the usual names (keys cannot be listed, so there may be one under another name)', 'info', 0, 'Give the selector, the s= value in the DKIM-Signature header of a mail from the domain, to check it.');
+  }
+
+  let mtaSts = null;
+  let tlsRpt = null;
+  if (mxKnown && receives) {
+    const stsRaw = stsTxt.values.find(v => /^v=STSv1\b/i.test(v)) || null;
+    if (!failed('MTA-STS', stsTxt)) {
+      if (!stsRaw) find('mta-sts-missing', 'No MTA-STS: other servers may deliver mail without encryption', 'low', 5, `Publish _mta-sts.${domain} and a policy file at https://mta-sts.${domain}/.well-known/mta-sts.txt.`);
+      else {
+        mtaSts = { id: parseTags(stsRaw).id || null, mode: null, mx: [] };
+        try {
+          // The policy must be served directly: redirects are not allowed (RFC 8461).
+          const res = await fetchPolicy(`https://mta-sts.${domain}/.well-known/mta-sts.txt`, { maxRedirects: 0, timeout: 10000, maxBytes: 64 * 1024 });
+          const lines = res.status === 200 ? String(res.data).split(/\r?\n/).map(l => /^\s*([a-z_]+)\s*:\s*(.*?)\s*$/i.exec(l)).filter(Boolean) : [];
+          mtaSts.mode = lines.find(l => l[1].toLowerCase() === 'mode')?.[2].toLowerCase() || null;
+          mtaSts.mx = lines.filter(l => l[1].toLowerCase() === 'mx').map(l => l[2]);
+          if (!mtaSts.mode) find('mta-sts-policy-unusable', `MTA-STS is announced but its policy file has no mode (HTTP ${res.status})`, 'medium', 5, `Serve the policy at https://mta-sts.${domain}/.well-known/mta-sts.txt.`);
+        } catch (e) {
+          mtaSts.error = e.message;
+          find('mta-sts-policy-unreachable', 'MTA-STS is announced but its policy file cannot be read', 'medium', 5, `Serve the policy at https://mta-sts.${domain}/.well-known/mta-sts.txt with a valid certificate and no redirect.`);
+        }
+        if (mtaSts.mode === 'testing') find('mta-sts-testing', 'MTA-STS is in testing mode: failures are reported, not blocked', 'low', 2, 'Set mode: enforce once the reports are clean.');
+        else if (mtaSts.mode === 'none') find('mta-sts-off', 'MTA-STS is switched off (mode: none)', 'low', 5, 'Set mode: testing, then enforce.');
+      }
+    }
+    const rptRaw = rptTxt.values.find(v => /^v=TLSRPTv1\b/i.test(v)) || null;
+    if (!failed('TLS reporting', rptTxt)) {
+      tlsRpt = rptRaw ? { rua: parseTags(rptRaw).rua || null } : null;
+      if (!tlsRpt?.rua) find('tls-rpt-missing', 'No TLS reporting address', 'low', 3, `Publish _smtp._tls.${domain} with v=TLSRPTv1; rua=mailto:… to hear about failed encrypted deliveries.`);
+    }
+  }
+
+  // With SPF or DMARC unread there is no honest number to give.
+  const scored = !unchecked.includes('SPF') && !unchecked.includes('DMARC');
+  score = Math.max(0, score);
+  return {
+    domain,
+    score: scored ? score : null,
+    severity: !scored ? 'unknown' : score >= 85 ? 'low' : score >= 70 ? 'moderate' : score >= 45 ? 'high' : 'critical',
+    receivesMail: mxKnown ? receives : null,
+    findings, unchecked,
+    details: { mx: mx.values, spf, dmarc: dmarcRaw, dkim, mtaSts, tlsRpt }
   };
 }

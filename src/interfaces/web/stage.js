@@ -80,6 +80,34 @@ export async function lullPairing({ name = 'agent', dir = path.join(DATA_PATH, '
 /** "pair with Lull", "Lull QR code", "dance in Lull", "connect Lull to you". */
 export const LULL_PAIR = /\b(?:pair|link|connect|hook\s*up|add|set\s*up|qr|code)\b[\s\S]{0,40}\blull\b|\blull\b[\s\S]{0,40}\b(?:pair(?:ing)?|qr|code|link|connect)\b|\bdance\s+(?:in|on)\s+lull\b/i;
 
+/**
+ * Take a program's stage key away: from the next request on it is refused. The other programs keep theirs.
+ * Only a named program; the bare first key has no name and is not matched by an empty one.
+ * @param {string} program  as in the key file, any case ('lull')
+ * @returns {Promise<boolean>} whether there was a key to take away
+ */
+export async function revokeStageKey(program, keyFile = stageKeyFile()) {
+  const name = String(program || '').trim().toLowerCase();
+  if (!name) throw new Error('say which program');
+  const lines = keyLines(await fs.readFile(keyFile, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; }));
+  const kept = lines.filter(l => l.program !== name);
+  if (kept.length === lines.length) return false;
+  // Written beside it and moved over: a half-written key file would lock out every program.
+  const tmp = `${keyFile}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    await fs.writeFile(tmp, kept.map(l => `${l.program ? `${l.program} ` : ''}${l.hash}\n`).join(''), { mode: 0o600 });
+    await fs.rename(tmp, keyFile);
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {});
+    throw e;
+  }
+  logger.info(`Stage: the key for ${name} was taken away`);
+  return true;
+}
+
+/** "unpair Lull", "disconnect the Lull app", "revoke Lull's key": an order, not a question about it or a "don't". */
+export const LULL_UNPAIR = /^(?!.*\b(?:how|what|why|when|did|does|do not|don'?t|never|if)\b).*(?:\b(?:un-?pair|un-?link|disconnect|revoke)\b[\s\S]{0,30}\blull\b|\b(?:remove|delete|cancel)\b[\s\S]{0,20}\blull(?:'s)?\s+(?:pairing|key|access|link|code)\b)/i;
+
 export function createStageRouter(agent, { keyFile = stageKeyFile(), store = () => { const e = agent?.apiManager?.apis?.get?.('botsandborgs'); return e?.enabled === false ? null : (e?.instance || e || null); } } = {}) {
   const r = express.Router();
   r.use(async (req, res, next) => {

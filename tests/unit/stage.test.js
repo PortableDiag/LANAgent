@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 import { execFileSync } from 'node:child_process';
-import { createStageRouter, stageAllowed, startStageTls } from '../../src/interfaces/web/stage.js';
+import { createStageRouter, stageAllowed, startStageTls, revokeStageKey, LULL_UNPAIR } from '../../src/interfaces/web/stage.js';
 import BotsAndBorgsPlugin from '../../src/api/plugins/botsandborgs.js';
 import { PluginSettings } from '../../src/models/PluginSettings.js';
 
@@ -97,4 +97,29 @@ test('pairing Lull: a key of its own beside the others, the link Lull 1.20 reads
   assert.equal(fs.readFileSync(file, 'utf8').trim().split('\n').length, 2);
   for (const s of ['pair with Lull', 'can you pair alice to lull', 'give me your Lull QR code', 'dance in Lull', 'connect to the lull app', 'lull pairing code please']) assert.ok(LULL_PAIR.test(s), s);
   for (const s of ['there was a lull in the music', 'play something calm']) assert.ok(!LULL_PAIR.test(s), s);
+});
+
+test('revoking a program: its key is refused at once, the others and the bare first key stay', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stage-revoke-'));
+  const keyFile = path.join(dir, 'key.sha256');
+  const keys = { bare: 'bare-key-'.repeat(4), lull: 'lull-key-'.repeat(4), other: 'other-key'.repeat(4) };
+  fs.writeFileSync(keyFile, `${sha(keys.bare)}\nlull ${sha(keys.lull)}\nother ${sha(keys.other)}\n`, { mode: 0o600 });
+  try {
+    assert.equal(await stageAllowed(`Bearer ${keys.lull}`, keyFile), true);
+    assert.equal(await revokeStageKey('Lull', keyFile), true);
+    assert.equal(await stageAllowed(`Bearer ${keys.lull}`, keyFile), false);
+    assert.equal(await stageAllowed(`Bearer ${keys.other}`, keyFile), true);
+    assert.equal(await stageAllowed(`Bearer ${keys.bare}`, keyFile), true);
+    assert.equal(await revokeStageKey('lull', keyFile), false, 'already gone');
+    await assert.rejects(() => revokeStageKey('', keyFile), /which program/);
+    assert.equal(await stageAllowed(`Bearer ${keys.bare}`, keyFile), true, 'an empty name never takes the bare key');
+    assert.equal(fs.statSync(keyFile).mode & 0o777, 0o600);
+    assert.deepEqual(fs.readdirSync(dir), ['key.sha256'], 'no temporary file left');
+    assert.equal(await revokeStageKey('lull', path.join(dir, 'none')), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('unpairing Lull is an order, told apart from pairing and from questions', () => {
+  for (const s of ['unpair Lull', 'please unpair my Lull app', 'disconnect the Lull player', "revoke Lull's key", 'remove the Lull pairing', 'un-pair lull']) assert.ok(LULL_UNPAIR.test(s), s);
+  for (const s of ['pair with Lull', 'connect to the lull app', 'how do I unpair Lull?', "don't disconnect Lull", 'did you unpair lull', 'remove the lull in the music', 'unpair my headphones', 'disconnect the VPN']) assert.ok(!LULL_UNPAIR.test(s), s);
 });

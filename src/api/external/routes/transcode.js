@@ -9,13 +9,32 @@ import { upload, validateMagicBytes, scanWithVirusTotal } from '../middleware/fi
 import { generateDownloadToken } from '../services/downloadTokenService.js';
 import { logger } from '../../../utils/logger.js';
 import { safeJsonParse, validateJsonSchema } from '../../../utils/jsonUtils.js';
-import { TRANSCODE_PRESETS, getPresetMetadata } from './transcodePresets.js';
+import { TRANSCODE_PRESETS, getPreset, getPresetMetadata, getPresetsByFormat, getPresetsByUseCase } from './transcodePresets.js';
 
 const router = Router();
 
-// Free discovery endpoint: preset ids, display info and technical config
+// Free discovery endpoint: preset ids, display info and technical config.
+// ?format=mp4 and ?useCase=Instagram narrow the list; both given means both must match.
 router.get('/presets', (req, res) => {
-  res.json({ success: true, presets: getPresetMetadata() });
+  const { format, useCase } = req.query;
+  let presets = getPresetMetadata();
+  if (format !== undefined) {
+    const ids = new Set(getPresetsByFormat(format).map(p => p.id));
+    presets = presets.filter(p => ids.has(p.id));
+  }
+  if (useCase !== undefined) {
+    const ids = new Set(getPresetsByUseCase(useCase).map(p => p.id));
+    presets = presets.filter(p => ids.has(p.id));
+  }
+  res.json({ success: true, presets });
+});
+
+router.get('/presets/:name', (req, res) => {
+  const preset = getPreset(req.params.name);
+  if (!preset) {
+    return res.status(404).json({ success: false, error: `Unknown preset. Available: ${Object.keys(TRANSCODE_PRESETS).join(', ')}` });
+  }
+  res.json({ success: true, preset });
 });
 
 const ALLOWED_OUTPUT_FORMATS = ['mp4', 'mp3', 'wav', 'webm', 'mkv', 'avi', 'flac', 'ogg', 'aac'];

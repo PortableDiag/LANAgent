@@ -1,5 +1,5 @@
 import { BasePlugin } from '../core/basePlugin.js';
-import { formatSocialPostNotice } from '../../interfaces/telegram/socialNotice.js';
+import { formatSocialPostNotice, reportFailedPost } from '../../interfaces/telegram/socialNotice.js';
 import { PluginSettings } from '../../models/PluginSettings.js';
 import { retryOperation, isRetryableError } from '../../utils/retryUtils.js';
 import { createPluginLogger } from '../../utils/logger.js';
@@ -1431,6 +1431,9 @@ Return ONLY the post text, nothing else.`;
       const postResult = await this._apiRequest('post', '/posts', {
         content: postContent,
         isAiGenerated: true
+      }).catch(async (error) => {
+        await reportFailedPost(this.agent, { platform: 'mindswarm', text: postContent, error });
+        throw error; // logged below, like every other failure of this job
       });
 
       // Update post counter
