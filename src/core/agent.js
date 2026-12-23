@@ -58,7 +58,7 @@ import { parseLightCommand, isLightComplaint, isLightCheck, findDevice, schedule
 import { parseLightSchedule } from '../services/govee/lightSchedule.js';
 import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
 import { lullPairing, LULL_PAIR, LULL_UNPAIR, revokeStageKey } from '../interfaces/web/stage.js';
-import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn, otherAgentInvite, otherAgentInviteAnswer } from '../services/avatar/avatarx.js';
+import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn, otherAgentInvite, otherAgentInviteAnswer, pageLinkRequest, pageLinkAnswer } from '../services/avatar/avatarx.js';
 import { captureRequest, linkAvatarsRequest } from '../services/avatar/moveRequest.js';
 import { parseStandingOrder, standingOrderQuestion, listStandingOrders, ordersText, latestVideoRequest } from '../services/standingOrders.js';
 import { pretendsWork, WORDS_ONLY_RULE } from './pretendedWork.js';
@@ -1207,6 +1207,15 @@ export class Agent extends EventEmitter {
             return { type: 'text', content };
           }
         } catch (err) { logger.warn(`Latest video not fetched: ${err.message}`); }
+      }
+
+      // "Send me your link", "what's your page address?" (2119 #921): the owner only, never in a meeting others hear.
+      if (pageLinkRequest(input) && this._isOwnerContext(context) && !meetingTurn() && context.interface !== 'avatarx-meet') {
+        const content = pageLinkAnswer();
+        if (content) {
+          await this.memoryManager?.storeConversation(context.userId, input, content, context);
+          return { type: 'text', content };
+        }
       }
 
       // "Invite Orbit", "did Orbit's invite go out", "his link came through cut off" (AvatarX 0.4.86): only that agent

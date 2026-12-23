@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1145] - 2026-12-23
+
+### Added
+- "Send me your link", "what is your page address?": the owner gets the link to the agent's AvatarX page (`AVATARX_URL`, or `AVATARX_PAGE_URL` when that differs).
+
 ## [2.25.1144] - 2026-12-23
 
 ### Changed

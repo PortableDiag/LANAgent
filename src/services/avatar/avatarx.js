@@ -965,6 +965,27 @@ export function otherAgentInviteAnswer(who) {
     `has no invite button. My own invite comes to your Telegram as a QR code with an Add button.`;
 }
 
+/**
+ * The owner asking for this agent's own page ("send me your link", "what's your page address?"). The whole sentence must
+ * be that, so an email, wallet or IP address, a meeting link or a file's link never answers with the page.
+ */
+const PAGE = "(?:own\\s+)?(?:(?:avatarx|avatar|web|fps|vr|3d)\\s+)?(?:(?:web\\s*)?page(?:'?s)?(?:\\s+(?:link|url|address))?|link|url|address)";
+const PAGE_LINK = new RegExp(`^(?:(?:hey|hi|ok|okay)[,\\s]+)?(?:[\\w-]+\\s*,\\s*)?(?:please\\s+)?(?:(?:can|could|would|will)\\s+(?:you|i)\\s+(?:please\\s+)?)?` +
+  `(?:(?:send|give|show|tell|text|get|have|share|drop)\\s+(?:me\\s+)?|what(?:'?s|\\s+is|\\s+was)\\s+|where(?:'?s|\\s+is)\\s+|(?:how\\s+(?:do|can)\\s+i\\s+)?(?:open|see|visit|get\\s+to|find)\\s+|i\\s+(?:need|want)\\s+)?` +
+  `(?:(?:the|a)\\s+(?:link|url|address)\\s+(?:to|of|for)\\s+)?your\\s+${PAGE}(?:\\s+(?:again|please|now|here|on\\s+avatarx))*\\s*[?.!]*$`, 'i');
+
+export function pageLinkRequest(text) {
+  return PAGE_LINK.test(String(text || '').trim().replace(/[\u2018\u2019]/g, "'"));
+}
+
+/** This agent's page, the link on a line by itself; null when AvatarX is not set up or listens on this machine only. */
+export function pageLinkAnswer(url = process.env.AVATARX_PAGE_URL || process.env.AVATARX_URL) {
+  let u;
+  try { u = new URL(String(url || '')); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || /^(?:localhost|127\.|\[::1\]|0\.0\.0\.0)/.test(u.hostname)) return null;
+  return `Here is my page:\n${u.href.replace(/\/$/, '')}\nOpen it in a browser, or in the AvatarX app with Add by address and the page password.`;
+}
+
 /** A host page named in the request ("join Nexus's meetings"), else null for the sidecar's default. */
 export function meetHostIn(text) {
   const m = /\b(nexus|orbit|bolt)\b/i.exec(String(text || ''));
