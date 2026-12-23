@@ -619,8 +619,8 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
       {
         command: 'roles',
         description: 'Role-based avatars: a different owned 3D model per role, or for one person (role: a contact\'s name, item: the model or look they see). public = the profile pictures everyone sees (Telegram, X, MindSwarm, Gravatar, Trellis, on-chain); assistant = videos and talking replies sent to other people for the owner; personal = what only the owner sees (the 3D pages, AvatarX, the apps, videos to the owner; the worn model). With no arguments lists them; role + item sets one; clear: role empties it (it falls back: assistant to public, public to the worn model); auto: true fills empty slots from what the store says each model suits',
-        usage: 'roles({})  // roles({ role: "public", item: "racer blue" }), roles({ clear: "assistant" }), roles({ auto: true })',
-        examples: ['which avatar do you use for what', 'use racer blue as your public avatar', 'use pilot white when you send videos to people', 'wear the frog for me privately', 'stop using a separate assistant avatar', 'set up your avatar roles yourself']
+        usage: 'roles({})  // roles({ role: "public", item: "racer blue" }), roles({ clear: "assistant" }), roles({ clear: "Jo" }) puts one person back on it, roles({ auto: true })',
+        examples: ['which avatar do you use for what', 'use racer blue as your public avatar', 'use pilot white when you send videos to people', 'wear the frog for me privately', 'stop using a separate assistant avatar', 'switch back to the normal assistant avatar for Jo', 'set up your avatar roles yourself']
       },
       {
         command: 'custom',
@@ -1976,6 +1976,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const save = async (next) => { await this.saveSettings({ avatarRoles: next }); await this.pushRolesToStore(); };
     if (clear) {
       const r = normalizeRole(clear);
+      if (!r && typeof clear === 'string' && !/^(?:true|yes|all)$/i.test(clear.trim())) return this.clearContactLook({ contact: clear.trim() });
       if (!r || r === 'personal') return { success: false, error: 'Clear which role: public or assistant? (Personal is the model I wear.)' };
       const next = { ...roles, [r]: null };
       await save(next);
@@ -2780,6 +2781,36 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     await this.api('put', `/api/account/links/${encodeURIComponent(hit.l.id)}/contacts/${encodeURIComponent(ck)}`, { key, body: { label, ref: lockerRef(hit.o.model, hit.o.outfit, hit.lk?.id || null), ...(propose ? { propose: true } : {}) } });
     this.logger.info(`botsandborgs: ${propose ? 'proposed' : 'set'} a contact avatar (${hit.o.name}${hit.lk ? `, look ${hit.lk.name}` : ''})`);
     return { success: true, result: propose ? `Suggested ${hit.lk?.name || hit.o.name} for ${label}; it is used once you approve it in your Bots & Borgs account.` : `${label} sees ${hit.lk?.name || hit.o.name} from now on in the videos I send them.` };
+  }
+
+  /**
+   * "Switch back to the assistant avatar for Jo": the person's own pick is removed on every active link, so the role
+   * decides again. Read back after: only then is it said to be gone.
+   */
+  async clearContactLook({ contact, key }) {
+    const people = await (await this.peopleDirectory()).byName(String(contact)).catch(() => []);
+    if (!people.length) return { success: false, error: `I don't know anyone called ${contact} yet.` };
+    if (people.length > 1) return { success: false, error: `I know ${people.length} people called ${contact}; say which one (their full name).` };
+    const label = people[0].name || String(contact);
+    const worn = this.agent?.agentModel?.activeVRMModel || null;
+    const assistant = await this.modelName(resolveRoleModel(await this.avatarRoles(), 'assistant', worn));
+    const k = key || await this.accountKey();
+    const ck = await this.contactKeyFor(people[0]._id);
+    let removed = 0;
+    for (const l of (await this.linkState()).links.filter(x => x.status === 'active')) {
+      const route = `/api/account/links/${encodeURIComponent(l.id)}/contacts/${encodeURIComponent(ck)}`;
+      const own = async () => {
+        try { const c = readChoice(await this.api('get', `${route}/avatar`, { key: k })); return !!c && !c.fallback; }
+        catch (e) { if (e.status === 404 || linkEnded(e)) return false; throw e; }
+      };
+      if (!(await own())) continue;
+      await this.api('delete', route, { key: k }).catch(e => { if (e.status !== 404) throw e; });
+      if (await own()) return { success: false, error: `Bots & Borgs still shows ${label}'s own avatar after I removed it, so nothing has changed yet.` };
+      removed++;
+    }
+    if (!removed) return { success: true, result: `${label} has no avatar of their own; they already see my assistant avatar (${assistant}).` };
+    this.logger.info(`botsandborgs: cleared a contact avatar (${removed})`);
+    return { success: true, result: `${label} sees my normal assistant avatar (${assistant}) again from now on.` };
   }
 
   /** The gallery model a person should see (their per-contact avatar), or null to use the roles. */

@@ -601,6 +601,36 @@ export function captureRequest(text) {
 }
 
 /**
+ * "Switch back to the normal assistant avatar for Jo", "clear Jo's avatar", "stop using GLaDOS for Jo": the person whose
+ * own avatar is to be dropped, so they see the assistant avatar like everyone else; null for anything else. Read from
+ * the words: a model could take "assistant avatar" for the role and change what every contact sees.
+ */
+export function contactAvatarReset(text) {
+  const t = String(text || '').trim().replace(/[\u2018\u2019]/g, "'").replace(/[\s.!?]+$/, '').replace(/[,\s]+(?:please|again|now|thanks)$/i, '')
+    .replace(/^(?:(?:hey|ok|okay)[,\s]+)?(?:alice[,\s]+)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?/i, '');
+  // Up to three words, never the possessive "'s" or "back".
+  const WORD = "(?!back\\b)\\p{L}(?:[\\p{L}\\p{M}.-]|'(?!s\\b))*";
+  const NAME = `(${WORD}(?:\\s+${WORD}){0,2}?)`;
+  const BODY = '(?:avatar|model|look)';
+  const forms = [
+    `^(?:switch|change|go|set\\s+it|put\\s+it|turn\\s+it)\\s+back\\s+to\\s+(?:the\\s+|your\\s+|my\\s+)?(?:(?:normal|default|usual|regular|standard|assistant)\\s+)+${BODY}\\s+(?:for|with)\\s+${NAME}$`,
+    `^(?:switch|change|set|put|move)\\s+${NAME}(?:'s\\s+${BODY})?\\s+(?:back\\s+)?to\\s+(?:the\\s+|your\\s+)?(?:(?:normal|default|usual|regular|standard|assistant)\\s+)+${BODY}$`,
+    `^use\\s+(?:the\\s+|your\\s+)?(?:(?:normal|default|usual|regular|standard|assistant)\\s+)+${BODY}\\s+(?:for|with)\\s+${NAME}$`,
+    `^(?:clear|reset|remove|delete|drop|undo)\\s+(?:the\\s+)?(?:(?:custom|special|own|personal)\\s+)*${BODY}\\s+(?:for|of)\\s+${NAME}$`,
+    `^(?:clear|reset|remove|delete|drop|undo)\\s+${NAME}'s\\s+(?:(?:custom|special|own|personal)\\s+)*${BODY}$`,
+    `^stop\\s+using\\s+(?:the\\s+|a\\s+)?[\\w .()-]{2,40}?\\s+(?:for|with)\\s+${NAME}$`
+  ];
+  for (const [i, f] of forms.entries()) {
+    const who = new RegExp(f, 'iu').exec(t)?.[1];
+    if (!who) continue;
+    // "stop using X for Y" is about an avatar only when it says so.
+    if (i === 5 && !new RegExp(`\\b${BODY}\\b`, 'i').test(t)) return null;
+    return /^(?:me|myself|you|yourself|us|it|that|this|them|him|her|everyone|everybody|people|contacts|all|my|your|the|assistant|public|personal|videos?|telegram|textx|dialx|avatarx)\b/i.test(who) ? null : who;
+  }
+  return null;
+}
+
+/**
  * "Link my Bots & Borgs avatars" (AvatarX's button says it too), "connect yourself to my avatars", "send me the link to
  * approve my avatars": the tap-to-approve store link. Not "unlink", not a question about links, not an email given.
  */

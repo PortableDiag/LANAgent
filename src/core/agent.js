@@ -59,7 +59,7 @@ import { parseLightSchedule } from '../services/govee/lightSchedule.js';
 import { GoveeEnhancements } from '../api/plugins/govee-enhancements.js';
 import { lullPairing, LULL_PAIR, LULL_UNPAIR, revokeStageKey } from '../interfaces/web/stage.js';
 import { meetInviteFromAvatarX, MEET_JOIN, meetHostIn, otherAgentInvite, otherAgentInviteAnswer, pageLinkRequest, pageLinkAnswer } from '../services/avatar/avatarx.js';
-import { captureRequest, linkAvatarsRequest } from '../services/avatar/moveRequest.js';
+import { captureRequest, linkAvatarsRequest, contactAvatarReset } from '../services/avatar/moveRequest.js';
 import { parseStandingOrder, standingOrderQuestion, listStandingOrders, ordersText, latestVideoRequest } from '../services/standingOrders.js';
 import { pretendsWork, WORDS_ONLY_RULE } from './pretendedWork.js';
 import { meetingTurn } from '../services/avatar/meetingGuard.js';
@@ -1239,6 +1239,24 @@ export class Agent extends EventEmitter {
             return { type: 'text', content };
           }
         } catch (err) { logger.warn(`Avatar link not requested: ${err.message}`); }
+      }
+
+      // "Switch back to the normal assistant avatar for Jo": that person's own avatar is dropped, the roles stay.
+      const resetFor = this._isOwnerContext(context) && !meetingTurn() ? contactAvatarReset(input) : null;
+      if (resetFor) {
+        try {
+          const entry = this.apiManager?.apis?.get?.('botsandborgs');
+          const store = entry?.enabled === false ? null : (entry?.instance || entry);
+          const r = await store?.clearContactLook?.({ contact: resetFor });
+          if (r) {
+            const content = r.result || r.error;
+            await this.memoryManager?.storeConversation(context.userId, input, content, context);
+            return { type: 'text', content };
+          }
+        } catch (err) {
+          logger.warn(`Contact avatar not cleared: ${err.message}`);
+          return { type: 'text', content: `I could not change the avatar for ${resetFor}: ${err.message}` };
+        }
       }
 
       // The AvatarX camera's photos and clips (0.4.62): "send me the last photo", "take a picture of us", from any of the

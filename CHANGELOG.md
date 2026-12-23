@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1147] - 2026-12-23
+
+### Added
+- "Switch back to the normal assistant avatar for Jo", "clear Jo's avatar": the avatar picked for one person is removed, and they see the assistant avatar again. Checked with the store before it is said to be done.
+
 ## [2.25.1146] - 2026-12-23
 
 ### Fixed
