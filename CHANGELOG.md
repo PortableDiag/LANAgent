@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1139] - 2026-12-22
+
+### Fixed
+- **An answer no longer waits over a minute for its own check.** The check that an answer only claims what was really done could think for 76 seconds. After 15 seconds a quicker model does it, with the same limit.
+
 ## [2.25.1138] - 2026-12-22
 
 ### Fixed

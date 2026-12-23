@@ -58,7 +58,7 @@ export function stripListenerNotes(text) {
 const AUDIT_RESULT_CHARS = 4000;
 const AUDIT_STEPS_CHARS = 40000;
 
-export async function auditAnswer(providerManager, answer, thoughts = [], { name = null, conversation = '' } = {}) {
+export async function auditAnswer(providerManager, answer, thoughts = [], { name = null, conversation = '', auditMs = 15000 } = {}) {
   if (!(providerManager?.generateResponse || providerManager?.generateAux) || !answer) return [];
   const steps = [];
   for (const t of thoughts) {
@@ -86,7 +86,22 @@ export async function auditAnswer(providerManager, answer, thoughts = [], { name
   try {
     // The main model: the auxiliary one passed #1744's invented delete and picture post.
     const generate = providerManager.generateResponse ? providerManager.generateResponse.bind(providerManager) : providerManager.generateAux.bind(providerManager);
-    const res = await generate(prompt, { maxTokens: 300, temperature: 0, auxTask: 'answer-audit' });
+    const options = { maxTokens: 300, temperature: 0, auxTask: 'answer-audit' };
+    const within = (call, ms) => {
+      let timer;
+      return Promise.race([call().finally(() => clearTimeout(timer)),
+        new Promise((_, no) => { timer = setTimeout(() => no(new Error(`no answer in ${ms} ms`)), ms); })]);
+    };
+    let res;
+    try { res = await within(() => generate(prompt, options), auditMs); }
+    catch (e) {
+      // The main model thought for 76 s over a two-line answer the owner was waiting on (2026-12-22): a quick one checks it.
+      if (!/^no answer in /.test(e.message)) throw e;
+      logger.info(`ReAct: the answer check gave ${e.message}; asking a quicker model`);
+      const provider = await providerManager.getCurrentProvider?.();
+      const quick = providerManager.providerNameOf?.(provider) === 'openrouter' ? { model: process.env.BOTSANDBORGS_STICKER_MODEL || 'openai/gpt-5.6-luna' } : {};
+      res = await within(() => generate(prompt, { ...options, ...quick, noReasoning: true }), auditMs);
+    }
     const m = String(res?.content || res || '').match(/\{[\s\S]*\}/);
     const list = m ? JSON.parse(m[0]).unsupported : [];
     return Array.isArray(list) ? list.map(String).filter(Boolean).slice(0, 5) : [];
