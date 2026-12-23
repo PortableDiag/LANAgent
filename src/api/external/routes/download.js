@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import path from 'path';
 import fs from 'fs';
+import { pipeline } from 'stream';
 import { verifyDownloadToken, consumeDownload, inspectDownloadToken } from '../services/downloadTokenService.js';
 import { logger } from '../../../utils/logger.js';
 
@@ -221,6 +222,12 @@ router.get('/:token', (req, res) => {
 
   const contentType = detectContentType(filePath);
 
+  // pipeline, not pipe: pipe leaves the file open when the client goes away mid-download, and an unreadable file
+  // would be an unhandled error. A client that left is normal; anything else is worth a line.
+  const done = (err) => {
+    if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') logger.warn(`Download of ${filename} stopped: ${err.message}`);
+  };
+
   if (range) {
     const parts = range.replace(/bytes=/, "").split("-");
     const start = parseInt(parts[0], 10);
@@ -242,7 +249,7 @@ router.get('/:token', (req, res) => {
     };
 
     res.writeHead(206, head);
-    file.pipe(res);
+    pipeline(file, res, done);
   } else {
     const head = {
       'Content-Length': fileSize,
@@ -250,7 +257,7 @@ router.get('/:token', (req, res) => {
       'Content-Disposition': contentDisposition
     };
     res.writeHead(200, head);
-    fs.createReadStream(filePath).pipe(res);
+    pipeline(fs.createReadStream(filePath), res, done);
   }
 });
 

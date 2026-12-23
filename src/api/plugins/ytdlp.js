@@ -687,6 +687,15 @@ export default class YtDlpPlugin extends BasePlugin {
   async downloadMedia(data) {
     let { url, format = 'best', quality = 'best', subtitles = false, output } = data;
 
+    // Asked for in conversation: 720p unless the words name a quality. "Send me this as an mp4" fetched the source file
+    // of a long episode, 13.8 GB, and the owner got links nobody can open on a phone (2026-12-23). Callers without the
+    // owner's words (paid jobs, a set quality) keep what they ask for.
+    const words = data._context?.originalInput;
+    if (typeof words === 'string' && words) {
+      const { namedVideoQuality, CHAT_VIDEO_QUALITY } = await import('../../services/standingOrders.js');
+      quality = namedVideoQuality(words) || (/^(?:\d{3,4}p|worst)$/.test(quality) ? quality : CHAT_VIDEO_QUALITY);
+    }
+
     // If no URL but a search query is provided, search YouTube first and use the top result
     if (!url && data.query) {
       const searchResult = await this.searchVideos({ query: data.query, limit: 1 });
@@ -760,7 +769,11 @@ export default class YtDlpPlugin extends BasePlugin {
       } else if (quality.includes('p')) {
         // Specific resolution like 720p, 1080p
         // "/best" last: a site with nothing at or under that height still downloads something.
-        command += ` -f "bestvideo[height<=${quality.replace('p', '')}]+bestaudio/best[height<=${quality.replace('p', '')}]/best"`;
+        const h = `[height<=${quality.replace('p', '')}]`;
+        // mp4 first: it is what phones and Telegram play; without it a capped download came out as mkv.
+        command += /^(?:webm|mkv)$/.test(format)
+          ? ` -f "bestvideo${h}+bestaudio/best${h}/best"`
+          : ` -f "bestvideo${h}[ext=mp4]+bestaudio[ext=m4a]/best${h}[ext=mp4]/bestvideo${h}+bestaudio/best${h}/best" --merge-output-format "mp4/mkv"`;
       } else if (format) {
         command += ` -f ${format}`;
       }

@@ -2,6 +2,13 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1143] - 2026-12-23
+
+### Fixed
+- A video asked for in chat comes at 720p mp4 unless the message names a quality ("in 1080p", "best quality"). Before, a link to one long video fetched the largest source file.
+- Several store items arriving together are one message with their names, not one message each.
+- An abandoned download closes its file on the server, and an unreadable file no longer raises an unhandled error.
+
 ## [2.25.1142] - 2026-12-23
 
 ### Added

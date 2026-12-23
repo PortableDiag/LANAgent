@@ -792,7 +792,11 @@ export class StoreItems {
     if (t) offers = (t.incoming || []).filter(o => !seenOffers.has(o.id));
     const say = (text, urgent = false) => (notify ? this.p.agent?.notify?.(text, { urgent, watch: 'store' }) : null);
     if (!first) {
-      for (const v of arrived.filter(v => !bought.includes(v.serial))) {
+      // Several at once are one message: a batch of 11 was 11 messages in five seconds (2026-12-23).
+      const gifts = arrived.filter(v => !bought.includes(v.serial));
+      const plain = gifts.filter(v => !isSquadCopy(v));
+      if (plain.length > 1) await say(`I received ${plain.length} Bots & Borgs items: ${plain.map(v => v.custom_name || v.def?.name || 'item').join(', ')}. They're kept with their sounds.`);
+      for (const v of gifts.filter(v => isSquadCopy(v) || plain.length === 1)) {
         await say(isSquadCopy(v)
           ? `I received a squad copy of the ${v.def?.name || 'gun'} (${v.serial}): bound to me, it plays with its own kill log and always shows the gun's current look. I can't give, trade, rename or mod it.`
           : `I received a Bots & Borgs item: ${itemLine(v)}. It's kept with its sounds.`);

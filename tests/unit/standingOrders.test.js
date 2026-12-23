@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseStandingOrder, createStandingOrder, listStandingOrders, cancelStandingOrder, runStandingOrder, standingOrderQuestion, ordersText, latestVideoRequest, STANDING_ORDER_JOB } from '../../src/services/standingOrders.js';
+import { parseStandingOrder, createStandingOrder, listStandingOrders, cancelStandingOrder, runStandingOrder, standingOrderQuestion, ordersText, latestVideoRequest, namedVideoQuality, STANDING_ORDER_JOB } from '../../src/services/standingOrders.js';
 import { pretendsWork } from '../../src/core/pretendedWork.js';
 
 function fakeAgenda() {
@@ -170,4 +170,11 @@ test('latestVideoRequest: a channel address and "latest episode", nothing else',
   assert.equal(latestVideoRequest('summarize the latest video from https://example.com/c/someshow'), null);
   assert.equal(latestVideoRequest('what is the latest episode on https://example.com/c/someshow'), null);
   assert.equal(latestVideoRequest('send me the latest episode of that show'), null);
+});
+
+test('namedVideoQuality: the words, never a number in the link', () => {
+  assert.equal(namedVideoQuality('send me https://example.com/v-1080-years.html'), null);
+  assert.equal(namedVideoQuality('send me https://example.com/a in 4K'), '2160p');
+  assert.equal(namedVideoQuality('send me https://example.com/a at 480p'), '480p');
+  assert.equal(namedVideoQuality('https://example.com/a original quality please'), 'best');
 });

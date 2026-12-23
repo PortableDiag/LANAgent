@@ -244,6 +244,21 @@ export function standingOrderQuestion(input) {
 }
 
 /**
+ * The picture quality a request names ("1080p", "4k", "best quality"), or null when it names none. The address is not
+ * read: a number in a link or its title is no wish for a size.
+ */
+export function namedVideoQuality(input) {
+  const t = String(input || '').replace(/https?:\/\/\S+/gi, ' ').toLowerCase();
+  if (/\b4k\b/.test(t)) return '2160p';
+  const q = t.match(/\b(2160|1440|1080|720|480|360)p?\b/);
+  if (q) return `${q[1]}p`;
+  return /\b(?:best|highest|full|original|source|max(?:imum)?) (?:quality|resolution)\b/.test(t) ? 'best' : null;
+}
+
+/** What a video asked for in conversation comes at unless the words name a quality: small enough to open on a phone. */
+export const CHAT_VIDEO_QUALITY = '720p';
+
+/**
  * "Send me the latest episode from <channel address>": the newest video of a channel, as a file. Returns
  * { url, quality } or null. Read from the words so it runs as one download, not as a search for how to do it: handed to
  * the reasoning agent on 2026-12-18 it listed folders for fifteen steps and sent nothing.
@@ -260,7 +275,5 @@ export function latestVideoRequest(input) {
   try { pathname = new URL(url).pathname.replace(/\/+$/, ''); } catch { return null; }
   // A channel or listing page, not one video: /c/name, /channel/id, /user/name, /@name, …/videos, …/streams.
   if (!/^\/(?:c|channel|user)\/[^/]+$/.test(pathname) && !/^\/@[^/]+(?:\/(?:videos|streams|live))?$/.test(pathname) && !/\/(?:videos|streams)$/.test(pathname)) return null;
-  const q = t.match(/\b(2160|1440|1080|720|480|360)p?\b/);
-  const quality = q ? `${q[1]}p` : (/\b(best|highest|full|max(?:imum)?) (?:quality|resolution)\b/.test(t) ? 'best' : '720p');
-  return { url: url.replace(/[.,;]+$/, ''), quality };
+  return { url: url.replace(/[.,;]+$/, ''), quality: namedVideoQuality(raw) || CHAT_VIDEO_QUALITY };
 }

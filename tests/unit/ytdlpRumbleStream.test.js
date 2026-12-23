@@ -104,3 +104,21 @@ test('no error text carries the command or its cookie path', () => {
   assert.equal(downloadErrorText({ message: 'Command failed: timeout yt-dlp --cookies "/tmp/a"' }, URL1), 'the download from rumble.com stopped before it finished');
   assert.equal(downloadErrorText({ stderr: 'ERROR: [youtube] abc: Video unavailable', message: 'Command failed: q' }, 'https://youtu.be/abc'), 'abc: Video unavailable');
 });
+
+test('a video asked for in conversation comes at 720p mp4 unless the words name a quality', async () => {
+  const run = async (originalInput, extra = {}) => {
+    const { p, commands } = rig(() => ({ stdout: '[download] Destination: /d/Show Ep 3 [v7bbbbb].mp4\n100%', stderr: '' }));
+    await p.execute({ action: 'download', url: URL1, ...extra, ...(originalInput ? { _context: { originalInput } } : {}) });
+    return commands[0];
+  };
+  const asked = await run(`Send me this as an mp4 ${URL1}`, { options: 'mp4', fromAI: true });
+  assert.match(asked, /height<=720\]\[ext=mp4\]/);
+  assert.match(asked, /--merge-output-format "mp4\/mkv"/);
+  assert.match(await run(`send me ${URL1}`, { quality: 'best' }), /height<=720/);
+  assert.match(await run(`send me ${URL1} in 1080p`), /height<=1080/);
+  assert.doesNotMatch(await run(`send me ${URL1} in the best quality`), /height<=/);
+  assert.match(await run(`send me ${URL1} as small as possible`, { quality: 'worst' }), /-f worst/);
+  assert.match(await run(`send me ${URL1} as mkv`), /-f "bestvideo\[height<=720\]\+bestaudio/);
+  // No conversation behind it (a paid job): what the caller asks for.
+  assert.doesNotMatch(await run(null), /height<=/);
+});
