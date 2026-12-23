@@ -1,6 +1,7 @@
 import express from 'express';
 import { authenticateToken as authMiddleware } from '../interfaces/web/auth.js';
 import transactionService from '../services/crypto/transactionService.js';
+import contractServiceWrapper from '../services/crypto/contractServiceWrapper.js';
 import { logger } from '../utils/logger.js';
 import { retryOperation } from '../utils/retryUtils.js';
 import NodeCache from 'node-cache';
@@ -23,6 +24,13 @@ const batchLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 30, // lower limit for batch requests
   message: { error: 'Too many batch status requests, please try again later' }
+});
+
+// Rate limiting for fee estimation endpoint
+const feeEstimateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 50,
+  message: { error: 'Too many fee estimation requests, please try again later' }
 });
 
 // Apply authentication middleware to all routes
@@ -317,5 +325,71 @@ export async function batchStatusHandler(req, res) {
 }
 
 router.post('/batch-status', batchLimiter, batchStatusHandler);
+
+/**
+ * Estimate EIP-1559 fees for a transaction
+ * POST /estimate-fees
+ * Body: { network }
+ * Returns: { maxFeePerGas, maxPriorityFeePerGas, gasPrice, estimatedTotalCost }
+ * estimatedTotalCost is for a standard 21000 gas transfer in wei.
+ */
+router.post('/estimate-fees', feeEstimateLimiter, async (req, res) => {
+    try {
+        const { network } = req.body;
+
+        if (!network) {
+            return res.status(400).json({
+                error: 'Missing required field: network'
+            });
+        }
+
+        // Obtain provider with retry for transient RPC issues
+        const provider = await retryOperation(
+            () => contractServiceWrapper.getProvider(network),
+            { retries: 2, context: 'getProviderForFeeEstimate' }
+        );
+
+        // Fetch fee data from the network
+        const feeData = await retryOperation(
+            () => provider.getFeeData(),
+            { retries: 2, context: 'getFeeData' }
+        );
+
+        // Standard transfer gas limit
+        const STANDARD_TRANSFER_GAS = 21000n;
+
+        // Determine the effective per-gas cost
+        let maxFeePerGas = null;
+        let maxPriorityFeePerGas = null;
+        let gasPrice = null;
+        let estimatedTotalCost = null;
+
+        if (feeData.maxFeePerGas && feeData.maxPriorityFeePerGas) {
+            // EIP-1559 network
+            maxFeePerGas = feeData.maxFeePerGas.toString();
+            maxPriorityFeePerGas = feeData.maxPriorityFeePerGas.toString();
+            estimatedTotalCost = (BigInt(maxFeePerGas) * STANDARD_TRANSFER_GAS).toString();
+        } else if (feeData.gasPrice) {
+            // Legacy network
+            gasPrice = feeData.gasPrice.toString();
+            estimatedTotalCost = (BigInt(gasPrice) * STANDARD_TRANSFER_GAS).toString();
+        } else {
+            throw new Error('Unable to determine fee data from provider');
+        }
+
+        res.json({
+            success: true,
+            maxFeePerGas,
+            maxPriorityFeePerGas,
+            gasPrice,
+            estimatedTotalCost
+        });
+    } catch (error) {
+        logger.error('Fee estimation error:', error);
+        res.status(500).json({
+            error: error.message
+        });
+    }
+});
 
 export default router;

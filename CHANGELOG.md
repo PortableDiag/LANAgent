@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1142] - 2026-12-23
+
+### Added
+- `POST /api/transactions/estimate-fees` returns the current network fees and the cost of a plain transfer. Read-only, login required.
+
 ## [2.25.1141] - 2026-12-23
 
 ### Added
