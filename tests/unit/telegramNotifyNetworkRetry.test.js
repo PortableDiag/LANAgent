@@ -16,6 +16,7 @@ test('only failures that never reached Telegram are retried', () => {
   assert.equal(TelegramInterface.isPreSendNetworkError(dnsDown()), true);
   assert.equal(TelegramInterface.isPreSendNetworkError({ code: 'ECONNREFUSED' }), true);
   assert.equal(TelegramInterface.isPreSendNetworkError({ code: 'ECONNRESET' }), false, 'may have been delivered');
+  assert.equal(TelegramInterface.isPreSendNetworkError({ code: 'ECONNRESET', message: 'reason: Client network socket disconnected before secure TLS connection was established' }), true, 'the handshake never finished');
   assert.equal(TelegramInterface.isPreSendNetworkError({ message: "400: Bad Request: can't parse entities" }), false);
 });
 

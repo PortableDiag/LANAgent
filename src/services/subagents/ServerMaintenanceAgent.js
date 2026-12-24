@@ -292,7 +292,10 @@ export class ServerMaintenanceAgent extends BaseAgentHandler {
       // Send Telegram alert only for NEW or CRITICAL issues — suppress repeated warnings
       if (hasCritical || newAlerts.length > 0) {
         const message = this.buildAlertMessage(checkReport, alerts, cleanupResult);
-        await this.sendTelegramAlert(message);
+        // A new alert that did not go out is still new: the next check reports it again.
+        if (!await this.sendTelegramAlert(message)) {
+          await this.updateState({ alertKeys: currentAlertKeys.filter(k => previousAlertKeys.has(k)) });
+        }
       } else if (alerts.length > 0) {
         logger.info(`ServerMaintenanceAgent: ${alerts.length} repeated warning(s) suppressed — no new alerts`);
       }
@@ -1547,18 +1550,24 @@ export class ServerMaintenanceAgent extends BaseAgentHandler {
     return lines.join('\n');
   }
 
+  /** True when Telegram took the message (sendNotification answers false, it does not throw). */
   async sendTelegramAlert(message, { urgent = false } = {}) {
     try {
       const telegram = this.mainAgent?.interfaces?.get('telegram');
       if (telegram) {
-        await telegram.sendNotification(message, { parse_mode: 'Markdown', urgent });
-        logger.info('ServerMaintenanceAgent: Telegram alert sent');
+        const sent = await telegram.sendNotification(message, { parse_mode: 'Markdown', urgent });
+        if (sent !== false) {
+          logger.info('ServerMaintenanceAgent: Telegram alert sent');
+          return true;
+        }
+        logger.warn('ServerMaintenanceAgent: Telegram alert did not go out on the first try');
       } else {
         logger.debug('ServerMaintenanceAgent: Telegram interface not available');
       }
     } catch (error) {
       logger.error('ServerMaintenanceAgent: Failed to send Telegram alert:', error.message);
     }
+    return false;
   }
 
   async handleConnectionFailure() {

@@ -2,6 +2,12 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1148] - 2026-12-23
+
+### Fixed
+- A Telegram notice is sent again when the connection drops before it is set up. These were lost after one try.
+- The server maintenance check no longer logs "Telegram alert sent" when it was not, and a new alert that did not go out is reported again at the next check.
+
 ## [2.25.1147] - 2026-12-23
 
 ### Added

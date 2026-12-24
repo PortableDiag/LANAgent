@@ -1448,11 +1448,12 @@ export class TelegramInterface extends EventEmitter {
     }
   }
 
-  /** The request never reached Telegram (no DNS, no route), so sending it again cannot duplicate it. */
+  /** The request never reached Telegram (no DNS, no route, no TLS connection yet), so sending it again cannot duplicate it. */
   static isPreSendNetworkError(error) {
     const code = error?.code || error?.errno || error?.cause?.code;
     return ['EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code)
-      || /getaddrinfo (EAI_AGAIN|ENOTFOUND)/.test(String(error?.message || ''));
+      // A plain ECONNRESET may have been delivered; one before the TLS handshake finished cannot have been.
+      || /getaddrinfo (EAI_AGAIN|ENOTFOUND)|before secure TLS connection was established/.test(String(error?.message || ''));
   }
 
   _retryNotificationInBackground(sendOnce, delaysMs = [10000, 20000, 30000]) {
