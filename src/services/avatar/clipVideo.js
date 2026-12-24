@@ -272,6 +272,15 @@ window.setup = async ({ width, height, fps, seconds, loop, prop, props = [], bac
   }
   // Bought .glb props this clip uses (a phone in the hand, a chair): any that fail are left out, the clip still renders.
   const placed = await attachProps({ GLTFLoader, vrm, props, warn: (m) => console.warn(m), AnimationMixer: THREE.AnimationMixer, LoopOnce: THREE.LoopOnce });
+  // A clip made for a shorter body leaves a tall one's hips too low: its feet sank 35 cm into the floor and out of the
+  // frame (2026-12-23). The soles are measured on the skin and the body is lifted to stand; not when it sits on, or stands
+  // at, a floor prop placed for it.
+  let lift = 0;
+  if (!placed.some(o => o.userData?.floor)) {
+    mixer.setTime(0); vrm.update(0); vrm.scene.updateMatrixWorld(true);
+    const low = new THREE.Box3().setFromObject(vrm.scene, true).min.y;
+    if (low < -0.03 && low > -restHeight * 0.4) { lift = -low; vrm.scene.position.y += lift; vrm.scene.updateMatrixWorld(true); }
+  }
   // Frame the whole routine: where the body goes over the clip, not just where it starts.
   const box = new THREE.Box3(); const v = new THREE.Vector3();
   // Toes too: the foot bone is the ankle, and a cross-legged sit put the feet below the frame (2026-12-09).
@@ -311,12 +320,12 @@ window.setup = async ({ width, height, fps, seconds, loop, prop, props = [], bac
   const dist = Math.max(fitH, fitW, framing === 'full' ? 1.2 : 0.45);
   const lookAt = new THREE.Vector3();
   if (backgroundImage && framing === 'full') {
-    // In front of a room the body fills the frame like a giant (the owner, 2026-11-15). A person stands about 58% of
-    // the height of a room shot, feet on the floor near the bottom: frame for that, the camera level with the middle.
-    const room = Math.max((s.y / 0.58) / 2 / Math.tan(fov / 2), fitW * 1.15, 1.2);
-    const view = 2 * room * Math.tan(fov / 2);
-    const eye = view * 0.4; // the floor (y 0) sits 10% up from the bottom of the frame
-    cam.position.set(c.x, eye, Math.max(c.z, box.max.z) + room); lookAt.set(c.x, eye, c.z);
+    // In front of a room the body filled the frame like a giant (the owner, 2026-11-15); at 58% it looked small (the
+    // owner, 2026-12-23). It stands three quarters of the frame high, whatever its height, soles 6% up from the bottom.
+    const view = Math.max(restHeight / 0.76, box.max.y / 0.88);
+    const room = Math.max(view / 2 / Math.tan(fov / 2), box.max.z - c.z + fitW * 1.15, 1.2);
+    const eye = 2 * room * Math.tan(fov / 2) * 0.44;
+    cam.position.set(c.x, eye, c.z + room); lookAt.set(c.x, eye, c.z);
   } else {
     cam.position.set(c.x, c.y + s.y * 0.04, Math.max(c.z, box.max.z) + dist); lookAt.set(c.x, c.y, c.z);
   }
@@ -376,7 +385,7 @@ window.setup = async ({ width, height, fps, seconds, loop, prop, props = [], bac
     g2.drawImage(r.domElement, 0, 0, width, height);
     return small.toDataURL('image/jpeg', 0.9);
   };
-  return { duration: clip.duration, lighter, tracks: clip.tracks.length, pole: poleX, talks: canTalk, framing, pull, restHeight, camera: moving ? camera.id : null, set: !!set, props: placed.map(o => o.name), look: { colors: worn.colors, morphs: worn.morphs, hidden: worn.hidden } };
+  return { duration: clip.duration, lighter, tracks: clip.tracks.length, pole: poleX, talks: canTalk, framing, pull, restHeight, lift, camera: moving ? camera.id : null, set: !!set, props: placed.map(o => o.name), look: { colors: worn.colors, morphs: worn.morphs, hidden: worn.hidden } };
 };
 window.ready = true;
 </script></body></html>`;

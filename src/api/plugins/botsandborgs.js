@@ -364,12 +364,51 @@ export function livePassList(d) {
  * Whose words are whose in a request for a spoken video (the owner, 2026-11-15: "send a video message to Jo saying
  * you're now able to move and talk" means the AGENT can move and talk, said by the agent in the video, never the owner).
  */
-export function videoPerspective(name, owner) {
+export function videoPerspective(name, owner, listener = null) {
   return `In the request, "you", "your" and "yourself" mean you, ${name}, the AI assistant: "saying you're now able to move and talk" ` +
     `is about you, so in the video you say "I can move and talk now". ${owner}'s own "I", "me" and "my" in the request mean ${owner}: ` +
     `speak of ${owner} in the third person by first name, never as "I", and never claim ${owner} can do what the request says you can do. ` +
     `"You're sorry", "you miss her", "you hope" are YOUR feelings: you say "I'm sorry", "I hope". "We", "us" and "our" mean ${owner} and you together: ` +
-    `keep them ("one of us will call you today"), never "one of you". Example: "saying how you're sorry I missed her call and that one of us will call" is "I'm sorry ${owner} missed your call. One of us will call you."`;
+    `keep them ("one of us will call you today"), never "one of you". Example: "saying how you're sorry I missed her call and that one of us will call" is "I'm sorry ${owner} missed your call. One of us will call you."` +
+    (listener ? ` "He", "she" and "they" (and him, her, his, their) in the request mean ${listener}, the person you are talking to, unless the request names somebody else there: ` +
+      `say "you" and "your". Example: "explaining she's finished the course and you hope she liked it" is "You've finished the course. I hope you liked it.", never "I've finished the course".` : '');
+}
+
+/**
+ * The request with its people named, for the model that writes the line: told only by a rule who "he" is, it still wrote
+ * "I've completed the testing" 5 times of 5 (2026-12-23). "He's completed" becomes "Jo has completed", "you've finished"
+ * "you (Robin) have finished", the owner's "I'll call" "Pat will call". A request that names somebody else keeps its "he": it may mean them.
+ */
+export function namePeople(asked, listener, agentName, owner = null) {
+  let out = String(asked || '').replace(/[\u2018\u2019]/g, "'");
+  const body = out.replace(/^\s*\S+/, '').split(new RegExp(`\\b${String(listener).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')).slice(1).join(' ');
+  const others = (body.match(/(?<![.!?]\s)\b[A-Z][a-z]+\b/g) || []);
+  if (listener && !others.length) {
+    out = out.replace(/\b(?:he|she)'s(?=\s+(?:(?:now|just|already|finally|successfully)\s+)?(?:[a-z]+ed|done|been|got|made|won|gone|become|[a-z]+(?:wn|tten|ken|sen))\b)/gi, `${listener} has`)
+      .replace(/\b(?:he|she)'s\b/gi, `${listener} is`).replace(/\b(?:he|she)'(ll|d)\b/gi, `${listener}'$1`).replace(/\b(?:he|she)\b/gi, listener);
+  }
+  // The owner's own "I" is the owner, never the speaker. Words in quotation marks stay as given.
+  if (owner && !/["\u201c\u201d]/.test(out)) {
+    out = out.replace(/\bI'll\b/g, `${owner} will`).replace(/\bI've\b/g, `${owner} has`).replace(/\bI'm\b/g, `${owner} is`).replace(/\bI'd\b/g, `${owner} would`).replace(/\bI\b/g, owner);
+  }
+  // "Asking, have you finished": that "you" is the listener.
+  if (agentName && !/\bask(?:ing|s)?\b/i.test(out)) out = out.replace(/\byou(?:'ve| have)\b(?=\s+(?:\w+\s+)?[a-z]+(?:ed|en|ne|wn)\b)/gi, `you (${agentName}) have`);
+  return out;
+}
+
+/**
+ * "Explaining he's completed the testing" came out as "I've completed the testing" (the owner, 2026-12-23): what the
+ * request says the listener did is never claimed by the speaker, whoever wrote the line.
+ */
+export function listenerDidIt(line, asked) {
+  let out = String(line || '');
+  const said = String(asked || '').replace(/[\u2018\u2019]/g, "'");
+  for (const m of said.matchAll(/\b(?:he|she|they)(?:'s|'ve| has| have)\s+(?:now\s+|just\s+|already\s+|finally\s+|successfully\s+)?([a-z]+(?:ed|en|ne|wn))\b/gi)) {
+    const verb = m[1];
+    if (new RegExp(`\\b(?:you|I)(?:'ve| have)\\s+(?:\\w+\\s+)?${verb}\\b`, 'i').test(said)) continue;
+    out = out.replace(new RegExp(`\\bI(?:['\u2019]ve| have)(\\s+(?:(?:now|just|already|finally|successfully)\\s+)?${verb})\\b`, 'gi'), "You've$1");
+  }
+  return out;
 }
 
 /**
@@ -2435,11 +2474,24 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     return map;
   }
 
-  /** The clip file to play on this body: its fitted version when the store fitted one, else the pack's. */
+  /**
+   * The clip file to play on this body: its fitted version when the store fitted one, else the pack's. A fit whose arm
+   * snaps is left out, except where a hand holds something: only the fit puts the hand on the item.
+   */
   async clipFileFor(modelId, rel) {
     const { avatarxClipName } = await import('../../services/avatar/avatarx.js');
     const fitted = (await this.fittedClips(modelId).catch(() => new Map())).get(avatarxClipName(rel));
-    return fitted || path.join(this.vrmDir(), 'animations', rel);
+    const made = path.join(this.vrmDir(), 'animations', rel);
+    if (!fitted) return made;
+    if (!/prop|weapon|vehicle|phone/i.test(rel)) {
+      const { fittedClipSnaps } = await import('../../services/avatar/clipMotion.js');
+      const snap = await fittedClipSnaps(fitted, made);
+      if (snap) {
+        this.logger.info(`botsandborgs: ${path.basename(rel)} plays as made: the store's fit snaps the ${snap.bone} (${snap.fitted} degrees a second, ${snap.made} as made)`);
+        return made;
+      }
+    }
+    return fitted;
   }
 
   /**
@@ -5318,11 +5370,11 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     const forOwner = /^(me|owner|myself)$/i.test(to);
     const quoted = spokenQuote(asked);
     const prompt = `You are ${name}, ${owner}'s AI assistant, recording a short video of your 3D avatar speaking. ` +
-      `The request: "${String(asked).slice(0, 400)}". Write only the words you SAY in the video: one to three short spoken sentences in the first person, ` +
+      `The request: "${(forOwner ? String(asked) : namePeople(asked, to, name, owner)).slice(0, 400)}". Write only the words you SAY in the video: one to three short spoken sentences in the first person, ` +
       `${forOwner ? `heard by ${owner}; do not open with a name or a greeting unless the request asks for one` : `talking to ${to}: greet them by name and say you are ${owner}'s AI assistant`}, ` +
       `${quoted ? `saying this in your own words and nothing else: "${quoted.slice(0, 300)}". ` : 'saying what the request wants said, in your own words. '}` +
       'The request may also name a dance, a move, an avatar, a background or a camera: that is what is SEEN. Never mention or describe it, the video, or what you are doing. ' +
-      `${videoPerspective(name, owner)} ` +
+      `${videoPerspective(name, owner, forOwner ? null : to)} ` +
       `${forOwner ? `But this video is heard by ${owner} and nobody else: say "you" for ${owner}'s "I" and "me", never the name ("asking if I can do that" is "Can you do that?"). ` : ''}` +
       // "asking, can you do the roger rabbit": a question put to the listener keeps "you" for the listener.
       `${/\bask(?:ing)?\b/i.test(asked) ? `The request has you ASK something: ask that question of ${forOwner ? owner : to}, where "you" in the question is ${forOwner ? owner : to}. A dance or move named inside the question is part of it and is said. ` : ''}` +
@@ -5353,6 +5405,7 @@ export default class BotsAndBorgsPlugin extends BasePlugin {
     if (!line) line = greetingIn(asked, forOwner ? '' : `Hi ${to}, this is ${name}, ${owner}'s AI assistant. `) || part || (forOwner ? quoted : '');
     // "One of us" stays us, whoever wrote the line (4 models of 6 made it "one of you", 2026-11-23).
     if (/\b(?:one|either|both|some|neither) of us\b/i.test(asked)) line = line.replace(/\b(one|either|both|some|neither) of (?:you|them)\b/gi, '$1 of us');
+    if (!forOwner && line) line = listenerDidIt(line, asked);
     if (forOwner && line) line = withoutOwnerName(line, owner, asked);
     // The greeting asked for is in it, whatever was written around it ("saying hello" once came out as "It's wonderful
     // to see you", 2026-11-23).

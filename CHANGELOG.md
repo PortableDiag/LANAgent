@@ -2,6 +2,13 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1149] - 2026-12-23
+
+### Fixed
+- A spoken video for somebody says who did what the right way round: "explaining he's completed the course" is "You've completed the course", not "I've completed". "You've finished" stays the agent's and the owner's "I'll call" stays the owner's.
+- A clip whose version fitted to the avatar makes an arm twitch plays as it was made.
+- In front of a background the avatar stands about three quarters of the frame high, whatever its height, with its feet on the floor and in view.
+
 ## [2.25.1148] - 2026-12-23
 
 ### Fixed
