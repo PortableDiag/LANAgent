@@ -113,6 +113,19 @@ export function offeredCommands(instance) {
   });
 }
 
+/**
+ * May a paid caller run this action? Refuses BLOCKED_ACTIONS and any command the plugin marks
+ * offerAsService: false. The listing and the catalog already hid those, but the route itself ran
+ * them, so a caller who knew the name got e.g. chainlink balance (the agent's own wallet when no
+ * address is given). Actions a plugin does not list are left to the plugin, as before.
+ */
+export function isOfferedAction(instance, action) {
+  if (BLOCKED_ACTIONS.has(action)) return false;
+  const cmds = Array.isArray(instance?.commands) ? instance.commands : [];
+  const cmd = cmds.find(c => (c?.command || c?.name) === action);
+  return !(cmd && cmd.offerAsService === false);
+}
+
 // Credit costs by plugin (1 credit ≈ $0.01 USD) — exported for catalog
 // These map to the SERVICE_USD_TIERS in p2p.js
 export const PLUGIN_CREDIT_COSTS = {
@@ -206,6 +219,12 @@ router.post('/:plugin/:action',
     // Validate action
     if (BLOCKED_ACTIONS.has(action)) {
       return res.status(403).json({ success: false, error: `Action '${action}' is not available` });
+    }
+    {
+      const entry = req.app.locals.agent?.apiManager?.apis?.get(plugin);
+      if (!isOfferedAction(entry?.instance || entry, action)) {
+        return res.status(403).json({ success: false, error: `Action '${action}' is not offered as a service` });
+      }
     }
 
     // What the caller may pass: see paramGuard.js. Checked BEFORE any credit is taken.

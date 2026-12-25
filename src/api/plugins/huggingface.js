@@ -5,7 +5,7 @@ import { logger } from '../../utils/logger.js';
 
 // Default models per task — popular, reliable, serverless-ready
 const DEFAULT_MODELS = {
-  textGeneration:     'google/gemma-2-2b-it',
+  textGeneration:     'meta-llama/Llama-3.1-8B-Instruct',
   textClassification: 'distilbert/distilbert-base-uncased-finetuned-sst-2-english',
   questionAnswering:  'deepset/roberta-base-squad2',
   textSummarization:  'facebook/bart-large-cnn',
@@ -35,7 +35,7 @@ export default class HuggingFacePlugin extends BasePlugin {
     this.commands = [
       {
         command: 'textGeneration',
-        description: 'Generate text from a prompt (requires HF Pro — not available on free tier)',
+        description: 'Generate text from a prompt (HuggingFace router, chat models)',
         usage: 'textGeneration({ inputs: "Once upon a time", model: "gpt2" })',
         offerAsService: false
       },
@@ -133,6 +133,9 @@ export default class HuggingFacePlugin extends BasePlugin {
     this.config = {
       apiKey: null,
       inferenceUrl: 'https://router.huggingface.co/hf-inference/models',
+      // hf-inference no longer serves text-generation models (every one answers "Model not
+      // supported by provider hf-inference"); the router's chat endpoint does, through its providers.
+      chatUrl: 'https://router.huggingface.co/v1/chat/completions',
       hubUrl: 'https://huggingface.co/api'
     };
 
@@ -318,7 +321,7 @@ export default class HuggingFacePlugin extends BasePlugin {
   }
 
   async textGeneration(data) {
-    const { inputs, model, max_new_tokens, temperature, top_p, ...rest } = data;
+    const { inputs, model, max_new_tokens, temperature, top_p } = data;
     if (!inputs) {
       return { success: false, error: '"inputs" (prompt) is required for textGeneration' };
     }
@@ -330,14 +333,30 @@ export default class HuggingFacePlugin extends BasePlugin {
     if (temperature) parameters.temperature = temperature;
     if (top_p) parameters.top_p = top_p;
 
-    const result = await this.callInference(modelToUse, {
-      inputs,
-      parameters,
-      ...rest
+    if (!/^[A-Za-z0-9][\w.-]{0,95}(\/[A-Za-z0-9][\w.-]{0,95})?(:[\w.-]{1,40})?$/.test(String(modelToUse)) || String(modelToUse).includes('..')) {
+      return { success: false, error: `Invalid HuggingFace model id: ${String(modelToUse).slice(0, 80)}` };
+    }
+    const response = await axios.post(this.config.chatUrl, {
+      model: modelToUse,
+      messages: [{ role: 'user', content: String(inputs) }],
+      max_tokens: parameters.max_new_tokens,
+      ...(parameters.temperature !== undefined ? { temperature: parameters.temperature } : {}),
+      ...(parameters.top_p !== undefined ? { top_p: parameters.top_p } : {})
+    }, {
+      headers: { 'Authorization': `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
+      timeout: 60000,
+      validateStatus: () => true
     });
-
-    // Extract generated text
-    const generated = Array.isArray(result) ? result[0]?.generated_text : result?.generated_text || result;
+    if (response.status >= 400) {
+      const e = response.data?.error;
+      const reason = (typeof e === 'string' ? e : e?.message) || `HTTP ${response.status}`;
+      return { success: false, error: model && e?.code === 'model_not_supported'
+        ? `${reason} Leave "model" out to use ${DEFAULT_MODELS.textGeneration}.`
+        : reason };
+    }
+    const result = response.data;
+    const generated = result?.choices?.[0]?.message?.content;
+    if (typeof generated !== 'string') return { success: false, error: 'HuggingFace returned no text' };
 
     return {
       success: true,

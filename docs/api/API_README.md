@@ -10228,7 +10228,7 @@ The HuggingFace plugin provides access to AI inference models for NLP tasks via 
 | `zeroShotClassification` | Classify into custom labels | `inputs`, `candidate_labels` | facebook/bart-large-mnli |
 | `featureExtraction` | Text similarity/embeddings | `inputs` | thenlper/gte-small |
 
-**Not available:** `textGeneration` (requires HuggingFace Pro — free tier no longer supports text generation models). `listModels` (search Hub, not offered as service).
+**Not available:** `textGeneration` (not offered as a paid service; refused with 403 before any credit is taken). `listModels` (search Hub, not offered as service).
 
 #### Examples:
 

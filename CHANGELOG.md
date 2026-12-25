@@ -2,6 +2,12 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1151] - 2026-12-25
+
+### Fixed
+- A paid caller can no longer run an action that is not for sale. The service list already hid them, but the route still ran them. One of them returned the agent's own wallet when no address was given. They are now refused before any credit is taken.
+- HuggingFace text generation works again through HuggingFace's router (Llama 3.1 8B by default). Its old endpoint refuses every text-generation model. It is still not offered as a paid service.
+
 ## [2.25.1150] - 2026-12-24
 
 ### Fixed
