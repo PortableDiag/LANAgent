@@ -23,6 +23,23 @@ import { ConcurrencyLimiter } from '../../../utils/concurrencyLimiter.js';
 import { getMediaModels } from '../../../services/media/mediaCatalog.js';
 import { logger } from '../../../utils/logger.js';
 
+export const TTS_RETRY_AFTER_429_MS = 1500;
+
+/**
+ * Generate a paid clip, trying once more after a provider 429. That is a momentary burst limit:
+ * one clip in ~400 failed on it during a customer's steady run (2026-12-25). Any other error, or
+ * a second 429, goes to the caller, which refunds.
+ */
+export async function speakWithRetry(tts, text, opts, waitMs = TTS_RETRY_AFTER_429_MS) {
+  try {
+    return await tts.generateSpeechOpenRouter(text, opts);
+  } catch (e) {
+    if (!/\b429\b/.test(e?.message || '')) throw e;
+    await new Promise(r => setTimeout(r, waitMs));
+    return tts.generateSpeechOpenRouter(text, opts);
+  }
+}
+
 // ── Pricing and limits (1 credit = $0.01) ────────────────────────────────────
 export const TTS_MAX_CHARS = 5000;
 export const TTS_MARGIN_GUARD = 0.9; // refuse when cost per 1K chars > 90% of the tier price
@@ -207,7 +224,7 @@ router.post('/',
           return res.status(402).json({ success: false, error: 'Insufficient credits', required: credits, balance: account?.credits || 0 });
         }
         try {
-          const result = await tts.generateSpeechOpenRouter(text, { model, voice, speed, format: 'mp3', source: 'external-api' });
+          const result = await speakWithRetry(tts, text, { model, voice, speed, format: 'mp3', source: 'external-api' });
           if (!result?.buffer?.length) throw new Error('no audio returned');
           const account = await ExternalCreditBalance.findByWallet(req.wallet);
           return res.json({
@@ -228,6 +245,12 @@ router.post('/',
           logger.error(`[tts] failed after charging ${credits} credits: ${error.message}`);
           await ExternalCreditBalance.refundCredits(req.wallet, credits)
             .catch(e => logger.error(`[tts] REFUND FAILED for ${req.wallet} (${credits} credits): ${e.message}`));
+          // A moderation refusal is about this text on this model, not an outage: say so, so the
+          // caller can reword or pick another model instead of retrying the same request.
+          if (/content moderation/i.test(error?.message || '')) {
+            return res.status(422).json({ success: false, error: `The voice provider for ${model} refused this text (content moderation). Try other wording or another model.`,
+              moderated: true, credited: true, creditsRefunded: credits, creditsCharged: 0 });
+          }
           return res.status(502).json({ success: false, error: 'Speech generation failed', targetError: true,
             credited: true, creditsRefunded: credits, creditsCharged: 0 });
         }

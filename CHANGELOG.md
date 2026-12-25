@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1152] - 2026-12-25
+
+### Fixed
+- A paid speech clip that the voice provider refuses with "too many requests" (429) is tried once more after a short wait, instead of failing and being refunded.
+
 ## [2.25.1151] - 2026-12-25
 
 ### Fixed

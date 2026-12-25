@@ -30,3 +30,58 @@ test('tiers: the default model is standard, unknown models are not sold', () => 
     for (const m of Object.values(t.models)) assert.ok(m.defaultVoice);
   }
 });
+
+// checkTtsRequest is the one gate for both the paid call and the free estimate.
+import { checkTtsRequest } from '../../src/api/external/routes/tts.js';
+
+const kokoro = () => new Map([[TTS_DEFAULT_MODEL, { pricing: { prompt: '0.0000006' }, voices: ['af_heart', 'am_adam'] }]]);
+
+test('checkTtsRequest: defaults model and voice, quotes nothing it would refuse', async () => {
+  const ok = await checkTtsRequest({ text: '  hello  ' }, async () => kokoro());
+  assert.equal(ok.text, 'hello');
+  assert.equal(ok.model, TTS_DEFAULT_MODEL);
+  assert.equal(ok.voice, 'af_heart');
+  assert.equal(ok.info.tier, 'standard');
+});
+
+test('checkTtsRequest: every refusal carries a status and creditsCharged 0', async () => {
+  const cases = [
+    [{ text: '' }, 400],
+    [{ text: 'x'.repeat(TTS_MAX_CHARS + 1) }, 413],
+    [{ text: 'hi', model: 'minimax/speech-2.8-hd' }, 400],
+    [{ text: 'hi', speed: 3 }, 400],
+    [{ text: 'hi', voice: 'nobody' }, 400],
+  ];
+  for (const [body, status] of cases) {
+    const r = await checkTtsRequest(body, async () => kokoro());
+    assert.equal(r.error?.status, status, JSON.stringify(body).slice(0, 60));
+    assert.equal(r.error.body.success, false);
+    assert.equal(r.error.body.creditsCharged, 0);
+  }
+});
+
+test('checkTtsRequest: catalog down or price past the margin guard is 503', async () => {
+  const down = await checkTtsRequest({ text: 'hi' }, async () => { throw new Error('offline'); });
+  assert.equal(down.error.status, 503);
+  const pricey = await checkTtsRequest({ text: 'hi' }, async () => new Map([[TTS_DEFAULT_MODEL, { pricing: { prompt: '0.001' }, voices: [] }]]));
+  assert.equal(pricey.error.status, 503);
+});
+
+import { speakWithRetry } from '../../src/api/external/routes/tts.js';
+
+test('speakWithRetry: a provider 429 is tried once more; other errors are not', async () => {
+  let n = 0;
+  const flaky = { generateSpeechOpenRouter: async () => { if (n++ === 0) throw new Error('OpenRouter TTS failed: Provider returned 429'); return { buffer: Buffer.from('ok') }; } };
+  assert.equal(String((await speakWithRetry(flaky, 'hi', {}, 1)).buffer), 'ok');
+  assert.equal(n, 2);
+
+  let m = 0;
+  const always = { generateSpeechOpenRouter: async () => { m++; throw new Error('Provider returned 429'); } };
+  await assert.rejects(() => speakWithRetry(always, 'hi', {}, 1), /429/);
+  assert.equal(m, 2);
+
+  let k = 0;
+  const broken = { generateSpeechOpenRouter: async () => { k++; throw new Error('no audio returned'); } };
+  await assert.rejects(() => speakWithRetry(broken, 'hi', {}, 1), /no audio/);
+  assert.equal(k, 1);
+});

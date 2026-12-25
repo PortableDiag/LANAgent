@@ -26,6 +26,7 @@ import socialRoutes from './routes/social.js';
 import transcodeRoutes from './routes/transcode.js';
 import transcribeRoutes from './routes/transcribe.js';
 import ttsRoutes from './routes/tts.js';
+import chatRoutes from './routes/chat.js';
 import imageGenRoutes from './routes/imageGen.js';
 import scrapingRoutes from './routes/scraping.js';
 import documentsRoutes from './routes/documents.js';
@@ -88,6 +89,7 @@ router.use('/social', socialRoutes);
 router.use('/transcode', transcodeRoutes);
 router.use('/transcribe', transcribeRoutes);
 router.use('/tts', ttsRoutes);
+router.use('/chat', chatRoutes);
 router.use('/image', imageGenRoutes);
 router.use('/scrape', scrapingRoutes);
 router.use('/documents', documentsRoutes);
@@ -140,6 +142,7 @@ router.get('/admin/dashboard', authenticateToken, async (req, res) => {
       else if (path.includes('/transcode')) serviceId = 'media-transcode';
       else if (path.includes('/transcribe')) serviceId = 'audio-transcription';
       else if (path.includes('/tts')) serviceId = 'text-to-speech';
+      else if (path.includes('/chat')) serviceId = 'text-chat';
       else if (path.includes('/image/')) serviceId = 'image-generation';
       else if (path.includes('/documents/')) serviceId = 'document-processing';
       else if (path.includes('/sandbox/')) serviceId = 'code-sandbox';
@@ -395,6 +398,19 @@ async function seedServiceConfigs() {
       enabled: true,
       rateLimit: { maxPerAgent: 20, windowMinutes: 15 },
       estimatedTime: '2-30 seconds',
+      inputFormat: 'json',
+      outputFormat: 'json'
+    },
+    {
+      // Credits only, per started 4,000 tokens (see routes/chat.js). `price` is the nominal
+      // legacy field the schema requires; the route refuses legacy payment.
+      serviceId: 'text-chat',
+      name: 'Chat (open models)',
+      description: 'Chat completions from open instruct models (Llama 3.3 70B by default), JSON mode. 1 credit per started 4,000 tokens',
+      price: '0.00002',
+      enabled: true,
+      rateLimit: { maxPerAgent: 120, windowMinutes: 15 },
+      estimatedTime: '0.3-3 seconds',
       inputFormat: 'json',
       outputFormat: 'json'
     },
