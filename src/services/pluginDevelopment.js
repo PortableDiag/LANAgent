@@ -642,26 +642,38 @@ export class PluginDevelopmentService extends EventEmitter {
   /**
    * Search for API candidates using web search with retry logic
    */
-  async searchForAPICandidates(existingPlugins) {
-    // Add timeout wrapper for the entire search process
-    const searchTimeout = new Promise((resolve, reject) => {
-      setTimeout(() => {
-        reject(new Error('searchForAPICandidates timed out after 10 minutes'));
-      }, 10 * 60 * 1000); // 10 minute timeout
+  async searchForAPICandidates(existingPlugins, { totalMs = 10 * 60 * 1000, areaMs = 2 * 60 * 1000 } = {}) {
+    // The search fills this list as it goes, so running out of time keeps what was found.
+    const run = { candidates: [], stopped: false, areaMs, lastAreaStart: Date.now() + totalMs - areaMs * 1.25 };
+    let timer;
+    const searchTimeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), totalMs);
     });
-    
-    const searchWork = this._searchForAPICandidatesInternal(existingPlugins);
-    
+
     try {
-      return await Promise.race([searchWork, searchTimeout]);
+      const outcome = await Promise.race([this._searchForAPICandidatesInternal(existingPlugins, run), searchTimeout]);
+      if (outcome === 'timeout') {
+        logger.warn(`API candidate search stopped at its ${Math.round(totalMs / 60000)}-minute limit, keeping the ${run.candidates.length} found so far`);
+      }
     } catch (error) {
-      logger.error('searchForAPICandidates failed:', error);
-      return []; // Return empty array on timeout/error
+      logger.error(`searchForAPICandidates failed, keeping the ${run.candidates.length} found so far:`, error);
+    } finally {
+      clearTimeout(timer);
+      run.stopped = true;
     }
+
+    // The directories overlap, so the same API turns up under several focus areas.
+    const seen = new Set();
+    return run.candidates.filter(({ name }) => {
+      const key = String(name || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
   
-  async _searchForAPICandidatesInternal(existingPlugins) {
-    const candidates = [];
+  async _searchForAPICandidatesInternal(existingPlugins, run) {
+    const { candidates } = run;
     
     // Load comprehensive deduplication tracking
     const deduplicationData = await this.loadDeduplicationData();
@@ -697,7 +709,15 @@ export class PluginDevelopmentService extends EventEmitter {
     });
     this.config.excludeAPIs.forEach(api => existingKeywords.add(api.toLowerCase()));
     
-    for (const focusArea of this.config.focusAreas) {
+    // Not every area fits in one run, so each day starts from a different one.
+    const areas = this.config.focusAreas || [];
+    const first = areas.length ? Math.floor(Date.now() / 86400000) % areas.length : 0;
+    for (const focusArea of [...areas.slice(first), ...areas.slice(0, first)]) {
+      if (run.stopped) break;
+      if (Date.now() > run.lastAreaStart) {
+        logger.info('API candidate search: out of time for more focus areas');
+        break;
+      }
       // Skip if we've recently attempted this focus area with no results
       // TEMPORARY: Reduce threshold to 5 minutes for testing
       if (deduplicationData.attempted_apis.some(attempt => 
@@ -710,17 +730,20 @@ export class PluginDevelopmentService extends EventEmitter {
       }
       
       // Add timeout for each focus area (2 minutes max per focus area)
+      let areaTimer;
+      let areaExpired = false;
       const focusAreaTimeout = new Promise((resolve) => {
-        setTimeout(() => {
+        areaTimer = setTimeout(() => {
+          areaExpired = true;
           logger.warn(`Timeout processing focus area: ${focusArea}`);
           resolve(null);
-        }, 2 * 60 * 1000);
+        }, run.areaMs);
       });
       
       const processFocusArea = async () => {
         // Try up to 5 different search terms for this focus area
         let foundCandidate = false;
-        for (let attempt = 1; attempt <= 5 && !foundCandidate; attempt++) {
+        for (let attempt = 1; attempt <= 5 && !foundCandidate && !areaExpired && !run.stopped; attempt++) {
         try {
           // Use current month/year for dynamic search queries
           const now = new Date();
@@ -769,7 +792,7 @@ export class PluginDevelopmentService extends EventEmitter {
       }
       
       // If no candidates found after 5 attempts, record this attempt
-      if (!foundCandidate) {
+      if (!foundCandidate && !areaExpired && !run.stopped) {
         await this.recordAttemptedAPI({ focusArea, reason: 'no_results_after_5_attempts' });
         logger.info(`No APIs found for ${focusArea} after 5 attempts`);
       }
@@ -778,6 +801,7 @@ export class PluginDevelopmentService extends EventEmitter {
       
       // Race between processing and timeout
       const focusAreaResult = await Promise.race([processFocusArea(), focusAreaTimeout]);
+      clearTimeout(areaTimer);
       
       if (focusAreaResult === null) {
         logger.warn(`Skipped ${focusArea} due to timeout`);

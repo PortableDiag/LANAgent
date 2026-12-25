@@ -2,6 +2,12 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1150] - 2026-12-24
+
+### Fixed
+- The search for new plugin ideas keeps what it has found when its time runs out. It used to throw every candidate away, so no plugin was ever built from it.
+- That search now leaves time for ideas saved from GitHub, starts from a different topic each day, and lists the same API once.
+
 ## [2.25.1149] - 2026-12-23
 
 ### Fixed
