@@ -74,6 +74,45 @@ test('sets go to AvatarX as stored zips, once; an older AvatarX gets none', asyn
   held = [{ id: 'sunset-beach-360' }]; assert.deepEqual(await backgroundOnAvatarX('sunset-beach-360', opts), { before: 'nebula' }); assert.equal(JSON.parse(sent.at(-1).body).background, 'sunset-beach-360'); assert.equal(await backgroundOnAvatarX('moon', opts), null);
 });
 
+test('a set sends every file set.json names, and a set with sounds goes again once on AvatarX 0.4.403+', async () => {
+  const { pushSetsToAvatarX, setRefs, setHasSounds, versionAtLeast, SET_MAX_FILES } = await import('../../src/services/avatar/avatarx.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axr-')); const keyFile = path.join(dir, 'k'); fs.writeFileSync(keyFile, 'k');
+  const d = path.join(dir, 'set'); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'room.glb'), 'mesh');
+  for (const n of ['amb.ogg', 'crate.ogg', 'wall-crack.ogg', 'tree-fall-big.ogg', 'water.wgsl']) fs.writeFileSync(path.join(d, n), n);
+  const withSounds = spec('proving-ground', 'Proving Ground', 'room.glb', { version: '1.2.3', ambience: { file: 'amb.ogg' }, shaders: [{ file: 'water.wgsl' }],
+    destructibles: [{ id: 'c1', on_destroy: { sound: 'crate.ogg' } }, { id: 'w1', stages: [{ at: 0.6, sound: 'wall-crack.ogg' }] }], tree_classes: { big: { sound: { file: 'tree-fall-big.ogg', sha256: 'ab' } } } });
+  const plain = spec('dance-stage', 'Dance Stage', 'room.glb');
+  assert.deepEqual(setRefs(withSounds).sort(), ['amb.ogg', 'crate.ogg', 'tree-fall-big.ogg', 'wall-crack.ogg', 'water.wgsl']);
+  assert.equal(setHasSounds(withSounds), true); assert.equal(setHasSounds(plain), false); assert.equal(setHasSounds({ tree_classes: { mid: { sound: 'x.ogg' } } }), true);
+  assert.equal(versionAtLeast('0.4.403', '0.4.403'), true); assert.equal(versionAtLeast('0.4.1000', '0.4.403'), true); assert.equal(versionAtLeast('0.4.402', '0.4.403'), false); assert.equal(versionAtLeast('', '0.4.403'), false);
+  let ver = '0.4.402'; let held = []; const sent = [];
+  const fetchFn = async (u, o) => {
+    if (String(u).endsWith('/api/health')) return { ok: true, status: 200, json: async () => ({ version: ver }) };
+    if (o.method === 'GET') return { ok: true, status: 200, json: async () => ({ sets: held }) };
+    sent.push(o.body); return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const opts = { url: 'https://ax', keyFile, fetchFn };
+  const sets = [{ spec: withSounds, mediaPath: path.join(d, 'room.glb') }];
+  const { default: JSZip } = await import('jszip');
+  const first = await pushSetsToAvatarX(sets, opts); assert.equal(sent.length, 1);
+  assert.deepEqual(Object.keys((await JSZip.loadAsync(sent[0])).files).sort(), ['amb.ogg', 'crate.ogg', 'room.glb', 'set.json', 'tree-fall-big.ogg', 'wall-crack.ogg', 'water.wgsl']);
+  held = [{ id: 'proving-ground' }, { id: 'dance-stage' }];
+  await pushSetsToAvatarX(sets, { ...opts, sent: first }); assert.equal(sent.length, 1, 'an older page: not again');
+  ver = '0.4.410';
+  const again = await pushSetsToAvatarX(sets, { ...opts, sent: first }); assert.equal(sent.length, 2, 'once on 0.4.403+');
+  await pushSetsToAvatarX(sets, { ...opts, sent: again }); assert.equal(sent.length, 2, 'only once');
+  // A set without sounds keeps its key, so it never goes again for this.
+  const d2 = path.join(dir, 'plain'); fs.mkdirSync(d2); fs.writeFileSync(path.join(d2, 'room.glb'), 'mesh');
+  const p1 = [{ spec: plain, mediaPath: path.join(d2, 'room.glb') }];
+  ver = '0.4.402'; const pk = await pushSetsToAvatarX(p1, opts); ver = '0.4.410'; const n = sent.length;
+  assert.deepEqual(await pushSetsToAvatarX(p1, { ...opts, sent: pk }), pk); assert.equal(sent.length, n, 'no sounds: not again');
+  // At most SET_MAX_FILES files, the named ones first.
+  const d3 = path.join(dir, 'big'); fs.mkdirSync(d3); fs.writeFileSync(path.join(d3, 'room.glb'), 'mesh'); fs.writeFileSync(path.join(d3, 'crate.ogg'), 'c');
+  for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(d3, `a${String(i).padStart(2, '0')}.ogg`), 'x');
+  await pushSetsToAvatarX([{ spec: spec('big', 'Big', 'room.glb', { destructibles: [{ id: 'c', on_destroy: { sound: 'crate.ogg' } }] }), mediaPath: path.join(d3, 'room.glb') }], opts);
+  const z = await JSZip.loadAsync(sent.at(-1)); assert.equal(Object.keys(z.files).length, SET_MAX_FILES); assert.ok(z.file('crate.ogg'), 'the named sound is kept');
+});
+
 test('where the body is asked to be', async () => {
   const { placeRequest } = await import('../../src/services/avatar/moveRequest.js');
   for (const [t, w] of [['go to the beach', 'go'], ['put yourself in the cozy room', 'go'], ['change the background to the desert', 'go'], ['do the rumba on the rooftop', 'go'], ["let's go to the snow", 'go'], ['go back to your normal background', 'leave'], ['leave the beach', 'leave'],

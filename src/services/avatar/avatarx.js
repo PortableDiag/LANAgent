@@ -577,10 +577,53 @@ export async function removeLentAvatars(linkId, opts = {}) {
   return done;
 }
 
+/** AvatarX takes a set zip of at most this many files: set.json, its room file, its sounds and shaders. */
+export const SET_MAX_FILES = 28;
+/** AvatarX before this dropped a set's destructible and tree sounds on install: such sets go again once. */
+export const SET_RESEND_AT = '0.4.403';
+
+/** Is version a (like "0.4.410") at least b? A missing or odd version is not. */
+export function versionAtLeast(a, b) {
+  const p = (v) => String(v || '').split(/[^\d]+/).filter(Boolean).map(Number);
+  const x = p(a); const y = p(b);
+  if (!x.length) return false;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+  return true;
+}
+
+/** Every file name set.json mentions, room file first: read from its string values, so a field AvatarX learns later goes too. */
+export function setRefs(spec) {
+  const out = [];
+  const walk = (x) => {
+    if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === 'object') Object.values(x).forEach(walk);
+    else if (typeof x === 'string' && /^[^/\\]{1,199}\.[A-Za-z0-9]{2,5}$/.test(x) && !/^\d+(\.\d+)+$/.test(x) && !out.includes(x)) out.push(x);
+  };
+  walk(spec?.file); walk(spec);
+  return out.filter(n => n.toLowerCase() !== 'set.json' && n !== spec?.file);
+}
+
+/** Destructible or tree fall sounds in set.json: the files AvatarX before 0.4.403 did not keep. */
+export function setHasSounds(spec) {
+  const has = (v) => Boolean(typeof v === 'string' ? v : v?.file);
+  if ((spec?.destructibles || []).some(d => d && (has(d.sound) || has(d.on_destroy?.sound) || (d.stages || []).some(st => has(st?.sound))))) return true;
+  if (has(spec?.destructible_defaults?.sound) || has(spec?.destructible_defaults?.on_destroy?.sound)) return true;
+  const tc = spec?.tree_classes || {};
+  return Object.values(tc).some(c => has(c?.sound));
+}
+
+/** The name a file is kept under on disk (assetLibrary safeName). */
+function safeFileName(name) {
+  const base = path.basename(String(name || '').replace(/\\/g, '/')).replace(/[^\p{L}\p{N} ._()-]+/gu, '_').replace(/^\.+/, '').trim();
+  return base.slice(0, 120) || 'file';
+}
+
 /**
  * Give AvatarX (0.4.19+, POST /agent/v1/sets) the 3D sets this agent owns, each as its zip (stored entries): one more
  * background there. sets: [{ spec, mediaPath }]; `sent` = what was given before ({ id: key }), so a set goes up again only
- * when AvatarX lacks it or it changed. Returns the new `sent`, 'not connected', or 'unsupported' (an older AvatarX).
+ * when AvatarX lacks it or it changed. Every file set.json names goes in the zip under that name (ambience, shaders,
+ * placed, destructible and tree sounds, states), at most SET_MAX_FILES files. Returns the new `sent`, 'not connected', or
+ * 'unsupported' (an older AvatarX).
  */
 export async function pushSetsToAvatarX(sets, { sent = {}, ...opts } = {}) {
   const call = await connect(opts);
@@ -588,6 +631,10 @@ export async function pushSetsToAvatarX(sets, { sent = {}, ...opts } = {}) {
   const state = await call('GET', '/agent/v1/state');
   if (!Array.isArray(state.sets)) return 'unsupported';
   const there = new Set(state.sets.map(s => s.id));
+  // AvatarX before 0.4.403 dropped a set's destructible and tree sounds on install (3910 #10758): on a newer page, a set
+  // with such sounds goes again once. The mark rides in its key, so it changes only for those sets and only once.
+  const resend = sets.some(s => setHasSounds(s.spec))
+    && versionAtLeast((await call('GET', '/api/health').catch(() => null))?.version, SET_RESEND_AT);
   const out = {};
   for (const { spec, mediaPath } of sets) {
     // Every other file the set ships beside its glb goes too: an escape room's states_file (adventure/1,
@@ -596,14 +643,24 @@ export async function pushSetsToAvatarX(sets, { sent = {}, ...opts } = {}) {
     const extras = (await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
       .filter(e => e.isFile() && e.name !== 'set.json' && e.name !== path.basename(mediaPath) && e.name !== spec.file && !e.name.startsWith('.'))
       .map(e => e.name).sort();
-    const key = `${spec.sha256 || ''}:${JSON.stringify(spec).length}:${JSON.stringify(spec.lights || null).length}:${JSON.stringify(spec.camera || null)}${extras.length ? `:${extras.join(',')}` : ''}`;
+    const key = `${spec.sha256 || ''}:${JSON.stringify(spec).length}:${JSON.stringify(spec.lights || null).length}:${JSON.stringify(spec.camera || null)}${extras.length ? `:${extras.join(',')}` : ''}${resend && setHasSounds(spec) ? `:ax${SET_RESEND_AT}` : ''}`;
     if (there.has(spec.id) && sent[spec.id] === key) { out[spec.id] = key; continue; }
     try {
       const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       zip.file('set.json', JSON.stringify(spec));
       zip.file(spec.file, await fs.readFile(mediaPath));
-      for (const name of extras) zip.file(name, await fs.readFile(path.join(dir, name)));
+      // The files set.json names first, each under the name it gives (kept on disk by its safe name); then the rest.
+      const named = new Map();
+      for (const ref of setRefs(spec)) {
+        const disk = extras.find(e => e === ref || e === safeFileName(ref));
+        if (disk && ![...named.values()].includes(disk)) named.set(ref, disk);
+      }
+      const missing = setRefs(spec).filter(r => !named.has(r));
+      if (missing.length) logger.warn(`AvatarX: the set ${spec.id} names files it does not have here: ${missing.slice(0, 8).join(', ')}`);
+      const files = [...named.entries(), ...extras.filter(e => ![...named.values()].includes(e)).map(e => [e, e])];
+      if (files.length > SET_MAX_FILES - 2) logger.warn(`AvatarX: the set ${spec.id} has ${files.length + 2} files, ${SET_MAX_FILES} go`);
+      for (const [name, disk] of files.slice(0, SET_MAX_FILES - 2)) zip.file(name, await fs.readFile(path.join(dir, disk)));
       await call('POST', '/agent/v1/sets', await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' }), 'application/zip');
       out[spec.id] = key;
       logger.info(`AvatarX: added the set ${spec.title || spec.id}`);

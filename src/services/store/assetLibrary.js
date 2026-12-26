@@ -109,7 +109,7 @@ export function fileKind(filename, kind = 'portrait') {
   if (ext === '.vrma') return 'animation';
   // A set: its spec (set.json, or day.set.json and evening.set.json over one mesh), the mesh or 360 picture it names, and
   // its ambience loop (store 0.91, set.json `ambience.file`; dropped as an unknown kind until 2.25.991).
-  if (kind === 'set') return /(^|\/)(?:[\w-]+\.)?set\.json$/.test(n) ? 'set-spec' : /\.(txt|md|pdf)$/.test(n) ? 'document' : /preview|thumbnail|contact.?sheet/.test(n) ? 'preview' : /\.(glb|jpe?g|png|webp|ogg|opus|mp3|m4a|wav|flac)$/.test(n) ? 'set-media' : null;
+  if (kind === 'set') return /(^|\/)(?:[\w-]+\.)?set\.json$/.test(n) ? 'set-spec' : /\.(txt|md|pdf)$/.test(n) ? 'document' : /preview|thumbnail|contact.?sheet/.test(n) ? 'preview' : /\.(glb|jpe?g|png|webp|ogg|opus|mp3|m4a|wav|flac|wgsl|glsl|frag|vert)$/.test(n) ? 'set-media' : null;
   if (kind === 'npc') return /(^|\/)npc\.json$/.test(n) ? 'npc-spec' : /^pack\.json$/.test(n) ? 'npc-pack' : /\.(txt|md|pdf)$/.test(n) || /(^|\/)(readme|licen[cs]e|credits)/.test(n) ? 'document' : /preview|thumbnail|contact.?sheet/.test(n) ? 'preview' : /\.(glb|ogg|opus|mp3|m4a|wav|flac)$/.test(n) ? 'npc-media' : null;
   // A prop's model; only a props pack holds them (a stray .glb elsewhere is not a prop).
   if (ext === '.glb') return kind === 'prop' ? 'prop' : null;

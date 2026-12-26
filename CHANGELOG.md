@@ -2,6 +2,13 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1153] - 2026-12-25
+
+### Fixed
+- 3D sets sent to AvatarX carry every file their set.json names, each under the name set.json gives it: ambience, shaders, placed sounds, destructible sounds (`on_destroy.sound`, `stages[].sound`, `destructible_defaults`) and tree fall sounds (`tree_classes.<class>.sound`). Named files go first, up to AvatarX's 28 files per set. A named file that is missing here is logged.
+- A set with destructible or tree sounds is sent to AvatarX once more when the page is 0.4.403 or later, since older pages dropped those sounds on install. Sets without such sounds are not sent again.
+- Set shaders (`.wgsl`, `.glsl`, `.frag`, `.vert`) are kept when a set is installed from the store.
+
 ## [2.25.1152] - 2026-12-25
 
 ### Fixed
