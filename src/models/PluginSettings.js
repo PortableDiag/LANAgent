@@ -208,6 +208,31 @@ pluginSettingsSchema.statics.getCached = async function(pluginName, settingsKey,
  * (265 versions, 16.7 MB) failed every save on 2026-11-16, and MindSwarm's tokens had 19,550 versions (12.5 MB).
  */
 export const HISTORY_KEEP = 20;
+/**
+ * And never more than this many bytes of them: at ~800 KB a value, 20 versions are 16.8 MB, so the store's library and
+ * item list again failed every save (2026-12-26), re-taking one pack every 15 minutes and repeating the same
+ * "I received" notice. The newest versions are kept first; a value bigger than this keeps no history.
+ */
+export const HISTORY_MAX_BYTES = 4 * 1024 * 1024;
+
+const sizeOf = v => { try { return Buffer.byteLength(JSON.stringify(v) ?? ''); } catch { return HISTORY_MAX_BYTES + 1; } };
+
+/** The newest history entries that fit HISTORY_KEEP and HISTORY_MAX_BYTES, oldest first. */
+export function boundHistory(history, maxBytes = HISTORY_MAX_BYTES, keep = HISTORY_KEEP) {
+  const out = [];
+  let bytes = 0;
+  for (let i = history.length - 1; i >= 0 && out.length < keep; i--) {
+    bytes += sizeOf(history[i]?.settingsValue);
+    if (bytes > maxBytes) break;
+    out.unshift(history[i]);
+  }
+  return out;
+}
+
+/** How many past versions of a value this size fit the byte budget (0..HISTORY_KEEP). */
+export function historyKeepFor(value, maxBytes = HISTORY_MAX_BYTES) {
+  return Math.max(0, Math.min(HISTORY_KEEP, Math.floor(maxBytes / Math.max(1, sizeOf(value)))));
+}
 
 pluginSettingsSchema.statics.setCached = async function(pluginName, settingsKey, settingsValue) {
   const doc = await this.findOne({ pluginName, settingsKey });
@@ -219,8 +244,7 @@ pluginSettingsSchema.statics.setCached = async function(pluginName, settingsKey,
       settingsValue: jsonClone(doc.settingsValue),
       updatedAt: doc.updatedAt
     };
-    doc.history.push(historyEntry);
-    if (doc.history.length > HISTORY_KEEP) doc.history = doc.history.slice(-HISTORY_KEEP);
+    doc.history = boundHistory([...doc.history, historyEntry]);
 
     // Update document
     doc.settingsValue = settingsValue;
@@ -270,6 +294,8 @@ pluginSettingsSchema.statics.updateIfVersion = async function(
 
   const now = new Date();
   const cacheKey = `${pluginName}:${settingsKey}`;
+  // Past versions are about the new value's size: keep as many as fit the byte budget.
+  const keep = historyKeepFor(settingsValue);
   const historyEntry = {
     version: '$version',
     settingsValue: '$settingsValue',
@@ -299,7 +325,7 @@ pluginSettingsSchema.statics.updateIfVersion = async function(
           1
         ]
       },
-      history: {
+      history: keep === 0 ? { $literal: [] } : {
         $cond: [
           { $ne: [{ $type: '$settingsValue' }, 'missing'] },
           {
@@ -310,10 +336,10 @@ pluginSettingsSchema.statics.updateIfVersion = async function(
                   [historyEntry]
                 ]
               },
-              -HISTORY_KEEP
+              -keep
             ]
           },
-          { $ifNull: ['$history', []] }
+          { $slice: [{ $ifNull: ['$history', []] }, -keep] }
         ]
       }
     }

@@ -2,6 +2,10 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1156] - 2026-12-26
+
+### Fixed
+- A plugin setting's saved history is capped at 4 MB as well as 20 versions. At about 800 KB a value, 20 past versions passed MongoDB's 16 MB document limit, so every save of the store library and item list failed: the same pack was re-taken every 15 minutes and the same "I received an item" notice was sent again.
 ## [2.25.1155] - 2026-12-26
 
 ### Fixed
