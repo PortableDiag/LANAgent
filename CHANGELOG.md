@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1155] - 2026-12-26
+
+### Fixed
+- A plugin the search could not build is logged with its reason (for example, the code check's findings, or "pr_exists") in place of "Unknown error".
+
 ## [2.25.1154] - 2026-12-26
 
 ### Fixed

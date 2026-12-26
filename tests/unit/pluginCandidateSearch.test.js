@@ -57,3 +57,12 @@ test('the next check counts from the stored last run, not from boot', () => {
   s.lastCheckTime = new Date(now + 5 * H);
   assert.equal(s.msUntilNextCheck(now), 24 * H);
 });
+
+test('a failed plugin build is logged with its reason', () => {
+  const d = mod.describeDevelopFailure;
+  assert.equal(d({ success: false, reason: 'validation_failed', errors: ['Plugin lacks real API endpoint implementations'] }),
+    'validation_failed: Plugin lacks real API endpoint implementations');
+  assert.equal(d({ success: false, reason: 'pr_exists' }), 'pr_exists');
+  assert.equal(d({ success: false, reason: 'error', error: 'boom' }), 'boom');
+  assert.equal(d(undefined), 'no result');
+});

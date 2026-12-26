@@ -19,6 +19,15 @@ import { formatPrNotice } from '../interfaces/telegram/prNotice.js';
 // Create a child logger with plugin-development service metadata
 const logger = baseLogger.child({ service: 'plugin-development' });
 
+// developPlugin() reports a failure as error, as an errors list (validation) or only as a
+// reason (recently_attempted, pr_exists, plugin_exists). Read all three so the log says why.
+export function describeDevelopFailure(result) {
+  if (!result) return 'no result';
+  if (result.error) return String(result.error);
+  if (Array.isArray(result.errors) && result.errors.length) return `${result.reason || 'failed'}: ${result.errors.join(', ')}`;
+  return result.reason || 'Unknown error';
+}
+
 export class PluginDevelopmentService extends EventEmitter {
   static MIN_BOOT_DELAY_MS = 15 * 60 * 1000;
   constructor(agent) {
@@ -512,7 +521,7 @@ export class PluginDevelopmentService extends EventEmitter {
             logger.info(`Successfully developed plugin for ${api.name}`);
           } else {
             failedPlugins++;
-            logger.error(`Failed to develop plugin for ${api.name}:`, result?.error || 'Unknown error');
+            logger.error(`Failed to develop plugin for ${api.name}: ${describeDevelopFailure(result)}`);
           }
         } catch (error) {
           logger.error(`Failed to develop plugin for ${api.name}:`, error);
