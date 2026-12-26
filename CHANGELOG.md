@@ -2,6 +2,11 @@
 
 All notable changes to LANAgent will be documented in this file.
 
+## [2.25.1154] - 2026-12-26
+
+### Fixed
+- The plugin idea search runs on its schedule again. Its wait was counted from each boot, and the agent restarts more often than once a day, so the search never came due. The wait now counts from the stored last run; an overdue search starts 15 minutes after boot.
+
 ## [2.25.1153] - 2026-12-25
 
 ### Fixed

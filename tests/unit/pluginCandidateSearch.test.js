@@ -44,3 +44,16 @@ test('the same API from two areas is returned once', async () => {
   const s = make(async () => [{ name: names.shift() }]);
   assert.deepEqual((await s.searchForAPICandidates([])).map((c) => c.name), ['Bit.ly', 'Resend', 'Stored Idea']);
 });
+
+test('the next check counts from the stored last run, not from boot', () => {
+  const H = 3600 * 1000, now = Date.parse('2026-12-26T09:00:00Z');
+  const s = Object.assign(Object.create(proto), { config: { checkIntervalHours: 24 } });
+  s.lastCheckTime = null;
+  assert.equal(s.msUntilNextCheck(now), 24 * H);
+  s.lastCheckTime = new Date(now - 20 * H);
+  assert.equal(s.msUntilNextCheck(now), 4 * H);
+  s.lastCheckTime = new Date(now - 31 * H);
+  assert.equal(s.msUntilNextCheck(now), Service.MIN_BOOT_DELAY_MS);
+  s.lastCheckTime = new Date(now + 5 * H);
+  assert.equal(s.msUntilNextCheck(now), 24 * H);
+});

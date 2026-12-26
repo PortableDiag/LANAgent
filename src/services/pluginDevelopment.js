@@ -20,6 +20,7 @@ import { formatPrNotice } from '../interfaces/telegram/prNotice.js';
 const logger = baseLogger.child({ service: 'plugin-development' });
 
 export class PluginDevelopmentService extends EventEmitter {
+  static MIN_BOOT_DELAY_MS = 15 * 60 * 1000;
   constructor(agent) {
     super();
     this.agent = agent;
@@ -261,13 +262,27 @@ export class PluginDevelopmentService extends EventEmitter {
   scheduleNextCheck() {
     if (!this.enabled) return;
     
-    const nextCheckIn = this.config.checkIntervalHours * 60 * 60 * 1000;
+    const nextCheckIn = this.msUntilNextCheck();
+    if (this.checkTimer) clearTimeout(this.checkTimer);
     this.checkTimer = setTimeout(() => {
       this.checkForPluginOpportunities();
     }, nextCheckIn);
     
     this.nextCheckTime = new Date(Date.now() + nextCheckIn);
     logger.info(`Next plugin development check scheduled for ${this.nextCheckTime.toISOString()}`);
+  }
+
+  /**
+   * How long to wait before the next check. Counted from the stored last run, so a
+   * restart does not start the wait over: ALICE restarts more often than once a day,
+   * and a full interval from every boot meant the search never ran. An overdue check
+   * waits MIN_BOOT_DELAY_MS so it never runs during boot.
+   */
+  msUntilNextCheck(now = Date.now()) {
+    const interval = this.config.checkIntervalHours * 60 * 60 * 1000;
+    const last = this.lastCheckTime ? new Date(this.lastCheckTime).getTime() : NaN;
+    if (!Number.isFinite(last)) return interval;
+    return Math.min(interval, Math.max(PluginDevelopmentService.MIN_BOOT_DELAY_MS, last + interval - now));
   }
 
   /**
